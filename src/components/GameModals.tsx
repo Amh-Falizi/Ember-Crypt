@@ -1,22 +1,91 @@
 import React from 'react';
 import { HudSnapshot } from '../game/engine';
+import { CLASS_DEFS, CLASS_ORDER, ClassId } from '../game/rules';
 import {
   EmberCryptLogo,
+  PixelClassIcon,
   PixelCoin,
+  PixelHeart,
   PixelSkull,
   PixelUpgradeIcon,
 } from './PixelIcons';
+
+const ClassSelectorRow: React.FC<{
+  selected: ClassId;
+  onSelect: (id: ClassId) => void;
+  compact?: boolean;
+}> = ({ selected, onSelect, compact = false }) => (
+  <div
+    className={`grid grid-cols-4 w-full ${compact ? 'gap-1.5' : 'gap-2 sm:gap-2.5 max-w-xl'}`}
+    role="radiogroup"
+    aria-label="Choose character class"
+  >
+    {CLASS_ORDER.map((id) => {
+      const def = CLASS_DEFS[id];
+      const active = selected === id;
+      const fullSlots = Math.ceil(def.maxHp / 2);
+      return (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={active}
+          data-class={id}
+          onClick={() => onSelect(id)}
+          className={`flex flex-col items-center text-center cursor-pointer transition-transform ${
+            compact ? 'px-1.5 py-2 gap-1' : 'px-2 py-2.5 sm:px-3 sm:py-3 gap-1.5'
+          } ${
+            active
+              ? 'bg-[#36254b] -translate-y-0.5 shadow-[0_0_0_2px_#0d0814,0_0_0_4px_#f7cf4f,inset_0_2px_0_0_#ffe380]'
+              : 'bg-[#1c1428]/92 shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#463959] hover:bg-[#2a1d3b]'
+          }`}
+        >
+          <div className="flex items-center justify-center gap-1">
+            {active && <span className="text-[7px] text-[#f7cf4f]" aria-hidden="true">▸</span>}
+            <PixelClassIcon id={id} className={compact ? 'w-5 h-5' : 'w-6 h-6 sm:w-7 sm:h-7'} />
+          </div>
+          <span
+            className={`${compact ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'} pixel-text-shadow leading-none`}
+            style={{ color: active ? '#f7cf4f' : def.accent }}
+          >
+            {def.name}
+          </span>
+          {!compact && (
+            <span className="text-[6px] sm:text-[7px] text-[#d6cfe3] leading-none">
+              {def.weapon}
+            </span>
+          )}
+          <div className="flex items-center gap-0.5 mt-0.5" aria-label={`${def.maxHp / 2} hearts`}>
+            {Array.from({ length: fullSlots }).map((_, i) => {
+              const rem = def.maxHp - i * 2;
+              const heartState = rem >= 2 ? 'full' : rem === 1 ? 'half' : 'empty';
+              return (
+                <PixelHeart
+                  key={i}
+                  state={heartState}
+                  className={compact ? 'w-2 h-2' : 'w-2.5 h-2.5'}
+                />
+              );
+            })}
+          </div>
+        </button>
+      );
+    })}
+  </div>
+);
 
 interface TitleOverlayProps {
   hud: HudSnapshot;
   onStart: () => void;
   onOpenCoop: () => void;
+  onSelectClass: (id: ClassId) => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hud,
   onStart,
   onOpenCoop,
+  onSelectClass,
 }) => (
   <div className="absolute inset-0 flex flex-col items-center justify-between py-6 px-4 sm:py-9 bg-[#0d0814]/60 pointer-events-auto">
     {/* Top record readout */}
@@ -28,16 +97,18 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       <span className="text-[#f7cf4f]">HIGH {hud.highScore}</span>
     </div>
 
-    {/* Centerpiece Title & Start Action */}
-    <div className="flex flex-col items-center gap-5 sm:gap-6 max-w-xl w-full -mt-2">
-      <EmberCryptLogo className="w-[300px] sm:w-[460px] h-auto" />
+    {/* Centerpiece Title, Class Picker & Start Action */}
+    <div className="flex flex-col items-center gap-3.5 sm:gap-5 max-w-xl w-full -mt-1">
+      <EmberCryptLogo className="w-[260px] sm:w-[400px] h-auto" />
+
+      <ClassSelectorRow selected={hud.selectedClass} onSelect={onSelectClass} />
 
       <div className="flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
           data-start="true"
           onClick={onStart}
-          className="pixel-btn px-7 py-3.5 sm:px-8 sm:py-4 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+          className="pixel-btn px-7 py-3 sm:px-8 sm:py-3.5 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
         >
           Start Solo
         </button>
@@ -45,20 +116,20 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <button
           type="button"
           onClick={onOpenCoop}
-          className="pixel-btn-secondary px-6 py-3.5 sm:px-7 sm:py-4 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
+          className="pixel-btn-secondary px-6 py-3 sm:px-7 sm:py-3.5 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
         >
           Co-op
         </button>
       </div>
 
-      <p className="text-[10px] sm:text-[11px] text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
+      <p className="text-[9px] sm:text-[10px] text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
         PRESS ENTER OR SPACE TO START
       </p>
     </div>
 
     {/* Single flat borderless control hint line */}
     <div className="text-[8px] sm:text-[10px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
-      WASD/ARROWS MOVE · SPACE/Z SLASH · SHIFT/X DASH · ESC PAUSE · M MUTE
+      WASD/ARROWS MOVE · SPACE/Z ATTACK · SHIFT/X DASH · ESC PAUSE · M MUTE
     </div>
   </div>
 );
@@ -67,6 +138,7 @@ interface CoopLobbyModalProps {
   hud: HudSnapshot;
   onCreate: (name: string) => void;
   onJoin: (code: string, name: string) => void;
+  onSelectClass: (id: ClassId) => void;
   onClose: () => void;
 }
 
@@ -74,6 +146,7 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
   hud,
   onCreate,
   onJoin,
+  onSelectClass,
   onClose,
 }) => {
   const [name, setName] = React.useState('');
@@ -88,7 +161,7 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
       aria-modal="true"
       aria-label="Co-op Online Lobby"
     >
-      <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col gap-4">
+      <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col gap-3.5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm sm:text-base text-[#f7cf4f] pixel-text-shadow">
             CO-OP (UP TO 4)
@@ -109,10 +182,15 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
             maxLength={10}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="KNIGHT"
-            className="w-full bg-[#120c1c] px-3 py-2.5 text-[11px] text-[#f4eedc] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
+            placeholder={CLASS_DEFS[hud.selectedClass].name}
+            className="w-full bg-[#120c1c] px-3 py-2 text-[11px] text-[#f4eedc] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
           />
         </label>
+
+        <div className="flex flex-col gap-1.5 text-[9px] text-[#9ea2b8]">
+          <span>CLASS · {CLASS_DEFS[hud.selectedClass].weapon}</span>
+          <ClassSelectorRow selected={hud.selectedClass} onSelect={onSelectClass} compact />
+        </div>
 
         <button
           type="button"

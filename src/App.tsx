@@ -15,14 +15,14 @@ import {
 } from './components/PixelIcons';
 import { TouchControls } from './components/TouchControls';
 import { EmberCryptEngine, HudSnapshot } from './game/engine';
-import { loadRecords } from './game/rules';
+import { CLASS_DEFS, loadRecords } from './game/rules';
 
 const INITIAL_RECORDS = loadRecords();
 
 const INITIAL_HUD: HudSnapshot = {
   mode: 'title',
-  hp: 8,
-  maxHp: 8,
+  hp: CLASS_DEFS[INITIAL_RECORDS.selectedClass].maxHp,
+  maxHp: CLASS_DEFS[INITIAL_RECORDS.selectedClass].maxHp,
   xp: 0,
   xpToNext: 45,
   level: 1,
@@ -36,10 +36,13 @@ const INITIAL_HUD: HudSnapshot = {
   muted: INITIAL_RECORDS.muted,
   crt: INITIAL_RECORDS.crt,
   isBossWave: false,
+  bossKind: 'crypt_knight',
   bossName: 'CRYPT KNIGHT',
+  bossAccent: '#f7cf4f',
   bossHp: 0,
   bossMaxHp: 0,
   dashReadyRatio: 1,
+  selectedClass: INITIAL_RECORDS.selectedClass,
   upgradeChoices: [],
   selectedUpgradeIndex: 0,
   activeUpgrades: {},
@@ -281,19 +284,20 @@ export default function App() {
 
                 {hud.bossMaxHp > 0 && hud.bossHp > 0 && (
                   <div
-                    className="flex-1 max-w-md mx-auto bg-[#0d0814]/82 px-3 py-1.5 shadow-[0_0_0_2px_#f7cf4f]"
+                    className="flex-1 max-w-md mx-auto bg-[#0d0814]/82 px-3 py-1.5"
+                    style={{ boxShadow: `0 0 0 2px ${hud.bossAccent}` }}
                     data-testid="boss-bar"
                   >
                     <div className="flex items-center justify-between text-[7px] sm:text-[8px] mb-1">
-                      <span className="text-[#f7cf4f]">{hud.bossName}</span>
+                      <span style={{ color: hud.bossAccent }}>{hud.bossName}</span>
                       <span className="text-[#f4eedc] tabular-nums">
                         {hud.bossHp}/{hud.bossMaxHp}
                       </span>
                     </div>
                     <div className="w-full h-2.5 bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]">
                       <div
-                        className="h-full bg-[#c92a3e] transition-[width] duration-100"
-                        style={{ width: `${bossPercent}%` }}
+                        className="h-full transition-[width] duration-100"
+                        style={{ width: `${bossPercent}%`, backgroundColor: hud.bossAccent === '#f7cf4f' ? '#c92a3e' : hud.bossAccent }}
                       />
                     </div>
                   </div>
@@ -312,6 +316,7 @@ export default function App() {
               hud={hud}
               onStart={() => engineRef.current?.startNewRun()}
               onOpenCoop={() => setShowCoopLobby(true)}
+              onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
             />
           )}
 
@@ -320,6 +325,7 @@ export default function App() {
               hud={hud}
               onCreate={(name) => engineRef.current?.startCoop({ create: true, name })}
               onJoin={(roomCode, name) => engineRef.current?.startCoop({ roomCode, name })}
+              onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
               onClose={() => {
                 setShowCoopLobby(false);
                 engineRef.current?.returnToTitle();

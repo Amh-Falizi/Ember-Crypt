@@ -12,6 +12,176 @@ export type GameMode = 'title' | 'playing' | 'paused' | 'upgrade' | 'gameover';
 
 export type EnemyKind = 'slime' | 'miniSlime' | 'skeleton' | 'bat' | 'boss';
 
+export type ClassId = 'knight' | 'rogue' | 'mage' | 'archer';
+export type AttackStyle = 'melee' | 'projectile';
+export type ProjectileStyle = 'arrow' | 'bolt' | 'fireball' | 'soul';
+export type BossKind = 'crypt_knight' | 'magma_golem' | 'bone_lich';
+
+export const CLASS_ORDER: readonly ClassId[] = ['knight', 'rogue', 'mage', 'archer'];
+export const BOSS_KINDS: readonly BossKind[] = ['crypt_knight', 'magma_golem', 'bone_lich'];
+
+export const TWIN_SLASH_DELAY = 0.1;
+export const ROGUE_HAND_DELAY = 0.055;
+export const ARROW_DROP_START_DIST = 64;
+export const ARROW_MAX_DIST = 108;
+export const ARROW_DROP_GRAVITY = 260;
+export const ARROW_MAX_DROP = 12;
+export const ROGUE_DAGGER_SPREAD = 0.36;
+export const ROGUE_DAGGER_HAND_OFFSET = 4;
+export const ROGUE_DAGGER_HALF_ARC = Math.PI * 0.24;
+
+export interface ClassDef {
+  id: ClassId;
+  name: string;
+  weapon: string;
+  role: string;
+  maxHp: number;
+  speedMult: number;
+  dashCooldownMult: number;
+  attackStyle: AttackStyle;
+  baseDamage: number;
+  attackCooldown: number;
+  slashRadius: number;
+  slashHalfArc?: number;
+  dualArc?: boolean;
+  slashColor: string;
+  projectileStyle?: 'arrow' | 'bolt';
+  projectileSpeed?: number;
+  projectilePierce?: number;
+  projectileDropStartDist?: number;
+  projectileMaxDist?: number;
+  knockback: number;
+  accent: string;
+}
+
+export const CLASS_DEFS: Record<ClassId, ClassDef> = {
+  knight: {
+    id: 'knight',
+    name: 'KNIGHT',
+    weapon: 'BROADSWORD',
+    role: 'TANK',
+    maxHp: 8,
+    speedMult: 1.0,
+    dashCooldownMult: 1.0,
+    attackStyle: 'melee',
+    baseDamage: 22,
+    attackCooldown: 0.29,
+    slashRadius: 24,
+    slashHalfArc: Math.PI * 0.48,
+    dualArc: false,
+    slashColor: '#f4eedc',
+    knockback: 135,
+    accent: '#f7cf4f',
+  },
+  rogue: {
+    id: 'rogue',
+    name: 'ROGUE',
+    weapon: 'DAGGERS',
+    role: 'SWIFT',
+    maxHp: 6,
+    speedMult: 1.28,
+    dashCooldownMult: 0.68,
+    attackStyle: 'melee',
+    baseDamage: 12,
+    attackCooldown: 0.15,
+    slashRadius: 16,
+    slashHalfArc: ROGUE_DAGGER_HALF_ARC,
+    dualArc: true,
+    slashColor: '#38b6d6',
+    knockback: 72,
+    accent: '#6de058',
+  },
+  mage: {
+    id: 'mage',
+    name: 'MAGE',
+    weapon: 'STAFF',
+    role: 'GLASS CANNON',
+    maxHp: 4,
+    speedMult: 0.94,
+    dashCooldownMult: 1.08,
+    attackStyle: 'projectile',
+    baseDamage: 34,
+    attackCooldown: 0.42,
+    slashRadius: 18,
+    slashColor: '#38b6d6',
+    projectileStyle: 'bolt',
+    projectileSpeed: 168,
+    projectilePierce: 2,
+    knockback: 110,
+    accent: '#38b6d6',
+  },
+  archer: {
+    id: 'archer',
+    name: 'ARCHER',
+    weapon: 'LONGBOW',
+    role: 'RANGED',
+    maxHp: 5,
+    speedMult: 1.08,
+    dashCooldownMult: 0.94,
+    attackStyle: 'projectile',
+    baseDamage: 13,
+    attackCooldown: 0.28,
+    slashRadius: 18,
+    slashColor: '#f7cf4f',
+    projectileStyle: 'arrow',
+    projectileSpeed: 198,
+    projectilePierce: 0,
+    projectileDropStartDist: ARROW_DROP_START_DIST,
+    projectileMaxDist: ARROW_MAX_DIST,
+    knockback: 78,
+    accent: '#e86a24',
+  },
+};
+
+export function sanitizeClassId(raw: unknown): ClassId {
+  if (raw === 'rogue' || raw === 'mage' || raw === 'archer' || raw === 'knight') {
+    return raw;
+  }
+  return 'knight';
+}
+
+export interface BossDef {
+  id: BossKind;
+  name: string;
+  accent: string;
+  hpMult: number;
+  speedMult: number;
+}
+
+export const BOSS_DEFS: Record<BossKind, BossDef> = {
+  crypt_knight: {
+    id: 'crypt_knight',
+    name: 'CRYPT KNIGHT',
+    accent: '#f7cf4f',
+    hpMult: 1.0,
+    speedMult: 1.0,
+  },
+  magma_golem: {
+    id: 'magma_golem',
+    name: 'MAGMA GOLEM',
+    accent: '#e86a24',
+    hpMult: 1.12,
+    speedMult: 0.86,
+  },
+  bone_lich: {
+    id: 'bone_lich',
+    name: 'BONE LICH',
+    accent: '#8d48c4',
+    hpMult: 0.92,
+    speedMult: 0.96,
+  },
+};
+
+export function getBossDef(kind?: BossKind): BossDef {
+  if (kind && BOSS_DEFS[kind]) return BOSS_DEFS[kind];
+  return BOSS_DEFS.crypt_knight;
+}
+
+export function pickRandomBossKind(rng: () => number = Math.random): BossKind {
+  const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * BOSS_KINDS.length);
+  return BOSS_KINDS[idx];
+}
+
 export type UpgradeId =
   | 'twin_slash'
   | 'flame_trail'
@@ -34,7 +204,7 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
   {
     id: 'twin_slash',
     name: 'TWIN SLASH',
-    desc: 'Add rear blade arc on attack',
+    desc: 'Delayed follow-up arc / extra shot',
     accent: '#f7cf4f',
     maxLevel: 2,
   },
@@ -76,7 +246,7 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
   {
     id: 'iron_edge',
     name: 'EMBER EDGE',
-    desc: '+35% sword damage & wider arc',
+    desc: '+35% damage & wider arc / pierce',
     accent: '#f7cf4f',
     maxLevel: 3,
   },
@@ -131,10 +301,27 @@ export interface PropSlotDef {
   kind: 'crate' | 'pot';
 }
 
+export type LavaPhase = 'telegraph' | 'active';
+
+export interface LavaPoolDef {
+  id: number;
+  x: number;
+  y: number;
+  phase: LavaPhase;
+  timer: number;
+  permanent: boolean;
+  phaseOffset: number;
+}
+
+export const LAVA_TELEGRAPH_SECONDS = 1.2;
+export const LAVA_ACTIVE_SECONDS = 6.5;
+export const MAX_LAVA_POOLS = 6;
+
 export interface ArenaLayout {
   pillars: PillarDef[];
   spikes: SpikeDef[];
   props: PropSlotDef[];
+  lava: LavaPoolDef[];
 }
 
 export const DEFAULT_TITLE_PROPS: readonly PropSlotDef[] = [
@@ -166,6 +353,8 @@ export function generateWaveLayout(
   const spikeMax = Math.min(5, 2 + Math.floor((safeWave + 1) / 2));
   const spikeTarget = randInt(2, Math.max(2, spikeMax));
   const propTarget = isBossWave ? randInt(4, 6) : randInt(4, 8);
+  const lavaMax = isBossWave ? 2 : safeWave <= 2 ? 3 : 4;
+  const lavaTarget = randInt(1, lavaMax);
 
   // Build candidate 16x16 interior tile positions avoiding perimeter wall lanes
   // Playable floor is cols 1..18 (x: 16..288) and rows 2..9 (y: 32..144)
@@ -214,6 +403,7 @@ export function generateWaveLayout(
   const pillars: PillarDef[] = [];
   const spikes: SpikeDef[] = [];
   const props: PropSlotDef[] = [];
+  const lava: LavaPoolDef[] = [];
 
   const overlapsExisting = (
     x: number,
@@ -222,7 +412,8 @@ export function generateWaveLayout(
     minCenterGap: number,
     checkPillars = true,
     checkSpikes = true,
-    checkProps = true
+    checkProps = true,
+    checkLava = true
   ): boolean => {
     const cx = x + size / 2;
     const cy = y + size / 2;
@@ -242,6 +433,11 @@ export function generateWaveLayout(
         if (Math.hypot(cx - (pr.x + 7), cy - (pr.y + 7)) < minCenterGap) return true;
       }
     }
+    if (checkLava) {
+      for (const lv of lava) {
+        if (Math.hypot(cx - (lv.x + 8), cy - (lv.y + 8)) < minCenterGap) return true;
+      }
+    }
     return false;
   };
 
@@ -253,7 +449,7 @@ export function generateWaveLayout(
     const cy = spot.y + 8;
     if ((safeWave === 1 || isBossWave) && isCenterRugZone(cx, cy)) continue;
     if (!isClearOfPlayers(cx, cy, 34)) continue;
-    if (overlapsExisting(spot.x, spot.y, 16, 44, true, false, false)) continue;
+    if (overlapsExisting(spot.x, spot.y, 16, 44, true, false, false, false)) continue;
     pillars.push({ id: pillars.length, x: spot.x, y: spot.y, w: 16, h: 16 });
   }
 
@@ -265,7 +461,7 @@ export function generateWaveLayout(
     const cy = spot.y + 8;
     if ((safeWave === 1 || isBossWave) && isCenterRugZone(cx, cy)) continue;
     if (!isClearOfPlayers(cx, cy, 30)) continue;
-    if (overlapsExisting(spot.x, spot.y, 16, 30, true, true, false)) continue;
+    if (overlapsExisting(spot.x, spot.y, 16, 30, true, true, false, false)) continue;
     // Start in safe 'off' window (0.0..1.2 of the 4.2s cycle)
     const safeOffset = (spikes.length * 0.25 + rng() * 0.4) % 1.2;
     spikes.push({ x: spot.x, y: spot.y, phaseOffset: safeOffset });
@@ -279,12 +475,32 @@ export function generateWaveLayout(
     const cy = spot.y + 7;
     if (safeWave === 1 && isCenterRugZone(cx, cy)) continue;
     if (!isClearOfPlayers(cx, cy, 28)) continue;
-    if (overlapsExisting(spot.x, spot.y, 14, 26, true, true, true)) continue;
+    if (overlapsExisting(spot.x, spot.y, 14, 26, true, true, true, false)) continue;
     const kind: 'crate' | 'pot' = rng() < 0.5 ? 'crate' : 'pot';
     props.push({ x: spot.x, y: spot.y, kind });
   }
 
-  return { pillars, spikes, props };
+  // 4. Place wave-start permanent molten lava pools clear of players, rug (wave 1/boss), and obstacles
+  const shuffledLava = shuffle(candidates);
+  for (const spot of shuffledLava) {
+    if (lava.length >= lavaTarget) break;
+    const cx = spot.x + 8;
+    const cy = spot.y + 8;
+    if ((safeWave === 1 || isBossWave) && isCenterRugZone(cx, cy)) continue;
+    if (!isClearOfPlayers(cx, cy, 34)) continue;
+    if (overlapsExisting(spot.x, spot.y, 16, 28, true, true, true, true)) continue;
+    lava.push({
+      id: lava.length + 1,
+      x: spot.x,
+      y: spot.y,
+      phase: 'active',
+      timer: 0,
+      permanent: true,
+      phaseOffset: rng() * Math.PI * 2,
+    });
+  }
+
+  return { pillars, spikes, props, lava };
 }
 
 export interface PlayerStats {
@@ -299,13 +515,14 @@ export interface PlayerStats {
   upgrades: Partial<Record<UpgradeId, number>>;
 }
 
-export function createInitialStats(): PlayerStats {
+export function createInitialStats(classId: ClassId = 'knight'): PlayerStats {
+  const maxHp = CLASS_DEFS[classId].maxHp;
   return {
     level: 1,
     xp: 0,
     xpToNext: xpThresholdForLevel(1),
-    hp: 8,
-    maxHp: 8,
+    hp: maxHp,
+    maxHp,
     coins: 0,
     kills: 0,
     score: 0,
@@ -376,7 +593,11 @@ export function applyUpgrade(stats: PlayerStats, id: UpgradeId): PlayerStats {
   };
 }
 
-export function computeDerivedCombat(upgrades: Partial<Record<UpgradeId, number>>) {
+export function computeDerivedCombat(
+  upgrades: Partial<Record<UpgradeId, number>>,
+  classId: ClassId = 'knight'
+) {
+  const cls = CLASS_DEFS[classId];
   const swift = upgrades.swift_boots ?? 0;
   const edge = upgrades.iron_edge ?? 0;
   const dash = upgrades.quick_dash ?? 0;
@@ -386,17 +607,30 @@ export function computeDerivedCombat(upgrades: Partial<Record<UpgradeId, number>
   const lightning = upgrades.chain_lightning ?? 0;
 
   return {
-    moveSpeed: 68 * (1 + swift * 0.16),
-    slashDamage: Math.round(22 * (1 + edge * 0.35)),
-    slashRadius: 24 + edge * 3,
-    slashCooldown: Math.max(0.18, 0.27 - swift * 0.015),
-    dashCooldown: Math.max(0.45, 0.92 * Math.pow(0.75, dash) * (1 - swift * 0.06)),
+    moveSpeed: 68 * cls.speedMult * (1 + swift * 0.16),
+    slashDamage: Math.round(cls.baseDamage * (1 + edge * 0.35)),
+    slashRadius: cls.slashRadius + edge * (cls.dualArc ? 2 : 3),
+    slashHalfArc: cls.slashHalfArc ?? Math.PI * 0.48,
+    dualArc: Boolean(cls.dualArc),
+    slashCooldown: Math.max(cls.id === 'rogue' ? 0.1 : 0.18, cls.attackCooldown - swift * 0.015),
+    dashCooldown: Math.max(
+      0.34,
+      0.92 * cls.dashCooldownMult * Math.pow(0.75, dash) * (1 - swift * 0.06)
+    ),
     dashInvuln: 0.24 + dash * 0.06,
     twinSlashLevel: twin,
     flameTrailLevel: flame,
     vampEveryKills: vamp > 0 ? Math.max(3, 7 - vamp) : 0,
     lightningLevel: lightning,
     lightningDamage: lightning > 0 ? 10 + lightning * 7 : 0,
+    attackStyle: cls.attackStyle,
+    slashColor: cls.slashColor,
+    projectileStyle: cls.projectileStyle ?? 'arrow',
+    projectileSpeed: (cls.projectileSpeed ?? 180) * (1 + swift * 0.05),
+    projectilePierce: (cls.projectilePierce ?? 0) + (edge >= 2 && cls.id === 'mage' ? 1 : 0),
+    projectileDropStartDist: cls.projectileDropStartDist ?? 0,
+    projectileMaxDist: cls.projectileMaxDist ?? 0,
+    knockback: cls.knockback,
   };
 }
 
@@ -587,6 +821,206 @@ export function isPointInSlashArc(
   return Math.abs(diff) <= halfArcRad;
 }
 
+export interface MeleeStrikeSpec {
+  x: number;
+  y: number;
+  angle: number;
+  halfArc: number;
+  sweep: number;
+  handIndex: number;
+}
+
+/**
+ * Generates per-hand strike geometry for melee attacks.
+ * Rogue swings two angled mini dagger arcs (left & right hand),
+ * while Knight swings a single broad crescent arc.
+ */
+export function getMeleeStrikeSpecs(
+  originX: number,
+  originY: number,
+  facingAngle: number,
+  classId: ClassId
+): MeleeStrikeSpec[] {
+  const cls = CLASS_DEFS[classId];
+  if (cls.dualArc) {
+    const perpX = -Math.sin(facingAngle);
+    const perpY = Math.cos(facingAngle);
+    const fwdX = Math.cos(facingAngle);
+    const fwdY = Math.sin(facingAngle);
+    return [
+      {
+        x: originX + perpX * ROGUE_DAGGER_HAND_OFFSET + fwdX * 2,
+        y: originY + perpY * ROGUE_DAGGER_HAND_OFFSET + fwdY * 2,
+        angle: facingAngle + ROGUE_DAGGER_SPREAD,
+        halfArc: ROGUE_DAGGER_HALF_ARC,
+        sweep: Math.PI * 0.52,
+        handIndex: 0,
+      },
+      {
+        x: originX - perpX * ROGUE_DAGGER_HAND_OFFSET + fwdX * 2,
+        y: originY - perpY * ROGUE_DAGGER_HAND_OFFSET + fwdY * 2,
+        angle: facingAngle - ROGUE_DAGGER_SPREAD,
+        halfArc: ROGUE_DAGGER_HALF_ARC,
+        sweep: Math.PI * 0.52,
+        handIndex: 1,
+      },
+    ];
+  }
+
+  return [
+    {
+      x: originX,
+      y: originY,
+      angle: facingAngle,
+      halfArc: cls.slashHalfArc ?? Math.PI * 0.48,
+      sweep: Math.PI * 0.88,
+      handIndex: 0,
+    },
+  ];
+}
+
+export interface ScheduledMeleeStrike {
+  timer: number;
+  angleOffset: number;
+  color: string;
+  damage: number;
+  handIndex: number;
+}
+
+/**
+ * Schedules staggered hand swings for Rogue and delayed rear/echo
+ * follow-ups for melee Twin Slash upgrades.
+ */
+export function buildMeleeSlashSchedule(
+  classId: ClassId,
+  twinSlashLevel: number,
+  slashColor: string,
+  goldColor: string,
+  damage: number
+): ScheduledMeleeStrike[] {
+  const isDual = Boolean(CLASS_DEFS[classId].dualArc);
+  const delayed: ScheduledMeleeStrike[] = [];
+
+  if (isDual) {
+    delayed.push({
+      timer: ROGUE_HAND_DELAY,
+      angleOffset: 0,
+      color: slashColor,
+      damage,
+      handIndex: 1,
+    });
+  }
+
+  if (twinSlashLevel >= 1) {
+    delayed.push({
+      timer: TWIN_SLASH_DELAY,
+      angleOffset: Math.PI,
+      color: goldColor,
+      damage,
+      handIndex: 0,
+    });
+    if (isDual) {
+      delayed.push({
+        timer: TWIN_SLASH_DELAY + ROGUE_HAND_DELAY,
+        angleOffset: Math.PI,
+        color: goldColor,
+        damage,
+        handIndex: 1,
+      });
+    }
+  }
+
+  if (twinSlashLevel >= 2) {
+    delayed.push({
+      timer: TWIN_SLASH_DELAY * 2,
+      angleOffset: 0,
+      color: goldColor,
+      damage,
+      handIndex: 0,
+    });
+    if (isDual) {
+      delayed.push({
+        timer: TWIN_SLASH_DELAY * 2 + ROGUE_HAND_DELAY,
+        angleOffset: 0,
+        color: goldColor,
+        damage,
+        handIndex: 1,
+      });
+    }
+  }
+
+  return delayed;
+}
+
+export interface ArrowBallisticsInput {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  dist: number;
+  drop: number;
+  dropVy: number;
+  angle: number;
+  dropStartDist: number;
+  maxDist: number;
+}
+
+export interface ArrowBallisticsOutput {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  dist: number;
+  drop: number;
+  dropVy: number;
+  angle: number;
+  landed: boolean;
+}
+
+/**
+ * Advances archer arrow flight: travels flat until dropStartDist,
+ * then gently slows and arcs downward to the floor before maxDist.
+ */
+export function stepArrowBallistics(
+  state: ArrowBallisticsInput,
+  dt: number
+): ArrowBallisticsOutput {
+  const stepDist = Math.hypot(state.vx * dt, state.vy * dt);
+  const nextDist = state.dist + stepDist;
+  let vx = state.vx;
+  let vy = state.vy;
+  let drop = state.drop;
+  let dropVy = state.dropVy;
+  let angle = state.angle;
+
+  if (nextDist >= state.dropStartDist) {
+    const drag = Math.pow(0.28, dt);
+    vx *= drag;
+    vy *= drag;
+    dropVy += ARROW_DROP_GRAVITY * dt;
+    drop += dropVy * dt;
+    // Slightly tilt arrow nose downward as it drops toward the crypt floor
+    const dirX = Math.cos(state.angle) >= 0 ? 1 : -1;
+    angle = state.angle + dirX * Math.min(0.42, drop * 0.032) * Math.min(1, dt * 8);
+  }
+
+  const nextX = state.x + vx * dt;
+  const nextY = state.y + vy * dt;
+  const landed = nextDist >= state.maxDist || drop >= ARROW_MAX_DROP;
+
+  return {
+    x: nextX,
+    y: nextY,
+    vx,
+    vy,
+    dist: nextDist,
+    drop: Math.min(ARROW_MAX_DROP, drop),
+    dropVy,
+    angle,
+    landed,
+  };
+}
+
 export function isSpikePhaseDangerous(phase: number): 'off' | 'warn' | 'on' {
   // 4.2s full cycle: 0..2.2 off, 2.2..3.1 warn telegraph, 3.1..4.2 active spikes
   const t = ((phase % 4.2) + 4.2) % 4.2;
@@ -595,11 +1029,133 @@ export function isSpikePhaseDangerous(phase: number): 'off' | 'warn' | 'on' {
   return 'on';
 }
 
+export function isPointInLavaPool(x: number, y: number, pool: LavaPoolDef): boolean {
+  if (pool.phase !== 'active') return false;
+  return x > pool.x + 2 && x < pool.x + 14 && y > pool.y + 2 && y < pool.y + 14;
+}
+
+export function getLavaEnemyBurnDamage(wave: number): number {
+  return Math.round(6 * (1 + (Math.max(1, wave) - 1) * 0.08));
+}
+
+export function findRandomLavaEruptionSpot(
+  playerPositions: readonly Vec2[],
+  pillars: readonly Rect[],
+  spikes: readonly Vec2[],
+  props: readonly Rect[],
+  existingLava: readonly LavaPoolDef[],
+  rng: () => number = Math.random
+): Vec2 | null {
+  if (existingLava.length >= MAX_LAVA_POOLS) return null;
+
+  const candidates: Vec2[] = [];
+  for (let row = 3; row <= 8; row++) {
+    for (let col = 2; col <= 17; col++) {
+      candidates.push({ x: col * TILE, y: row * TILE });
+    }
+  }
+
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.min(0.999999, Math.max(0, rng())) * (i + 1));
+    const tmp = candidates[i];
+    candidates[i] = candidates[j];
+    candidates[j] = tmp;
+  }
+
+  for (const spot of candidates) {
+    const cx = spot.x + 8;
+    const cy = spot.y + 8;
+
+    let blocked = false;
+    for (const p of playerPositions) {
+      if (Math.hypot(cx - p.x, cy - p.y) < 26) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    for (const pl of pillars) {
+      if (Math.hypot(cx - (pl.x + pl.w / 2), cy - (pl.y + pl.h / 2)) < 22) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    for (const sp of spikes) {
+      if (Math.hypot(cx - (sp.x + 8), cy - (sp.y + 8)) < 22) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    for (const pr of props) {
+      if (Math.hypot(cx - (pr.x + pr.w / 2), cy - (pr.y + pr.h / 2)) < 20) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    for (const lv of existingLava) {
+      if (Math.hypot(cx - (lv.x + 8), cy - (lv.y + 8)) < 20) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    return spot;
+  }
+
+  return null;
+}
+
+export function tickLavaPools(
+  pools: readonly LavaPoolDef[],
+  dt: number
+): { next: LavaPoolDef[]; erupted: LavaPoolDef[]; cooled: LavaPoolDef[] } {
+  const next: LavaPoolDef[] = [];
+  const erupted: LavaPoolDef[] = [];
+  const cooled: LavaPoolDef[] = [];
+
+  for (const pool of pools) {
+    if (pool.phase === 'telegraph') {
+      const timer = pool.timer - dt;
+      if (timer <= 0) {
+        const active: LavaPoolDef = {
+          ...pool,
+          phase: 'active',
+          timer: pool.permanent ? 0 : LAVA_ACTIVE_SECONDS,
+        };
+        next.push(active);
+        erupted.push(active);
+      } else {
+        next.push({ ...pool, timer });
+      }
+    } else if (!pool.permanent) {
+      const timer = pool.timer - dt;
+      if (timer <= 0) {
+        cooled.push(pool);
+      } else {
+        next.push({ ...pool, timer });
+      }
+    } else {
+      next.push(pool);
+    }
+  }
+
+  return { next, erupted, cooled };
+}
+
 export interface PersistedRecords {
   highScore: number;
   bestWave: number;
   muted: boolean;
   crt: boolean;
+  selectedClass: ClassId;
 }
 
 const STORAGE_KEY = 'ember_crypt_records_v1';
@@ -610,6 +1166,7 @@ export function loadRecords(): PersistedRecords {
     bestWave: 0,
     muted: false,
     crt: true,
+    selectedClass: 'knight',
   };
   try {
     if (typeof localStorage === 'undefined') return fallback;
@@ -621,6 +1178,7 @@ export function loadRecords(): PersistedRecords {
       bestWave: Number.isFinite(parsed.bestWave) ? Math.max(0, Math.floor(parsed.bestWave!)) : 0,
       muted: Boolean(parsed.muted),
       crt: parsed.crt === undefined ? true : Boolean(parsed.crt),
+      selectedClass: sanitizeClassId(parsed.selectedClass),
     };
   } catch {
     return fallback;

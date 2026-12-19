@@ -1,4 +1,14 @@
-import { EnemyKind, PillarDef, SpikeDef, UpgradeDef, UpgradeId } from './rules';
+import {
+  BossKind,
+  ClassId,
+  EnemyKind,
+  LavaPoolDef,
+  PillarDef,
+  ProjectileStyle,
+  SpikeDef,
+  UpgradeDef,
+  UpgradeId,
+} from './rules';
 
 export const PLAYER_SLOT_COLORS = [
   '#c92a3e', // P1: Crimson
@@ -25,6 +35,7 @@ export interface NetPlayerState {
   id: string;
   slot: number; // 0..3
   name: string;
+  classId: ClassId;
   x: number;
   y: number;
   facing: 'down' | 'up' | 'left' | 'right';
@@ -44,6 +55,7 @@ export interface NetPlayerState {
 export interface NetEnemyState {
   id: number;
   kind: EnemyKind;
+  bossKind?: BossKind;
   x: number;
   y: number;
   hp: number;
@@ -71,6 +83,9 @@ export interface NetProjectileState {
   x: number;
   y: number;
   angle: number;
+  owner: 'player' | 'enemy';
+  style: ProjectileStyle;
+  drop?: number;
 }
 
 export interface NetPickupState {
@@ -93,6 +108,8 @@ export interface NetRoomSnapshot {
   spikeElapsed: number;
   wave: number;
   isBossWave: boolean;
+  bossKind?: BossKind;
+  bossName?: string;
   waveBannerText: string;
   waveBannerTimer: number;
   enemiesRemaining: number;
@@ -106,6 +123,7 @@ export interface NetRoomSnapshot {
   enemies: NetEnemyState[];
   pillars: PillarDef[];
   spikes: SpikeDef[];
+  lava: LavaPoolDef[];
   props: NetPropState[];
   projectiles: NetProjectileState[];
   pickups: NetPickupState[];
@@ -114,7 +132,15 @@ export interface NetRoomSnapshot {
 }
 
 export type NetEvent =
-  | { type: 'slash'; x: number; y: number; angle: number; radius: number; color: string }
+  | {
+      type: 'slash';
+      x: number;
+      y: number;
+      angle: number;
+      radius: number;
+      color: string;
+      sweep?: number;
+    }
   | { type: 'hit'; x: number; y: number; amount: number; color: string; heavy: boolean }
   | { type: 'kill'; x: number; y: number; kind: EnemyKind }
   | { type: 'crate'; x: number; y: number; kind: 'crate' | 'pot' }
@@ -124,8 +150,15 @@ export type NetEvent =
   | { type: 'lightning'; points: { x: number; y: number }[] }
   | { type: 'slam'; x: number; y: number; maxRadius: number }
   | { type: 'arrow' }
+  | { type: 'shoot'; style: ProjectileStyle }
+  | { type: 'summon'; x: number; y: number }
+  | { type: 'boss_spawn'; bossKind: BossKind; name: string }
   | { type: 'wave'; wave: number; isBoss: boolean }
   | { type: 'layout_shift'; pillars: PillarDef[]; props: { x: number; y: number }[] }
+  | { type: 'lava_crack'; x: number; y: number }
+  | { type: 'lava_erupt'; x: number; y: number }
+  | { type: 'lava_cool'; x: number; y: number }
+  | { type: 'lava_dash'; x: number; y: number }
   | { type: 'revive'; x: number; y: number; name: string }
   | { type: 'levelup'; level: number; choices: UpgradeDef[] }
   | { type: 'upgrade_picked'; name: string; accent: string }
@@ -134,7 +167,7 @@ export type NetEvent =
 
 // Client -> Server messages
 export type ClientMessage =
-  | { type: 'join'; roomCode?: string; name?: string; create?: boolean }
+  | { type: 'join'; roomCode?: string; name?: string; create?: boolean; classId?: ClassId }
   | { type: 'input'; dx: number; dy: number; slash: boolean; dash: boolean }
   | { type: 'restart' }
   | { type: 'upgrade'; index: number }
@@ -142,7 +175,14 @@ export type ClientMessage =
 
 // Server -> Client messages
 export type ServerMessage =
-  | { type: 'joined'; playerId: string; slot: number; roomCode: string; name: string }
+  | {
+      type: 'joined';
+      playerId: string;
+      slot: number;
+      roomCode: string;
+      name: string;
+      classId: ClassId;
+    }
   | { type: 'error'; message: string }
   | { type: 'state'; snapshot: NetRoomSnapshot }
   | { type: 'events'; events: NetEvent[] }

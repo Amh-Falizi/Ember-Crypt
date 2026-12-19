@@ -5,23 +5,35 @@ import {
   applyUpgrade,
   ARENA_PILLARS,
   ARENA_SPIKES,
+  BossKind,
+  buildMeleeSlashSchedule,
   buildWavePlan,
   clampEntityToRoom,
+  ClassId,
   computeDerivedCombat,
   createInitialStats,
   DEFAULT_TITLE_PROPS,
   EnemyKind,
+  findRandomLavaEruptionSpot,
   GAME_H,
   GAME_W,
   GameMode,
   generateWaveLayout,
+  getBossDef,
   getEnemyBaseStats,
+  getLavaEnemyBurnDamage,
+  getMeleeStrikeSpecs,
+  isPointInLavaPool,
   isPointInSlashArc,
   isSpikePhaseDangerous,
+  LAVA_TELEGRAPH_SECONDS,
+  LavaPoolDef,
   loadRecords,
   normalizeVector,
+  pickRandomBossKind,
   PillarDef,
   PlayerStats,
+  ProjectileStyle,
   Rect,
   resolveWorldObstacles,
   rollUpgradeChoices,
@@ -29,9 +41,13 @@ import {
   ROOM_LEFT,
   ROOM_RIGHT,
   ROOM_TOP,
+  sanitizeClassId,
   saveRecords,
+  ScheduledMeleeStrike,
   shouldSlimeSplit,
   SpikeDef,
+  stepArrowBallistics,
+  tickLavaPools,
   TILE,
   UpgradeDef,
   UpgradeId,
@@ -43,7 +59,12 @@ import {
   PLAYER_SLOT_COLORS,
   ServerMessage,
 } from './protocol';
-import { getHeroSpritesForSlot, getSpriteBank, SpriteBank, SpriteVariant } from './sprites';
+import {
+  getHeroSpritesForClassAndSlot,
+  getSpriteBank,
+  SpriteBank,
+  SpriteVariant,
+} from './sprites';
 
 // Crisp 3x5 bitmap glyphs rendered directly onto the 320x180 pixel canvas
 const MINI_FONT: Record<string, string[]> = {
@@ -103,10 +124,13 @@ export interface HudSnapshot {
   muted: boolean;
   crt: boolean;
   isBossWave: boolean;
+  bossKind?: BossKind;
   bossName: string;
+  bossAccent: string;
   bossHp: number;
   bossMaxHp: number;
   dashReadyRatio: number;
+  selectedClass: ClassId;
   upgradeChoices: UpgradeDef[];
   selectedUpgradeIndex: number;
   activeUpgrades: Partial<Record<UpgradeId, number>>;
@@ -122,6 +146,7 @@ export interface HudSnapshot {
     id: string;
     slot: number;
     name: string;
+    classId: ClassId;
     hp: number;
     maxHp: number;
     downed: boolean;
@@ -132,6 +157,8 @@ export interface HudSnapshot {
 interface EnemyEntity {
   id: number;
   kind: EnemyKind;
+  bossKind?: BossKind;
+  bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon';
   x: number;
   y: number;
   vx: number;
@@ -156,6 +183,7 @@ interface EnemyEntity {
   facingLeft: boolean;
   dyingTimer: number;
   slashHitIds: number;
+  lavaBurnTimer: number;
 }
 
 interface PropEntity {
@@ -177,6 +205,16 @@ interface ProjectileEntity {
   life: number;
   damage: number;
   angle: number;
+  owner: 'player' | 'enemy';
+  style: ProjectileStyle;
+  pierce: number;
+  knockSpeed: number;
+  hitEnemyIds: Set<number>;
+  dist?: number;
+  drop?: number;
+  dropVy?: number;
+  dropStartDist?: number;
+  maxDist?: number;
 }
 
 interface PickupEntity {
@@ -199,6 +237,7 @@ interface SlashArcEffect {
   timer: number;
   duration: number;
   color: string;
+  sweep?: number;
 }
 
 interface ShockwaveEffect {
@@ -284,7 +323,8 @@ export class EmberCryptEngine {
   private hudEmitTimer = 0;
 
   private mode: GameMode = 'title';
-  private stats: PlayerStats = createInitialStats();
+  private selectedClass: ClassId = 'knight';
+  private stats: PlayerStats = createInitialStats('knight');
   private highScore = 0;
   private bestWave = 0;
   private crt = true;
@@ -298,6 +338,8 @@ export class EmberCryptEngine {
   private hpScale = 1;
   private speedScale = 1;
   private isBossWave = false;
+  private activeBossKind?: BossKind;
+  private activeBossName = 'CRYPT KNIGHT';
 
   private hitstopTimer = 0;
   private shakeTrauma = 0;
@@ -337,6 +379,7 @@ export class EmberCryptEngine {
   private projectiles: ProjectileEntity[] = [];
   private pickups: PickupEntity[] = [];
   private slashes: SlashArcEffect[] = [];
+  private pendingSlashes: ScheduledMeleeStrike[] = [];
   private shockwaves: ShockwaveEffect[] = [];
   private afterimages: Afterimage[] = [];
   private flames: FlamePatch[] = [];
@@ -354,6 +397,10 @@ export class EmberCryptEngine {
   }));
   private layoutStartTime = 0;
   private trapSoundTriggered: boolean[] = [];
+  private lava: LavaPoolDef[] = [];
+  private lavaEruptTimer = 6.5;
+  private lavaDashSparkTimer = 0;
+  private lavaEmberTimer = 0.2;
 
   // Upgrade modal state
   private upgradeChoices: UpgradeDef[] = [];
@@ -410,6 +457,8 @@ export class EmberCryptEngine {
     this.highScore = records.highScore;
     this.bestWave = records.bestWave;
     this.crt = records.crt;
+    this.selectedClass = records.selectedClass;
+    this.stats = createInitialStats(this.selectedClass);
     this.audio = new RetroAudio(records.muted);
 
     this.roomBg = this.buildRoomBackground();
@@ -587,6 +636,7 @@ export class EmberCryptEngine {
     this.interpPlayers.clear();
     this.interpEnemies.clear();
     this.slashes = [];
+    this.pendingSlashes = [];
     this.shockwaves = [];
     this.afterimages = [];
     this.bolts = [];
@@ -614,6 +664,7 @@ export class EmberCryptEngine {
         create: Boolean(opts.create),
         roomCode: opts.roomCode,
         name: opts.name,
+        classId: this.selectedClass,
       });
     };
 
@@ -700,9 +751,10 @@ export class EmberCryptEngine {
             y: ev.y,
             angle: ev.angle,
             radius: ev.radius,
-            timer: 0.15,
-            duration: 0.15,
+            timer: 0.14,
+            duration: 0.14,
             color: ev.color,
+            sweep: ev.sweep,
           });
           this.audio.sfxSwing();
           break;
@@ -780,6 +832,22 @@ export class EmberCryptEngine {
         case 'arrow':
           this.audio.sfxArrow();
           break;
+        case 'shoot':
+          if (ev.style === 'bolt') this.audio.sfxCastBolt();
+          else if (ev.style === 'fireball') this.audio.sfxFireball();
+          else if (ev.style === 'soul') this.audio.sfxCastBolt();
+          else this.audio.sfxBowShot();
+          break;
+        case 'summon':
+          this.spawnBurst(ev.x, ev.y, 12, PALETTE_HEX.violet, 48);
+          this.audio.sfxSummon();
+          break;
+        case 'boss_spawn':
+          this.activeBossKind = ev.bossKind;
+          this.activeBossName = ev.name;
+          this.spawnBurst(160, 48, 22, getBossDef(ev.bossKind).accent, 65);
+          this.audio.sfxBossSlam();
+          break;
         case 'wave':
           if (ev.wave > 1) this.audio.sfxWaveStart();
           break;
@@ -790,6 +858,23 @@ export class EmberCryptEngine {
           for (const pr of ev.props) {
             this.spawnBurst(pr.x + 7, pr.y + 8, 4, PALETTE_HEX.wood, 22);
           }
+          break;
+        case 'lava_crack':
+          this.spawnBurst(ev.x, ev.y, 7, PALETTE_HEX.ember, 28);
+          this.audio.sfxLavaCrack();
+          break;
+        case 'lava_erupt':
+          this.spawnBurst(ev.x, ev.y, 14, PALETTE_HEX.gold, 56);
+          this.spawnBurst(ev.x, ev.y, 8, PALETTE_HEX.ember, 42);
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+          this.audio.sfxLavaErupt();
+          break;
+        case 'lava_cool':
+          this.spawnBurst(ev.x, ev.y, 8, PALETTE_HEX.steel, 22);
+          break;
+        case 'lava_dash':
+          this.spawnBurst(ev.x, ev.y, 4, PALETTE_HEX.gold, 34);
+          this.audio.sfxLavaSizzle();
           break;
         case 'revive':
           this.spawnFloatText('REVIVED!', ev.x, ev.y - 12, PALETTE_HEX.slime);
@@ -1021,8 +1106,10 @@ export class EmberCryptEngine {
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
 
-    this.stats = createInitialStats();
+    this.stats = createInitialStats(this.selectedClass);
     this.wave = 1;
+    this.activeBossKind = undefined;
+    this.activeBossName = 'CRYPT KNIGHT';
     this.endReason = null;
     this.endBeatTimer = 0;
     this.hitstopTimer = 0;
@@ -1052,6 +1139,7 @@ export class EmberCryptEngine {
     this.projectiles = [];
     this.pickups = [];
     this.slashes = [];
+    this.pendingSlashes = [];
     this.shockwaves = [];
     this.afterimages = [];
     this.flames = [];
@@ -1114,6 +1202,17 @@ export class EmberCryptEngine {
     this.emitHud();
   }
 
+  public setSelectedClass(classId: ClassId): void {
+    const next = sanitizeClassId(classId);
+    if (this.selectedClass === next) return;
+    this.selectedClass = next;
+    this.stats = createInitialStats(next);
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.persistRecords();
+    this.emitHud();
+  }
+
   public chooseUpgrade(index: number): void {
     if (this.mode !== 'upgrade') return;
     if (this.isCoop) {
@@ -1164,6 +1263,7 @@ export class EmberCryptEngine {
       bestWave: this.bestWave,
       muted: this.audio.isMuted(),
       crt: this.crt,
+      selectedClass: this.selectedClass,
     });
   }
 
@@ -1200,12 +1300,16 @@ export class EmberCryptEngine {
     }));
     this.layoutStartTime = this.elapsedTime;
     this.trapSoundTriggered = this.spikes.map(() => false);
+    this.lava = [];
+    this.lavaEruptTimer = 6.5;
   }
 
   private applyWaveLayout(waveNum: number): void {
     const layout = generateWaveLayout(waveNum, [{ x: this.px, y: this.py }]);
     this.pillars = layout.pillars;
     this.spikes = layout.spikes;
+    this.lava = layout.lava.map((lv) => ({ ...lv, id: this.nextId++ }));
+    this.lavaEruptTimer = 6.0 + Math.random() * 2.0;
     this.props = layout.props.map((slot) => ({
       id: this.nextId++,
       kind: slot.kind,
@@ -1240,6 +1344,10 @@ export class EmberCryptEngine {
     const plan = buildWavePlan(waveNum);
     this.wave = plan.wave;
     this.isBossWave = plan.isBossWave;
+    if (!plan.isBossWave) {
+      this.activeBossKind = undefined;
+      this.activeBossName = 'CRYPT KNIGHT';
+    }
     this.pendingSpawns = [...plan.spawns];
     this.hpScale = plan.hpScale;
     this.speedScale = plan.speedScale;
@@ -1269,8 +1377,17 @@ export class EmberCryptEngine {
     return obs;
   }
 
-  private spawnEnemy(kind: EnemyKind, customX?: number, customY?: number): void {
+  private spawnEnemy(
+    kind: EnemyKind,
+    customX?: number,
+    customY?: number,
+    forcedBossKind?: BossKind
+  ): void {
+    const bossKind = kind === 'boss' ? forcedBossKind ?? pickRandomBossKind() : undefined;
+    const bossDef = bossKind ? getBossDef(bossKind) : undefined;
     const stats = getEnemyBaseStats(kind, this.hpScale, this.speedScale);
+    const maxHp = bossDef ? Math.round(stats.hp * bossDef.hpMult) : stats.hp;
+    const speed = bossDef ? stats.speed * bossDef.speedMult : stats.speed;
     let sx = customX ?? 0;
     let sy = customY ?? 0;
 
@@ -1303,14 +1420,15 @@ export class EmberCryptEngine {
     this.enemies.push({
       id: this.nextId++,
       kind,
+      bossKind,
       x: pos.x,
       y: pos.y,
       vx: 0,
       vy: 0,
       radius: stats.radius,
-      hp: stats.hp,
-      maxHp: stats.hp,
-      speed: stats.speed,
+      hp: maxHp,
+      maxHp,
+      speed,
       xp: stats.xp,
       coins: stats.coins,
       score: stats.score,
@@ -1327,14 +1445,23 @@ export class EmberCryptEngine {
       facingLeft: false,
       dyingTimer: 0,
       slashHitIds: -1,
+      lavaBurnTimer: 0,
     });
+
+    if (bossDef && bossKind) {
+      this.activeBossKind = bossKind;
+      this.activeBossName = bossDef.name;
+      this.waveBannerText = bossDef.name;
+      this.waveBannerTimer = 2.0;
+      this.audio.sfxBossSlam();
+    }
 
     this.spawnBurst(
       pos.x,
       pos.y,
-      kind === 'boss' ? 20 : 8,
-      kind === 'boss' ? PALETTE_HEX.ember : PALETTE_HEX.violet,
-      42
+      kind === 'boss' ? 22 : 8,
+      bossDef ? bossDef.accent : PALETTE_HEX.violet,
+      46
     );
   }
 
@@ -1469,6 +1596,7 @@ export class EmberCryptEngine {
     this.updateWaveSpawns(dt);
     this.updatePlayer(dt);
     this.updateTraps(dt);
+    this.updateLava(dt);
     this.updateFlames(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
@@ -1516,13 +1644,29 @@ export class EmberCryptEngine {
   }
 
   private updatePlayer(dt: number): void {
-    const derived = computeDerivedCombat(this.stats.upgrades);
+    const derived = computeDerivedCombat(this.stats.upgrades, this.selectedClass);
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.slashCooldown = Math.max(0, this.slashCooldown - dt);
     this.slashBuffer = Math.max(0, this.slashBuffer - dt);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.dashBuffer = Math.max(0, this.dashBuffer - dt);
+
+    // Tick delayed follow-up melee Twin Slash strikes
+    for (let i = this.pendingSlashes.length - 1; i >= 0; i--) {
+      const ps = this.pendingSlashes[i];
+      ps.timer -= dt;
+      if (ps.timer <= 0) {
+        this.pendingSlashes.splice(i, 1);
+        this.executeMeleeStrike(
+          derived,
+          this.facingAngle + ps.angleOffset,
+          ps.color,
+          ps.damage,
+          ps.handIndex
+        );
+      }
+    }
 
     // Relax squash-and-stretch back to 1
     this.squashX += (1 - this.squashX) * Math.min(1, dt * 16);
@@ -1561,7 +1705,7 @@ export class EmberCryptEngine {
     if (this.slashBuffer > 0 && this.slashCooldown <= 0) {
       this.slashBuffer = 0;
       this.slashCooldown = derived.slashCooldown;
-      this.performSlash(derived);
+      this.performAttack(derived);
     }
 
     let vx = 0;
@@ -1621,30 +1765,101 @@ export class EmberCryptEngine {
     this.py = next.y;
   }
 
-  private performSlash(derived: ReturnType<typeof computeDerivedCombat>): void {
-    const slashId = this.nextId++;
-    this.audio.sfxSwing();
-    this.squashX = 1.15;
-    this.squashY = 0.88;
-
-    const angles = [this.facingAngle];
-    if (derived.twinSlashLevel > 0) {
-      angles.push(this.facingAngle + Math.PI);
+  private performAttack(derived: ReturnType<typeof computeDerivedCombat>): void {
+    if (derived.attackStyle === 'projectile') {
+      const angles = [this.facingAngle];
+      if (derived.twinSlashLevel >= 1) {
+        angles.push(this.facingAngle - 0.22, this.facingAngle + 0.22);
+      }
+      if (derived.twinSlashLevel >= 2) {
+        angles.push(this.facingAngle - 0.42, this.facingAngle + 0.42);
+      }
+      for (const angle of angles) {
+        const dx = Math.cos(angle);
+        const dy = Math.sin(angle);
+        this.projectiles.push({
+          x: this.px + dx * 6,
+          y: this.py + dy * 6,
+          vx: dx * derived.projectileSpeed,
+          vy: dy * derived.projectileSpeed,
+          life: 1.5,
+          damage: derived.slashDamage,
+          angle,
+          owner: 'player',
+          style: derived.projectileStyle,
+          pierce: derived.projectilePierce,
+          knockSpeed: derived.knockback,
+          hitEnemyIds: new Set(),
+          dist: 0,
+          drop: 0,
+          dropVy: 0,
+          dropStartDist: derived.projectileDropStartDist,
+          maxDist: derived.projectileMaxDist,
+        });
+      }
+      this.squashX = derived.projectileStyle === 'bolt' ? 1.18 : 1.1;
+      this.squashY = derived.projectileStyle === 'bolt' ? 0.86 : 0.92;
+      if (derived.projectileStyle === 'bolt') {
+        this.audio.sfxCastBolt();
+        this.spawnBurst(
+          this.px + Math.cos(this.facingAngle) * 7,
+          this.py + Math.sin(this.facingAngle) * 7,
+          7,
+          PALETTE_HEX.cyan,
+          40
+        );
+      } else {
+        this.audio.sfxBowShot();
+      }
+      return;
     }
 
+    this.executeMeleeStrike(derived, this.facingAngle, derived.slashColor, derived.slashDamage, 0);
+
+    const delayed = buildMeleeSlashSchedule(
+      this.selectedClass,
+      derived.twinSlashLevel,
+      derived.slashColor,
+      PALETTE_HEX.gold,
+      derived.slashDamage
+    );
+    for (const strike of delayed) {
+      this.pendingSlashes.push(strike);
+    }
+  }
+
+  private executeMeleeStrike(
+    derived: ReturnType<typeof computeDerivedCombat>,
+    baseAngle: number,
+    slashColor: string,
+    damage: number,
+    handIndex?: number
+  ): void {
+    this.audio.sfxSwing();
+    this.squashX = derived.dualArc ? 1.12 : 1.15;
+    this.squashY = derived.dualArc ? 0.9 : 0.88;
+
+    const allStrikes = getMeleeStrikeSpecs(this.px, this.py, baseAngle, this.selectedClass);
+    const strikes =
+      handIndex !== undefined
+        ? allStrikes.filter((s) => s.handIndex === handIndex)
+        : allStrikes;
+    const arcDuration = derived.dualArc ? 0.11 : 0.15;
     let hitSomething = false;
     let heavyKill = false;
 
-    for (const angle of angles) {
+    for (const spec of strikes) {
+      const strikeSlashId = this.nextId++;
       this.slashes.push({
-        id: slashId,
-        x: this.px,
-        y: this.py,
-        angle,
+        id: strikeSlashId,
+        x: spec.x,
+        y: spec.y,
+        angle: spec.angle,
         radius: derived.slashRadius,
-        timer: 0.15,
-        duration: 0.15,
-        color: derived.twinSlashLevel > 0 ? PALETTE_HEX.gold : PALETTE_HEX.bone,
+        timer: arcDuration,
+        duration: arcDuration,
+        color: slashColor,
+        sweep: spec.sweep,
       });
 
       // Check destructible props
@@ -1654,20 +1869,20 @@ export class EmberCryptEngine {
         const cy = prop.y + prop.h / 2;
         if (
           isPointInSlashArc(
-            this.px,
-            this.py,
-            angle,
+            spec.x,
+            spec.y,
+            spec.angle,
             cx,
             cy,
             8,
             derived.slashRadius,
-            Math.PI * 0.46
+            spec.halfArc
           )
         ) {
-          prop.hp -= derived.slashDamage >= 30 ? 2 : 1;
+          prop.hp -= damage >= 30 ? 2 : 1;
           prop.flashTimer = 0.08;
           hitSomething = true;
-          this.spawnDirectionalSparks(cx, cy, angle, 5, PALETTE_HEX.wood);
+          this.spawnDirectionalSparks(cx, cy, spec.angle, 4, PALETTE_HEX.wood);
           if (prop.hp <= 0) {
             this.breakProp(prop, i);
           } else {
@@ -1676,29 +1891,30 @@ export class EmberCryptEngine {
         }
       }
 
-      // Check enemies
+      // Check enemies (each hand of Rogue uses its own strikeSlashId so both daggers can land)
       for (const e of this.enemies) {
-        if (e.dyingTimer > 0 || e.slashHitIds === slashId) continue;
+        if (e.dyingTimer > 0 || e.slashHitIds === strikeSlashId) continue;
         if (
           isPointInSlashArc(
-            this.px,
-            this.py,
-            angle,
+            spec.x,
+            spec.y,
+            spec.angle,
             e.x,
             e.y,
             e.radius,
             derived.slashRadius,
-            Math.PI * 0.48
+            spec.halfArc
           )
         ) {
-          e.slashHitIds = slashId;
+          e.slashHitIds = strikeSlashId;
           hitSomething = true;
+          const kb = e.kind === 'boss' ? derived.knockback * 0.34 : derived.knockback;
           const killed = this.damageEnemy(
             e,
-            derived.slashDamage,
-            Math.cos(angle) * (e.kind === 'boss' ? 45 : 135),
-            Math.sin(angle) * (e.kind === 'boss' ? 45 : 135),
-            PALETTE_HEX.bone
+            damage,
+            Math.cos(spec.angle) * kb,
+            Math.sin(spec.angle) * kb,
+            slashColor
           );
           if (killed) heavyKill = true;
 
@@ -1711,8 +1927,8 @@ export class EmberCryptEngine {
     }
 
     if (hitSomething) {
-      this.hitstopTimer = Math.max(this.hitstopTimer, heavyKill ? 0.042 : 0.028);
-      this.shakeTrauma = Math.min(1, this.shakeTrauma + (heavyKill ? 0.34 : 0.2));
+      this.hitstopTimer = Math.max(this.hitstopTimer, heavyKill ? 0.042 : 0.024);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + (heavyKill ? 0.34 : 0.18));
     }
   }
 
@@ -1936,6 +2152,93 @@ export class EmberCryptEngine {
     }
   }
 
+  private updateLava(dt: number): void {
+    // Periodic mid-wave eruptions that crack open with a clear telegraph before turning molten
+    this.lavaEruptTimer -= dt;
+    if (this.lavaEruptTimer <= 0) {
+      this.lavaEruptTimer = 6.0 + Math.random() * 2.0;
+      const spot = findRandomLavaEruptionSpot(
+        [{ x: this.px, y: this.py }],
+        this.pillars,
+        this.spikes,
+        this.props,
+        this.lava
+      );
+      if (spot) {
+        this.lava.push({
+          id: this.nextId++,
+          x: spot.x,
+          y: spot.y,
+          phase: 'telegraph',
+          timer: LAVA_TELEGRAPH_SECONDS,
+          permanent: false,
+          phaseOffset: Math.random() * Math.PI * 2,
+        });
+        this.spawnBurst(spot.x + 8, spot.y + 8, 7, PALETTE_HEX.ember, 28);
+        this.audio.sfxLavaCrack();
+      }
+    }
+
+    const tick = tickLavaPools(this.lava, dt);
+    this.lava = tick.next;
+    for (const pool of tick.erupted) {
+      this.spawnBurst(pool.x + 8, pool.y + 8, 14, PALETTE_HEX.gold, 56);
+      this.spawnBurst(pool.x + 8, pool.y + 8, 8, PALETTE_HEX.ember, 42);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+      this.audio.sfxLavaErupt();
+    }
+    for (const pool of tick.cooled) {
+      this.spawnBurst(pool.x + 8, pool.y + 8, 8, PALETTE_HEX.steel, 22);
+    }
+
+    // Subtle rising pixel embers from active lava pools
+    this.lavaEmberTimer -= dt;
+    if (this.lavaEmberTimer <= 0) {
+      this.lavaEmberTimer = 0.24;
+      this.spawnLavaEmbers(this.lava);
+    }
+
+    // Player lava check (dashing skips lava burn damage)
+    if (this.lavaDashSparkTimer > 0) {
+      this.lavaDashSparkTimer = Math.max(0, this.lavaDashSparkTimer - dt);
+    }
+    for (const pool of this.lava) {
+      if (!isPointInLavaPool(this.px, this.py, pool)) continue;
+      if (this.dashTimer > 0) {
+        if (this.lavaDashSparkTimer <= 0) {
+          this.lavaDashSparkTimer = 0.08;
+          this.spawnBurst(this.px, this.py + 3, 4, PALETTE_HEX.gold, 34);
+          this.audio.sfxLavaSizzle();
+        }
+      } else {
+        const hpBefore = this.stats.hp;
+        this.damagePlayer(1, pool.x + 8, pool.y + 8);
+        if (this.stats.hp < hpBefore) {
+          this.spawnBurst(this.px, this.py + 2, 8, PALETTE_HEX.ember, 44);
+          this.audio.sfxLavaSizzle();
+        }
+      }
+      break;
+    }
+
+    // Ground enemies take periodic burn ticks (airborne bats hover safely over lava)
+    const burnDamage = getLavaEnemyBurnDamage(this.wave);
+    for (const e of this.enemies) {
+      if (e.dyingTimer > 0 || e.kind === 'bat') continue;
+      if (e.lavaBurnTimer > 0) {
+        e.lavaBurnTimer = Math.max(0, e.lavaBurnTimer - dt);
+      }
+      if (e.lavaBurnTimer > 0) continue;
+      for (const pool of this.lava) {
+        if (isPointInLavaPool(e.x, e.y, pool)) {
+          e.lavaBurnTimer = 0.45;
+          this.damageEnemy(e, burnDamage, 0, 0, PALETTE_HEX.ember);
+          break;
+        }
+      }
+    }
+  }
+
   private updateFlames(dt: number): void {
     for (let i = this.flames.length - 1; i >= 0; i--) {
       const f = this.flames[i];
@@ -2064,6 +2367,11 @@ export class EmberCryptEngine {
               life: 2.6,
               damage: 1,
               angle: Math.atan2(shotDir.y, shotDir.x),
+              owner: 'enemy',
+              style: 'arrow',
+              pierce: 0,
+              knockSpeed: 0,
+              hitEnemyIds: new Set(),
             });
             this.audio.sfxArrow();
             e.state = 'recover';
@@ -2075,69 +2383,217 @@ export class EmberCryptEngine {
           if (e.stateTimer <= 0) e.state = 'idle';
         }
       } else if (e.kind === 'boss') {
-        if (e.state === 'idle') {
-          moveX = toP.x * e.speed;
-          moveY = toP.y * e.speed;
-          if (e.cooldown <= 0) {
-            if (distP < 58 && Math.random() < 0.65) {
+        const bk: BossKind = e.bossKind ?? 'crypt_knight';
+        if (bk === 'magma_golem') {
+          if (e.state === 'idle') {
+            moveX = toP.x * e.speed;
+            moveY = toP.y * e.speed;
+            if (e.cooldown <= 0) {
               e.state = 'telegraph';
-              e.stateTimer = 0.68;
-              e.aimX = 0; // 0 = ground slam
-              e.aimY = 0;
-            } else {
-              e.state = 'telegraph';
+              e.bossAction = Math.random() < 0.6 ? 'ring' : 'erupt';
+              e.stateTimer = e.bossAction === 'ring' ? 0.72 : 0.62;
+              e.aimX = this.px;
+              e.aimY = this.py;
+              e.flashTimer = 0.16;
+            }
+          } else if (e.state === 'telegraph') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) {
+              if (e.bossAction === 'ring') {
+                const count = 8;
+                const baseAngle = Math.atan2(toP.y, toP.x);
+                for (let k = 0; k < count; k++) {
+                  const a = baseAngle + (Math.PI * 2 * k) / count;
+                  this.projectiles.push({
+                    x: e.x + Math.cos(a) * 10,
+                    y: e.y + Math.sin(a) * 10,
+                    vx: Math.cos(a) * 84,
+                    vy: Math.sin(a) * 84,
+                    life: 2.8,
+                    damage: 1,
+                    angle: a,
+                    owner: 'enemy',
+                    style: 'fireball',
+                    pierce: 0,
+                    knockSpeed: 0,
+                    hitEnemyIds: new Set(),
+                  });
+                }
+                this.audio.sfxFireball();
+                this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+                e.cooldown = 2.05;
+              } else {
+                const spot = findRandomLavaEruptionSpot(
+                  [{ x: this.px, y: this.py }],
+                  this.pillars,
+                  this.spikes,
+                  this.props,
+                  this.lava
+                );
+                if (spot) {
+                  this.lava.push({
+                    id: this.nextId++,
+                    x: spot.x,
+                    y: spot.y,
+                    phase: 'telegraph',
+                    timer: LAVA_TELEGRAPH_SECONDS,
+                    permanent: false,
+                    phaseOffset: Math.random() * Math.PI * 2,
+                  });
+                  this.spawnBurst(spot.x + 8, spot.y + 8, 9, PALETTE_HEX.ember, 34);
+                  this.audio.sfxLavaCrack();
+                }
+                this.shockwaves.push({
+                  x: e.x,
+                  y: e.y + 4,
+                  radius: 8,
+                  maxRadius: 56,
+                  life: 0.4,
+                  duration: 0.4,
+                  hitPlayer: false,
+                });
+                this.audio.sfxBossSlam();
+                this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
+                e.cooldown = 2.25;
+              }
+              e.state = 'recover';
               e.stateTimer = 0.55;
+            }
+          } else if (e.state === 'recover') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) e.state = 'idle';
+          }
+        } else if (bk === 'bone_lich') {
+          if (e.state === 'idle') {
+            if (distP < 68) {
+              moveX = -toP.x * e.speed;
+              moveY = -toP.y * e.speed;
+            } else if (distP > 120) {
+              moveX = toP.x * e.speed;
+              moveY = toP.y * e.speed;
+            } else {
+              moveX = -toP.y * e.speed * 0.72;
+              moveY = toP.x * e.speed * 0.72;
+            }
+            if (e.cooldown <= 0) {
+              const aliveCount = this.enemies.filter((en) => en.dyingTimer <= 0).length;
+              e.bossAction = aliveCount < 8 && Math.random() < 0.38 ? 'summon' : 'volley';
+              e.state = 'telegraph';
+              e.stateTimer = e.bossAction === 'summon' ? 0.75 : 0.6;
+              e.aimX = toP.x;
+              e.aimY = toP.y;
+              e.flashTimer = 0.16;
+            }
+          } else if (e.state === 'telegraph') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) {
+              if (e.bossAction === 'summon') {
+                for (let s = 0; s < 2; s++) {
+                  const angle = Math.atan2(toP.y, toP.x) + (s === 0 ? -0.9 : 0.9);
+                  const sx = e.x + Math.cos(angle) * 26;
+                  const sy = e.y + Math.sin(angle) * 26;
+                  this.spawnEnemy(s === 0 ? 'skeleton' : 'bat', sx, sy);
+                }
+                this.audio.sfxSummon();
+                e.cooldown = 2.6;
+              } else {
+                const base = Math.atan2(toP.y, toP.x);
+                const offsets = [-0.42, -0.21, 0, 0.21, 0.42];
+                for (const off of offsets) {
+                  const a = base + off;
+                  this.projectiles.push({
+                    x: e.x + Math.cos(a) * 8,
+                    y: e.y + Math.sin(a) * 8,
+                    vx: Math.cos(a) * 98,
+                    vy: Math.sin(a) * 98,
+                    life: 2.8,
+                    damage: 1,
+                    angle: a,
+                    owner: 'enemy',
+                    style: 'soul',
+                    pierce: 0,
+                    knockSpeed: 0,
+                    hitEnemyIds: new Set(),
+                  });
+                }
+                this.audio.sfxCastBolt();
+                e.cooldown = 1.95;
+              }
+              e.state = 'recover';
+              e.stateTimer = 0.45;
+            }
+          } else if (e.state === 'recover') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) e.state = 'idle';
+          }
+        } else {
+          // Default: Crypt Knight
+          if (e.state === 'idle') {
+            moveX = toP.x * e.speed;
+            moveY = toP.y * e.speed;
+            if (e.cooldown <= 0) {
+              if (distP < 58 && Math.random() < 0.65) {
+                e.state = 'telegraph';
+                e.bossAction = 'slam';
+                e.stateTimer = 0.68;
+                e.aimX = 0; // 0 = ground slam
+                e.aimY = 0;
+              } else {
+                e.state = 'telegraph';
+                e.bossAction = 'charge';
+                e.stateTimer = 0.55;
+                e.aimX = toP.x;
+                e.aimY = toP.y;
+              }
+              e.flashTimer = 0.14;
+            }
+          } else if (e.state === 'telegraph') {
+            e.stateTimer -= dt;
+            if (e.aimX !== 0 || e.aimY !== 0) {
               e.aimX = toP.x;
               e.aimY = toP.y;
             }
-            e.flashTimer = 0.14;
-          }
-        } else if (e.state === 'telegraph') {
-          e.stateTimer -= dt;
-          if (e.aimX !== 0 || e.aimY !== 0) {
-            e.aimX = toP.x;
-            e.aimY = toP.y;
-          }
-          if (e.stateTimer <= 0) {
-            if (e.aimX === 0 && e.aimY === 0) {
-              // Ground-slam shockwave!
-              this.shockwaves.push({
-                x: e.x,
-                y: e.y + 4,
-                radius: 8,
-                maxRadius: 72,
-                life: 0.45,
-                duration: 0.45,
-                hitPlayer: false,
-              });
-              this.audio.sfxBossSlam();
-              this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.68);
-              this.spawnBurst(e.x, e.y + 6, 18, PALETTE_HEX.gold, 80);
-              e.state = 'recover';
-              e.stateTimer = 0.55;
-              e.cooldown = 1.9;
-            } else {
-              // Armored dash
-              e.state = 'attack';
-              e.stateTimer = 0.42;
-              this.audio.sfxDash();
+            if (e.stateTimer <= 0) {
+              if (e.aimX === 0 && e.aimY === 0) {
+                // Ground-slam shockwave!
+                this.shockwaves.push({
+                  x: e.x,
+                  y: e.y + 4,
+                  radius: 8,
+                  maxRadius: 72,
+                  life: 0.45,
+                  duration: 0.45,
+                  hitPlayer: false,
+                });
+                this.audio.sfxBossSlam();
+                this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.68);
+                this.spawnBurst(e.x, e.y + 6, 18, PALETTE_HEX.gold, 80);
+                e.state = 'recover';
+                e.stateTimer = 0.55;
+                e.cooldown = 1.9;
+              } else {
+                // Armored dash
+                e.state = 'attack';
+                e.stateTimer = 0.42;
+                this.audio.sfxDash();
+              }
             }
+          } else if (e.state === 'attack') {
+            e.stateTimer -= dt;
+            moveX = e.aimX * 124;
+            moveY = e.aimY * 124;
+            if (Math.random() < 0.5) {
+              this.spawnBurst(e.x, e.y + 6, 1, PALETTE_HEX.ember, 20);
+            }
+            if (e.stateTimer <= 0) {
+              e.state = 'recover';
+              e.stateTimer = 0.4;
+              e.cooldown = 1.45;
+            }
+          } else if (e.state === 'recover') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) e.state = 'idle';
           }
-        } else if (e.state === 'attack') {
-          e.stateTimer -= dt;
-          moveX = e.aimX * 124;
-          moveY = e.aimY * 124;
-          if (Math.random() < 0.5) {
-            this.spawnBurst(e.x, e.y + 6, 1, PALETTE_HEX.ember, 20);
-          }
-          if (e.stateTimer <= 0) {
-            e.state = 'recover';
-            e.stateTimer = 0.4;
-            e.cooldown = 1.45;
-          }
-        } else if (e.state === 'recover') {
-          e.stateTimer -= dt;
-          if (e.stateTimer <= 0) e.state = 'idle';
         }
       }
 
@@ -2181,17 +2637,55 @@ export class EmberCryptEngine {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life -= dt;
-      pr.x += pr.vx * dt;
-      pr.y += pr.vy * dt;
+      let arrowLanded = false;
+      if (pr.owner === 'player' && pr.style === 'arrow' && pr.maxDist && pr.maxDist > 0) {
+        const res = stepArrowBallistics(
+          {
+            x: pr.x,
+            y: pr.y,
+            vx: pr.vx,
+            vy: pr.vy,
+            dist: pr.dist ?? 0,
+            drop: pr.drop ?? 0,
+            dropVy: pr.dropVy ?? 0,
+            angle: pr.angle,
+            dropStartDist: pr.dropStartDist ?? 64,
+            maxDist: pr.maxDist,
+          },
+          dt
+        );
+        pr.x = res.x;
+        pr.y = res.y;
+        pr.vx = res.vx;
+        pr.vy = res.vy;
+        pr.dist = res.dist;
+        pr.drop = res.drop;
+        pr.dropVy = res.dropVy;
+        pr.angle = res.angle;
+        arrowLanded = res.landed;
+      } else {
+        pr.x += pr.vx * dt;
+        pr.y += pr.vy * dt;
+        if (pr.owner === 'player' && pr.style === 'bolt' && Math.random() < 0.35) {
+          this.spawnBurst(pr.x, pr.y, 1, PALETTE_HEX.cyan, 14);
+        }
+      }
 
       if (
+        arrowLanded ||
         pr.life <= 0 ||
         pr.x < ROOM_LEFT ||
         pr.x > ROOM_RIGHT ||
         pr.y < ROOM_TOP ||
         pr.y > ROOM_BOTTOM
       ) {
-        this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.bone, 28);
+        this.spawnBurst(
+          pr.x,
+          pr.y + (pr.drop ?? 0),
+          arrowLanded ? 3 : 4,
+          pr.style === 'bolt' ? PALETTE_HEX.cyan : PALETTE_HEX.bone,
+          arrowLanded ? 18 : 28
+        );
         this.projectiles.splice(i, 1);
         continue;
       }
@@ -2231,6 +2725,46 @@ export class EmberCryptEngine {
         }
       }
       if (blocked) continue;
+
+      if (pr.owner === 'player') {
+        const derived = computeDerivedCombat(this.stats.upgrades, this.selectedClass);
+        let consumed = false;
+        for (const e of this.enemies) {
+          if (e.dyingTimer > 0 || pr.hitEnemyIds.has(e.id)) continue;
+          if (Math.hypot(pr.x - e.x, pr.y - e.y) < e.radius + 4) {
+            pr.hitEnemyIds.add(e.id);
+            const kb = e.kind === 'boss' ? pr.knockSpeed * 0.3 : pr.knockSpeed;
+            const len = Math.hypot(pr.vx, pr.vy) || 1;
+            const killed = this.damageEnemy(
+              e,
+              pr.damage,
+              (pr.vx / len) * kb,
+              (pr.vy / len) * kb,
+              pr.style === 'bolt' ? PALETTE_HEX.cyan : PALETTE_HEX.gold
+            );
+            if (derived.lightningLevel > 0) {
+              this.triggerChainLightning(e, derived.lightningDamage);
+            }
+            this.shakeTrauma = Math.min(
+              1,
+              this.shakeTrauma + (killed ? 0.28 : pr.style === 'bolt' ? 0.16 : 0.08)
+            );
+            if (pr.style === 'bolt') {
+              this.spawnBurst(pr.x, pr.y, 7, PALETTE_HEX.cyan, 46);
+            }
+            if (pr.pierce > 0) {
+              pr.pierce -= 1;
+            } else {
+              consumed = true;
+              break;
+            }
+          }
+        }
+        if (consumed) {
+          this.projectiles.splice(i, 1);
+        }
+        continue;
+      }
 
       if (Math.hypot(pr.x - this.px, pr.y - this.py) < this.pRadius + 3) {
         this.damagePlayer(pr.damage, pr.x, pr.y);
@@ -2413,6 +2947,9 @@ export class EmberCryptEngine {
       ctx.drawImage(img, trap.x, trap.y);
     }
 
+    // 2b. Molten lava pools & cracking eruption telegraphs
+    this.drawLavaPools(ctx, this.lava);
+
     // 3. Flame trail patches
     for (const f of this.flames) {
       const r = 4 + (Math.floor(this.elapsedTime * 12 + f.x) % 2);
@@ -2500,7 +3037,26 @@ export class EmberCryptEngine {
         ctx.stroke();
         ctx.setLineDash([]);
       } else if (e.kind === 'boss' && e.state === 'telegraph') {
-        if (e.aimX === 0 && e.aimY === 0) {
+        const bk: BossKind = e.bossKind ?? 'crypt_knight';
+        if (bk === 'magma_golem') {
+          ctx.strokeStyle =
+            Math.floor(this.elapsedTime * 18) % 2 === 0
+              ? 'rgba(232, 106, 36, 0.8)'
+              : 'rgba(247, 207, 79, 0.8)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(Math.round(e.x), Math.round(e.y + 4), 18 + (0.72 - e.stateTimer) * 28, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (bk === 'bone_lich') {
+          ctx.strokeStyle =
+            Math.floor(this.elapsedTime * 18) % 2 === 0
+              ? 'rgba(141, 72, 196, 0.85)'
+              : 'rgba(56, 182, 214, 0.85)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(Math.round(e.x), Math.round(e.y + 2), 18 + Math.sin(this.elapsedTime * 22) * 3, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (e.aimX === 0 && e.aimY === 0) {
           ctx.strokeStyle =
             Math.floor(this.elapsedTime * 18) % 2 === 0
               ? 'rgba(247, 207, 79, 0.7)'
@@ -2604,13 +3160,9 @@ export class EmberCryptEngine {
       ctx.stroke();
     }
 
-    // 12. Enemy bone arrows
+    // 12. Projectiles (arrows, arcane bolts, fireballs, soul orbs)
     for (const pr of this.projectiles) {
-      ctx.save();
-      ctx.translate(Math.round(pr.x), Math.round(pr.y));
-      ctx.rotate(pr.angle);
-      ctx.drawImage(this.sprites.arrow, -4, -3);
-      ctx.restore();
+      this.drawProjectile(ctx, pr.style, pr.x, pr.y, pr.angle, pr.drop ?? 0);
     }
 
     // 13. Particles
@@ -2672,11 +3224,69 @@ export class EmberCryptEngine {
   }
 
   private getHeroIdleSprite(facing: 'down' | 'up' | 'left' | 'right'): SpriteVariant {
+    const heroSet = getHeroSpritesForClassAndSlot(this.selectedClass, 0);
     const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
-    if (facing === 'up') return this.sprites.heroUpIdle[idleFrame];
-    if (facing === 'left') return this.sprites.heroSideIdleFlip[idleFrame];
-    if (facing === 'right') return this.sprites.heroSideIdle[idleFrame];
-    return this.sprites.heroDownIdle[idleFrame];
+    if (facing === 'up') return heroSet.upIdle[idleFrame];
+    if (facing === 'left') return heroSet.sideIdleFlip[idleFrame];
+    if (facing === 'right') return heroSet.sideIdle[idleFrame];
+    return heroSet.downIdle[idleFrame];
+  }
+
+  private drawProjectile(
+    ctx: CanvasRenderingContext2D,
+    style: ProjectileStyle,
+    x: number,
+    y: number,
+    angle: number,
+    drop = 0
+  ): void {
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    if (style === 'bolt') {
+      ctx.fillStyle = 'rgba(56, 182, 214, 0.28)';
+      ctx.fillRect(rx - 5, ry - 5, 10, 10);
+      ctx.fillStyle = 'rgba(244, 238, 220, 0.25)';
+      ctx.fillRect(rx - 3, ry - 3, 6, 6);
+      ctx.drawImage(this.sprites.arcaneBolt, rx - 4, ry - 4);
+    } else if (style === 'fireball') {
+      ctx.fillStyle = 'rgba(232, 106, 36, 0.28)';
+      ctx.fillRect(rx - 4, ry - 4, 8, 8);
+      ctx.drawImage(this.sprites.fireball, rx - 4, ry - 4);
+    } else if (style === 'soul') {
+      ctx.fillStyle = 'rgba(141, 72, 196, 0.30)';
+      ctx.fillRect(rx - 4, ry - 4, 8, 8);
+      ctx.drawImage(this.sprites.soulOrb, rx - 4, ry - 4);
+    } else {
+      if (drop > 0.2) {
+        ctx.fillStyle = 'rgba(13, 8, 20, 0.42)';
+        ctx.fillRect(rx - 2, ry + 5, 5, 2);
+      }
+      ctx.save();
+      ctx.translate(rx, Math.round(y + drop));
+      ctx.rotate(angle);
+      ctx.drawImage(this.sprites.arrow, -4, -3);
+      ctx.restore();
+    }
+  }
+
+  private drawBossSprite(
+    ctx: CanvasRenderingContext2D,
+    bossKind: BossKind | undefined,
+    state: 'idle' | 'telegraph' | 'attack' | 'recover',
+    flash: boolean,
+    x: number,
+    y: number
+  ): void {
+    const bk: BossKind = bossKind ?? 'crypt_knight';
+    const casting = state === 'telegraph' || state === 'recover';
+    const frame = Math.floor(this.elapsedTime * 4.5) % 2;
+    const v =
+      bk === 'magma_golem'
+        ? casting ? this.sprites.magmaGolemCast : this.sprites.magmaGolem[frame]
+        : bk === 'bone_lich'
+          ? casting ? this.sprites.boneLichCast : this.sprites.boneLich[frame]
+          : casting ? this.sprites.bossSlam : this.sprites.boss[frame];
+    ctx.drawImage(flash ? v.flash : v.canvas, Math.round(x - 12), Math.round(y - 14));
   }
 
   private drawHero(ctx: CanvasRenderingContext2D): void {
@@ -2693,13 +3303,14 @@ export class EmberCryptEngine {
       this.mode === 'playing' &&
       (Math.abs(this.getInputVector().x) > 0.05 || Math.abs(this.getInputVector().y) > 0.05);
 
+    const heroSet = getHeroSpritesForClassAndSlot(this.selectedClass, 0);
     let variant: SpriteVariant;
     if (moving && this.dashTimer <= 0) {
       const wf = Math.floor(this.walkDist / 4.2) % 4;
-      if (this.facing === 'up') variant = this.sprites.heroUp[wf];
-      else if (this.facing === 'left') variant = this.sprites.heroSideFlip[wf];
-      else if (this.facing === 'right') variant = this.sprites.heroSide[wf];
-      else variant = this.sprites.heroDown[wf];
+      if (this.facing === 'up') variant = heroSet.up[wf];
+      else if (this.facing === 'left') variant = heroSet.sideFlip[wf];
+      else if (this.facing === 'right') variant = heroSet.side[wf];
+      else variant = heroSet.down[wf];
     } else {
       variant = this.getHeroIdleSprite(this.facing);
     }
@@ -2761,11 +3372,7 @@ export class EmberCryptEngine {
     } else if (e.kind === 'boss') {
       ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
       ctx.fillRect(Math.round(e.x - 9), Math.round(e.y + 7), 18, 4);
-      const v =
-        e.state === 'telegraph' || e.state === 'recover'
-          ? this.sprites.bossSlam
-          : this.sprites.boss[Math.floor(this.elapsedTime * 4.5) % 2];
-      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 12), Math.round(e.y - 14));
+      this.drawBossSprite(ctx, e.bossKind, e.state, flash, e.x, e.y);
     }
 
     // Mini health bar above damaged non-boss enemies
@@ -2783,24 +3390,25 @@ export class EmberCryptEngine {
 
   private drawSlashArc(ctx: CanvasRenderingContext2D, sl: SlashArcEffect): void {
     const progress = 1 - sl.timer / sl.duration;
-    const sweep = Math.PI * 0.88;
+    const sweep = sl.sweep ?? Math.PI * 0.88;
+    const isMini = sweep < Math.PI * 0.7;
     const startA = sl.angle - sweep * 0.5;
     const endA = sl.angle + sweep * 0.5;
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - progress * 0.9);
-    // Outer ember glow stroke
-    ctx.strokeStyle = PALETTE_HEX.ember;
-    ctx.lineWidth = Math.max(2, 6 - progress * 4);
+    // Outer ember/accent glow stroke
+    ctx.strokeStyle = isMini ? PALETTE_HEX.cyan : PALETTE_HEX.ember;
+    ctx.lineWidth = isMini ? Math.max(1.5, 4 - progress * 2.5) : Math.max(2, 6 - progress * 4);
     ctx.beginPath();
     ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 2, startA, endA);
     ctx.stroke();
 
-    // Inner razor white-gold blade arc
+    // Inner razor blade arc
     ctx.strokeStyle = sl.color;
-    ctx.lineWidth = Math.max(1, 4 - progress * 3);
+    ctx.lineWidth = isMini ? Math.max(1, 2.5 - progress * 1.8) : Math.max(1, 4 - progress * 3);
     ctx.beginPath();
-    ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 1, startA + 0.08, endA - 0.08);
+    ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 1, startA + 0.05, endA - 0.05);
     ctx.stroke();
     ctx.restore();
   }
@@ -2899,11 +3507,61 @@ export class EmberCryptEngine {
 
     this.updateEffects(dt);
     this.updateParticles(dt);
+    // Rising ambient pixel embers on Co-op active lava pools
+    this.lavaEmberTimer -= dt;
+    if (this.lavaEmberTimer <= 0 && this.netSnapshot) {
+      this.lavaEmberTimer = 0.24;
+      this.spawnLavaEmbers(this.netSnapshot.lava);
+    }
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const sw = this.shockwaves[i];
       sw.life -= dt;
       sw.radius = 8 + (sw.maxRadius - 8) * (1 - Math.max(0, sw.life / sw.duration));
       if (sw.life <= 0) this.shockwaves.splice(i, 1);
+    }
+  }
+
+  private spawnLavaEmbers(pools: readonly LavaPoolDef[]): void {
+    for (const pool of pools) {
+      if (pool.phase !== 'active' || Math.random() >= 0.45) continue;
+      for (let i = 0; i < this.particles.length; i++) {
+        const p = this.particles[i];
+        if (p.active) continue;
+        p.active = true;
+        p.x = pool.x + 3 + Math.random() * 10;
+        p.y = pool.y + 3 + Math.random() * 9;
+        p.vx = (Math.random() - 0.5) * 6;
+        p.vy = -12 - Math.random() * 10;
+        p.maxLife = 0.35 + Math.random() * 0.25;
+        p.life = p.maxLife;
+        p.size = 1;
+        p.color = Math.random() < 0.5 ? PALETTE_HEX.gold : PALETTE_HEX.ember;
+        p.gravity = 0;
+        break;
+      }
+    }
+  }
+
+  private drawLavaPools(ctx: CanvasRenderingContext2D, pools: readonly LavaPoolDef[]): void {
+    for (const pool of pools) {
+      if (pool.phase === 'telegraph') {
+        const blinkRate = pool.timer < 0.45 ? 18 : 8;
+        const frame = Math.floor(this.elapsedTime * blinkRate + pool.phaseOffset) % 2;
+        ctx.drawImage(this.sprites.lavaWarn[frame], pool.x, pool.y);
+        if (frame === 1) {
+          ctx.fillStyle = 'rgba(232, 106, 36, 0.14)';
+          ctx.fillRect(pool.x + 1, pool.y + 1, 14, 14);
+        }
+      } else {
+        // Stepped pixel octagonal heat halo matching torch light style
+        ctx.fillStyle = 'rgba(232, 106, 36, 0.11)';
+        ctx.fillRect(pool.x - 1, pool.y + 2, 18, 12);
+        ctx.fillRect(pool.x + 2, pool.y - 1, 12, 18);
+        ctx.fillStyle = 'rgba(247, 207, 79, 0.08)';
+        ctx.fillRect(pool.x, pool.y + 1, 16, 14);
+        const frame = Math.floor(this.elapsedTime * 5 + pool.phaseOffset) % 3;
+        ctx.drawImage(this.sprites.lava[frame], pool.x, pool.y);
+      }
     }
   }
 
@@ -2924,6 +3582,9 @@ export class EmberCryptEngine {
             : this.sprites.spikeOff;
       ctx.drawImage(img, trap.x, trap.y);
     }
+
+    // Lava pools synced from Co-op server
+    this.drawLavaPools(ctx, snap.lava);
 
     // Flames
     for (const f of snap.flames) {
@@ -3036,10 +3697,9 @@ export class EmberCryptEngine {
             const v = this.sprites.bat[Math.floor(this.elapsedTime * 12 + e.id) % 2];
             ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 8), Math.round(interp.y - 9 + hover));
           } else {
-            const v = e.state === 'telegraph' || e.state === 'recover'
-              ? this.sprites.bossSlam
-              : this.sprites.boss[Math.floor(this.elapsedTime * 4.5) % 2];
-            ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 12), Math.round(interp.y - 14));
+            ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
+            ctx.fillRect(Math.round(interp.x - 9), Math.round(interp.y + 7), 18, 4);
+            this.drawBossSprite(ctx, e.bossKind, e.state, flash, interp.x, interp.y);
           }
           ctx.globalAlpha = 1;
         },
@@ -3051,7 +3711,7 @@ export class EmberCryptEngine {
       drawList.push({
         y: interp.y + 4,
         draw: () => {
-          const heroSet = getHeroSpritesForSlot(p.slot);
+          const heroSet = getHeroSpritesForClassAndSlot(p.classId ?? 'knight', p.slot);
           const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
           let variant: SpriteVariant;
           if (p.moving && !p.downed && !p.dashing) {
@@ -3116,11 +3776,7 @@ export class EmberCryptEngine {
       ctx.stroke();
     }
     for (const pr of snap.projectiles) {
-      ctx.save();
-      ctx.translate(Math.round(pr.x), Math.round(pr.y));
-      ctx.rotate(pr.angle);
-      ctx.drawImage(this.sprites.arrow, -4, -3);
-      ctx.restore();
+      this.drawProjectile(ctx, pr.style ?? 'arrow', pr.x, pr.y, pr.angle, pr.drop ?? 0);
     }
 
     // Particles & embers & floating numbers
@@ -3159,6 +3815,7 @@ export class EmberCryptEngine {
       const snap = this.netSnapshot;
       const self = snap.players.find((p) => p.id === this.coopPlayerId) ?? snap.players[0];
       const boss = snap.enemies.find((e) => e.kind === 'boss' && !e.dying);
+      const bossDef = getBossDef(boss?.bossKind ?? snap.bossKind ?? this.activeBossKind);
       this.onHudUpdate({
         mode: this.mode,
         hp: self ? self.hp : 0,
@@ -3176,10 +3833,13 @@ export class EmberCryptEngine {
         muted: this.audio.isMuted(),
         crt: this.crt,
         isBossWave: snap.isBossWave,
-        bossName: 'CRYPT KNIGHT',
+        bossKind: bossDef.id,
+        bossName: bossDef.name,
+        bossAccent: bossDef.accent,
         bossHp: boss ? boss.hp : 0,
         bossMaxHp: boss ? boss.maxHp : 0,
         dashReadyRatio: 1,
+        selectedClass: this.selectedClass,
         upgradeChoices: this.upgradeChoices,
         selectedUpgradeIndex: this.selectedUpgradeIndex,
         activeUpgrades: snap.activeUpgrades,
@@ -3194,6 +3854,7 @@ export class EmberCryptEngine {
           id: p.id,
           slot: p.slot,
           name: p.name,
+          classId: p.classId ?? 'knight',
           hp: p.hp,
           maxHp: p.maxHp,
           downed: p.downed,
@@ -3204,9 +3865,10 @@ export class EmberCryptEngine {
     }
 
     const boss = this.enemies.find((e) => e.kind === 'boss' && e.dyingTimer <= 0);
+    const bossDef = getBossDef(boss?.bossKind ?? this.activeBossKind);
     const livingEnemies =
       this.enemies.filter((e) => e.dyingTimer <= 0).length + this.pendingSpawns.length;
-    const derived = computeDerivedCombat(this.stats.upgrades);
+    const derived = computeDerivedCombat(this.stats.upgrades, this.selectedClass);
     const dashReadyRatio =
       derived.dashCooldown <= 0
         ? 1
@@ -3229,10 +3891,13 @@ export class EmberCryptEngine {
       muted: this.audio.isMuted(),
       crt: this.crt,
       isBossWave: this.isBossWave,
-      bossName: 'CRYPT KNIGHT',
+      bossKind: bossDef.id,
+      bossName: bossDef.name,
+      bossAccent: bossDef.accent,
       bossHp: boss ? boss.hp : 0,
       bossMaxHp: boss ? boss.maxHp : 0,
       dashReadyRatio,
+      selectedClass: this.selectedClass,
       upgradeChoices: this.upgradeChoices,
       selectedUpgradeIndex: this.selectedUpgradeIndex,
       activeUpgrades: this.stats.upgrades,

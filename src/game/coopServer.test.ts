@@ -111,3 +111,172 @@ test('CoopRoom emits valid randomized pillars, spikes, and props and refreshes o
   assert.ok(changed, 'Expected restartRun to generate a fresh randomized layout');
 });
 
+test('CoopRoom syncs lava pools, lets dashing players avoid burn, and burns ground foes', () => {
+  const room = new CoopRoom('LAVA');
+  const p1 = room.addPlayer('p1', 'Runner')!;
+  const snap0 = room.getSnapshot();
+  assert.ok(snap0.lava.length >= 1, 'Expected wave-start lava pools in snapshot');
+
+  const pool = snap0.lava[0];
+  // Move player onto lava without invulnerability and verify grounded burn
+  p1.x = pool.x + 8;
+  p1.y = pool.y + 8;
+  p1.invulnTimer = 0;
+  p1.dashTimer = 0;
+  const startHp = p1.hp;
+  room.step(1 / 30);
+  assert.ok(p1.hp < startHp, 'Expected grounded player to take lava damage');
+
+  // Now dash over lava with zero invuln timer and verify no burn damage
+  const hpBeforeDash = p1.hp;
+  p1.invulnTimer = 0;
+  p1.dashTimer = 0.2;
+  room.step(1 / 30);
+  assert.equal(p1.hp, hpBeforeDash, 'Expected dashing player to skip lava damage');
+
+  // Verify grounded slime burns while airborne bat is unaffected
+  const roomAny = room as unknown as {
+    spawnEnemy: (kind: 'slime' | 'bat', x: number, y: number) => void;
+    enemies: Array<{ kind: string; hp: number; maxHp: number; lavaBurnTimer: number }>;
+  };
+  roomAny.spawnEnemy('slime', pool.x + 8, pool.y + 8);
+  roomAny.spawnEnemy('bat', pool.x + 8, pool.y + 8);
+  room.step(1 / 30);
+  const slime = roomAny.enemies.find((e) => e.kind === 'slime')!;
+  const bat = roomAny.enemies.find((e) => e.kind === 'bat')!;
+  assert.ok(slime.hp < slime.maxHp, 'Expected ground slime to burn in lava');
+  assert.equal(bat.hp, bat.maxHp, 'Expected airborne bat to hover safely above lava');
+});
+
+test('CoopRoom supports mixed classes, ranged weapons with no friendly fire, and all three bosses', () => {
+  const room = new CoopRoom('CLSS');
+  const knight = room.addPlayer('k1', 'Arthur', 'knight')!;
+  const mage = room.addPlayer('m1', 'Merlin', 'mage')!;
+  const archer = room.addPlayer('a1', 'Robin', 'archer')!;
+  const rogue = room.addPlayer('r1', 'Shade', 'rogue')!;
+
+  assert.equal(knight.classId, 'knight');
+  assert.equal(knight.maxHp, 8);
+  assert.equal(mage.classId, 'mage');
+  assert.equal(mage.maxHp, 4);
+  assert.equal(archer.classId, 'archer');
+  assert.equal(archer.maxHp, 5);
+  assert.equal(rogue.classId, 'rogue');
+  assert.equal(rogue.maxHp, 6);
+
+  // Position knight directly in front of mage so bolt passes over teammate
+  mage.x = 120;
+  mage.y = 100;
+  knight.x = 132;
+  knight.y = 100;
+  knight.invulnTimer = 0;
+  const knightStartHp = knight.hp;
+
+  const roomAny = room as unknown as {
+    spawnEnemy: (
+      kind: 'slime' | 'boss',
+      x?: number,
+      y?: number,
+      forcedBossKind?: 'crypt_knight' | 'magma_golem' | 'bone_lich'
+    ) => void;
+    enemies: Array<{ id: number; kind: string; bossKind?: string; hp: number; maxHp: number }>;
+  };
+  roomAny.spawnEnemy('slime', 150, 100);
+  const slime = roomAny.enemies.find((e) => e.kind === 'slime')!;
+
+  // Aim mage right and fire bolt
+  room.setPlayerInput('m1', 1, 0, true, false);
+  for (let i = 0; i < 12; i++) {
+    room.step(1 / 30);
+  }
+
+  assert.equal(knight.hp, knightStartHp, 'Player projectile must not hurt teammates');
+  assert.ok(slime.hp < slime.maxHp, 'Expected mage bolt to damage slime');
+
+  // Verify all three boss kinds report their distinct names
+  roomAny.spawnEnemy('boss', 160, 56, 'magma_golem');
+  assert.equal(room.getSnapshot().bossKind, 'magma_golem');
+  assert.equal(room.getSnapshot().bossName, 'MAGMA GOLEM');
+
+  roomAny.spawnEnemy('boss', 160, 56, 'bone_lich');
+  assert.equal(room.getSnapshot().bossKind, 'bone_lich');
+  assert.equal(room.getSnapshot().bossName, 'BONE LICH');
+
+  roomAny.spawnEnemy('boss', 160, 56, 'crypt_knight');
+  assert.equal(room.getSnapshot().bossKind, 'crypt_knight');
+  assert.equal(room.getSnapshot().bossName, 'CRYPT KNIGHT');
+});
+
+test('CoopRoom emits dual mini-arcs for Rogue, delayed Twin Slash for melee, and dropping Archer arrows', () => {
+  const room = new CoopRoom('TWNS');
+  const rogue = room.addPlayer('r1', 'Shade', 'rogue')!;
+  const knight = room.addPlayer('k1', 'Arthur', 'knight')!;
+  const archer = room.addPlayer('a1', 'Robin', 'archer')!;
+
+  rogue.x = 120;
+  rogue.y = 90;
+  knight.x = 180;
+  knight.y = 90;
+  archer.x = 60;
+  archer.y = 120;
+
+  // Rogue single attack swings first hand immediately, then second hand slightly later
+  room.drainEvents();
+  room.setPlayerInput('r1', 1, 0, true, false);
+  room.step(1 / 30);
+  room.setPlayerInput('r1', 0, 0, false, false);
+  const firstHandSlashes = room.drainEvents().filter((e) => e.type === 'slash');
+  assert.equal(firstHandSlashes.length, 1, 'Expected only first Rogue hand immediately');
+  assert.ok((firstHandSlashes[0].sweep ?? Math.PI) < Math.PI * 0.7);
+
+  // Step forward ~0.066s so the second Rogue hand swings
+  const secondHandSlashes = [];
+  for (let i = 0; i < 3; i++) {
+    room.step(1 / 30);
+    secondHandSlashes.push(...room.drainEvents().filter((e) => e.type === 'slash'));
+  }
+  assert.equal(secondHandSlashes.length, 1, 'Expected second Rogue hand to swing slightly after first');
+  assert.notEqual(firstHandSlashes[0].angle, secondHandSlashes[0].angle);
+
+  // Give team twin_slash upgrade and trigger Knight attack: rear slash happens slightly later
+  const roomAny = room as unknown as {
+    stats: { upgrades: Partial<Record<string, number>> };
+    pillars: unknown[];
+    props: unknown[];
+  };
+  roomAny.stats.upgrades.twin_slash = 1;
+  roomAny.pillars = [];
+  roomAny.props = [];
+
+  room.setPlayerInput('k1', 1, 0, true, false);
+  room.step(1 / 30);
+  room.setPlayerInput('k1', 0, 0, false, false);
+
+  const immediateSlashes = room.drainEvents().filter((e) => e.type === 'slash');
+  assert.equal(immediateSlashes.length, 1, 'Expected only first slash immediately');
+
+  // Step forward ~0.12s so the delayed rear gold slash fires
+  let delayedSlashes = 0;
+  for (let i = 0; i < 4; i++) {
+    room.step(1 / 30);
+    delayedSlashes += room
+      .drainEvents()
+      .filter((e) => e.type === 'slash' && e.color === '#f7cf4f').length;
+  }
+  assert.equal(delayedSlashes, 1, 'Expected delayed gold rear slash to fire slightly after first');
+
+  // Fire Archer arrow right and confirm it drops before landing
+  room.setPlayerInput('a1', 1, 0, true, false);
+  room.step(1 / 30);
+  room.setPlayerInput('a1', 0, 0, false, false);
+  let sawDrop = false;
+  for (let i = 0; i < 20; i++) {
+    room.step(1 / 30);
+    const arrow = room.getSnapshot().projectiles.find((p) => p.style === 'arrow' && p.owner === 'player');
+    if (arrow && (arrow.drop ?? 0) > 0) {
+      sawDrop = true;
+      break;
+    }
+  }
+  assert.equal(sawDrop, true, 'Expected Archer arrow to drop downward after distance');
+});

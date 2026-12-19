@@ -1,5 +1,5 @@
 import React from 'react';
-import { UpgradeId } from '../game/rules';
+import { ClassId, UpgradeId } from '../game/rules';
 
 export const PixelHeart: React.FC<{ state: 'full' | 'half' | 'empty'; className?: string }> = ({
   state,
@@ -152,6 +152,56 @@ export const PixelUpgradeIcon: React.FC<{ id: UpgradeId; className?: string }> =
           <path d="M2 4h3v4H2V4z" fill="#463959" />
           <path d="M5 3h3v6H5V3z" fill="#8d48c4" />
           <path d="M8 2h3v8H8V2z" fill="#f4eedc" />
+        </svg>
+      );
+  }
+};
+
+export const PixelClassIcon: React.FC<{ id: ClassId; className?: string }> = ({
+  id,
+  className = 'w-6 h-6',
+}) => {
+  switch (id) {
+    case 'knight':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M8 1h3v3L6 9 3 6l5-5z" fill="#0d0814" />
+          <path d="M9 1h2v2L5 9 4 8l5-7z" fill="#9ea2b8" />
+          <path d="M8 2h2v1L5 8H4l4-6z" fill="#f4eedc" />
+          <rect x="2" y="6" width="5" height="2" fill="#f7cf4f" />
+          <rect x="1" y="9" width="2" height="2" fill="#a46033" />
+          <rect x="3" y="8" width="1" height="1" fill="#6e3c24" />
+        </svg>
+      );
+    case 'rogue':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M1 3h2l3 3-1 1-3-3H1V3z" fill="#f4eedc" />
+          <rect x="1" y="5" width="2" height="1" fill="#6de058" />
+          <rect x="0" y="6" width="2" height="2" fill="#6e3c24" />
+          <path d="M11 3H9L6 6l1 1 3-3h1V3z" fill="#f4eedc" />
+          <rect x="9" y="5" width="2" height="1" fill="#6de058" />
+          <rect x="10" y="6" width="2" height="2" fill="#6e3c24" />
+        </svg>
+      );
+    case 'mage':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <rect x="5" y="4" width="2" height="7" fill="#a46033" />
+          <rect x="5" y="5" width="1" height="6" fill="#6e3c24" />
+          <rect x="4" y="1" width="4" height="4" fill="#0d0814" />
+          <rect x="4" y="2" width="4" height="2" fill="#38b6d6" />
+          <rect x="5" y="1" width="2" height="4" fill="#38b6d6" />
+          <rect x="5" y="2" width="2" height="2" fill="#f4eedc" />
+        </svg>
+      );
+    case 'archer':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M3 1h2v1h1v2h1v4H6v2H5v1H3v-1h1V8h1V4H4V2H3V1z" fill="#a46033" />
+          <rect x="3" y="2" width="1" height="8" fill="#f4eedc" />
+          <rect x="2" y="5" width="8" height="2" fill="#e86a24" />
+          <path d="M9 4h1v1h1v2h-1v1H9V4z" fill="#f4eedc" />
         </svg>
       );
   }

@@ -9,18 +9,31 @@ import {
 import {
   addXp,
   applyUpgrade,
+  BossKind,
+  buildMeleeSlashSchedule,
   buildWavePlan,
   clampEntityToRoom,
+  CLASS_DEFS,
+  ClassId,
   computeDerivedCombat,
   createInitialStats,
   EnemyKind,
+  findRandomLavaEruptionSpot,
   generateWaveLayout,
+  getBossDef,
   getEnemyBaseStats,
+  getLavaEnemyBurnDamage,
+  getMeleeStrikeSpecs,
+  isPointInLavaPool,
   isPointInSlashArc,
   isSpikePhaseDangerous,
+  LAVA_TELEGRAPH_SECONDS,
+  LavaPoolDef,
   normalizeVector,
+  pickRandomBossKind,
   PillarDef,
   PlayerStats,
+  ProjectileStyle,
   Rect,
   resolveWorldObstacles,
   rollUpgradeChoices,
@@ -28,8 +41,12 @@ import {
   ROOM_LEFT,
   ROOM_RIGHT,
   ROOM_TOP,
+  sanitizeClassId,
+  ScheduledMeleeStrike,
   shouldSlimeSplit,
   SpikeDef,
+  stepArrowBallistics,
+  tickLavaPools,
   UpgradeDef,
 } from './rules';
 
@@ -37,6 +54,7 @@ interface ServerPlayer {
   id: string;
   slot: number;
   name: string;
+  classId: ClassId;
   x: number;
   y: number;
   radius: number;
@@ -58,15 +76,19 @@ interface ServerPlayer {
   dashDirX: number;
   dashDirY: number;
   flameDropTimer: number;
+  lavaDashSparkTimer: number;
   inputDx: number;
   inputDy: number;
   kills: number;
   coins: number;
+  pendingSlashes: ScheduledMeleeStrike[];
 }
 
 interface ServerEnemy {
   id: number;
   kind: EnemyKind;
+  bossKind?: BossKind;
+  bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon';
   x: number;
   y: number;
   radius: number;
@@ -89,6 +111,7 @@ interface ServerEnemy {
   facingLeft: boolean;
   dyingTimer: number;
   slashHitIds: number;
+  lavaBurnTimer: number;
 }
 
 interface ServerProp {
@@ -110,6 +133,17 @@ interface ServerProjectile {
   life: number;
   damage: number;
   angle: number;
+  owner: 'player' | 'enemy';
+  style: ProjectileStyle;
+  pierce: number;
+  knockSpeed: number;
+  hitEnemyIds: Set<number>;
+  attackerId?: string;
+  dist?: number;
+  drop?: number;
+  dropVy?: number;
+  dropStartDist?: number;
+  maxDist?: number;
 }
 
 interface ServerPickup {
@@ -155,6 +189,8 @@ export class CoopRoom {
   private enemies: ServerEnemy[] = [];
   private pillars: PillarDef[] = [];
   private spikes: SpikeDef[] = [];
+  private lava: LavaPoolDef[] = [];
+  private lavaEruptTimer = 6.5;
   private props: ServerProp[] = [];
   private projectiles: ServerProjectile[] = [];
   private pickups: ServerPickup[] = [];
@@ -163,11 +199,14 @@ export class CoopRoom {
   private pendingEvents: NetEvent[] = [];
 
   private stats: PlayerStats = createInitialStats();
+  private bonusMaxHp = 0;
   private phase: 'playing' | 'gameover' = 'playing';
   private elapsedTime = 0;
   private layoutStartTime = 0;
   private wave = 1;
   private isBossWave = false;
+  private activeBossKind?: BossKind;
+  private activeBossName?: string;
   private waveBannerText = 'WAVE 1';
   private waveBannerTimer = 1.6;
   private waveClearDelay = 0;
@@ -193,7 +232,7 @@ export class CoopRoom {
     return this.players.has(id);
   }
 
-  public addPlayer(id: string, rawName?: string): ServerPlayer | null {
+  public addPlayer(id: string, rawName?: string, rawClassId?: unknown): ServerPlayer | null {
     if (this.players.has(id)) {
       return this.players.get(id)!;
     }
@@ -206,19 +245,22 @@ export class CoopRoom {
     let slot = 0;
     while (usedSlots.has(slot) && slot < MAX_PLAYERS_PER_ROOM) slot += 1;
 
+    const classId = sanitizeClassId(rawClassId);
+    const baseMaxHp = Math.min(16, CLASS_DEFS[classId].maxHp + this.bonusMaxHp);
     const rawSpawn = SPAWN_OFFSETS[slot % SPAWN_OFFSETS.length];
     const spawn = resolveWorldObstacles(rawSpawn.x, rawSpawn.y, 5, this.getSolidObstacles());
     const player: ServerPlayer = {
       id,
       slot,
       name: sanitizePlayerName(rawName ?? '', slot),
+      classId,
       x: spawn.x,
       y: spawn.y,
       radius: 5,
       facing: 'down',
       facingAngle: Math.PI / 2,
-      hp: this.stats.maxHp,
-      maxHp: this.stats.maxHp,
+      hp: baseMaxHp,
+      maxHp: baseMaxHp,
       downed: false,
       reviveProgress: 0,
       invulnTimer: 1.0,
@@ -233,10 +275,12 @@ export class CoopRoom {
       dashDirX: 0,
       dashDirY: 0,
       flameDropTimer: 0,
+      lavaDashSparkTimer: 0,
       inputDx: 0,
       inputDy: 0,
       kills: 0,
       coins: 0,
+      pendingSlashes: [],
     };
 
     this.players.set(id, player);
@@ -264,8 +308,12 @@ export class CoopRoom {
     this.upgradeBannerChoices = [];
     this.upgradeTimer = 0;
 
+    if (picked.id === 'max_heart') {
+      this.bonusMaxHp = Math.min(8, this.bonusMaxHp + 2);
+    }
+
     for (const p of this.players.values()) {
-      p.maxHp = this.stats.maxHp;
+      p.maxHp = Math.min(16, CLASS_DEFS[p.classId].maxHp + this.bonusMaxHp);
       if (picked.id === 'max_heart' && !p.downed) {
         p.hp = Math.min(p.maxHp, p.hp + 2);
       }
@@ -277,6 +325,9 @@ export class CoopRoom {
 
   public restartRun(): void {
     this.stats = createInitialStats();
+    this.bonusMaxHp = 0;
+    this.activeBossKind = undefined;
+    this.activeBossName = undefined;
     this.phase = 'playing';
     this.wave = 1;
     this.enemies = [];
@@ -292,8 +343,8 @@ export class CoopRoom {
       const sp = SPAWN_OFFSETS[p.slot % SPAWN_OFFSETS.length];
       p.x = sp.x;
       p.y = sp.y;
-      p.hp = this.stats.maxHp;
-      p.maxHp = this.stats.maxHp;
+      p.maxHp = CLASS_DEFS[p.classId].maxHp;
+      p.hp = p.maxHp;
       p.downed = false;
       p.reviveProgress = 0;
       p.invulnTimer = 0.9;
@@ -303,6 +354,7 @@ export class CoopRoom {
       p.dashTimer = 0;
       p.slashCooldown = 0;
       p.dashCooldown = 0;
+      p.pendingSlashes = [];
       p.kills = 0;
       p.coins = 0;
     }
@@ -342,6 +394,7 @@ export class CoopRoom {
     this.updateWaveSpawns(dt);
     this.updatePlayers(dt);
     this.updateTraps();
+    this.updateLava(dt);
     this.updateFlames(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
@@ -360,6 +413,8 @@ export class CoopRoom {
 
     this.pillars = layout.pillars;
     this.spikes = layout.spikes;
+    this.lava = layout.lava.map((lv) => ({ ...lv, id: this.nextId++ }));
+    this.lavaEruptTimer = 6.0 + Math.random() * 2.0;
     this.props = layout.props.map((slot) => ({
       id: this.nextId++,
       kind: slot.kind,
@@ -392,6 +447,10 @@ export class CoopRoom {
     const plan = buildWavePlan(waveNum);
     this.wave = plan.wave;
     this.isBossWave = plan.isBossWave;
+    if (!plan.isBossWave) {
+      this.activeBossKind = undefined;
+      this.activeBossName = undefined;
+    }
     this.hpScale = plan.hpScale * playerScale;
     this.speedScale = plan.speedScale;
 
@@ -474,8 +533,17 @@ export class CoopRoom {
     }
   }
 
-  private spawnEnemy(kind: EnemyKind, customX?: number, customY?: number): void {
+  private spawnEnemy(
+    kind: EnemyKind,
+    customX?: number,
+    customY?: number,
+    forcedBossKind?: BossKind
+  ): void {
+    const bossKind = kind === 'boss' ? forcedBossKind ?? pickRandomBossKind() : undefined;
+    const bossDef = bossKind ? getBossDef(bossKind) : undefined;
     const stats = getEnemyBaseStats(kind, this.hpScale, this.speedScale);
+    const maxHp = bossDef ? Math.round(stats.hp * bossDef.hpMult) : stats.hp;
+    const speed = bossDef ? stats.speed * bossDef.speedMult : stats.speed;
     let sx = customX ?? 160;
     let sy = customY ?? 48;
 
@@ -508,12 +576,13 @@ export class CoopRoom {
     this.enemies.push({
       id: this.nextId++,
       kind,
+      bossKind,
       x: pos.x,
       y: pos.y,
       radius: stats.radius,
-      hp: stats.hp,
-      maxHp: stats.hp,
-      speed: stats.speed,
+      hp: maxHp,
+      maxHp,
+      speed,
       xp: stats.xp,
       coins: stats.coins,
       score: stats.score,
@@ -530,14 +599,23 @@ export class CoopRoom {
       facingLeft: false,
       dyingTimer: 0,
       slashHitIds: -1,
+      lavaBurnTimer: 0,
     });
+
+    if (bossDef && bossKind) {
+      this.activeBossKind = bossKind;
+      this.activeBossName = bossDef.name;
+      this.waveBannerText = bossDef.name;
+      this.waveBannerTimer = 2.0;
+      this.pendingEvents.push({ type: 'boss_spawn', bossKind, name: bossDef.name });
+    }
   }
 
   private updatePlayers(dt: number): void {
-    const derived = computeDerivedCombat(this.stats.upgrades);
     const obstacles = this.getSolidObstacles();
 
     for (const p of this.players.values()) {
+      const derived = computeDerivedCombat(this.stats.upgrades, p.classId);
       p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       p.flashTimer = Math.max(0, p.flashTimer - dt);
       p.slashCooldown = Math.max(0, p.slashCooldown - dt);
@@ -546,6 +624,7 @@ export class CoopRoom {
       p.dashBuffer = Math.max(0, p.dashBuffer - dt);
 
       if (p.downed) {
+        p.pendingSlashes = [];
         // Teammate revive when standing close
         let reviverNear = false;
         for (const other of this.players.values()) {
@@ -569,6 +648,22 @@ export class CoopRoom {
           p.reviveProgress = Math.max(0, p.reviveProgress - dt * 0.25);
         }
         continue;
+      }
+
+      for (let i = p.pendingSlashes.length - 1; i >= 0; i--) {
+        const ps = p.pendingSlashes[i];
+        ps.timer -= dt;
+        if (ps.timer <= 0) {
+          p.pendingSlashes.splice(i, 1);
+          this.executeMeleeStrike(
+            p,
+            derived,
+            p.facingAngle + ps.angleOffset,
+            ps.color,
+            ps.damage,
+            ps.handIndex
+          );
+        }
       }
 
       const input = normalizeVector(p.inputDx, p.inputDy);
@@ -605,7 +700,7 @@ export class CoopRoom {
       if (p.slashBuffer > 0 && p.slashCooldown <= 0) {
         p.slashBuffer = 0;
         p.slashCooldown = derived.slashCooldown;
-        this.performSlash(p, derived);
+        this.performAttack(p, derived);
       }
 
       let vx = 0;
@@ -647,30 +742,92 @@ export class CoopRoom {
     }
   }
 
-  private performSlash(
+  private performAttack(
     p: ServerPlayer,
     derived: ReturnType<typeof computeDerivedCombat>
   ): void {
-    const slashId = this.nextId++;
-    const angles = [p.facingAngle];
-    if (derived.twinSlashLevel > 0) angles.push(p.facingAngle + Math.PI);
+    if (derived.attackStyle === 'projectile') {
+      const angles = [p.facingAngle];
+      if (derived.twinSlashLevel >= 1) {
+        angles.push(p.facingAngle - 0.22, p.facingAngle + 0.22);
+      }
+      if (derived.twinSlashLevel >= 2) {
+        angles.push(p.facingAngle - 0.42, p.facingAngle + 0.42);
+      }
+      for (const angle of angles) {
+        const dx = Math.cos(angle);
+        const dy = Math.sin(angle);
+        this.projectiles.push({
+          x: p.x + dx * 6,
+          y: p.y + dy * 6,
+          vx: dx * derived.projectileSpeed,
+          vy: dy * derived.projectileSpeed,
+          life: 1.5,
+          damage: derived.slashDamage,
+          angle,
+          owner: 'player',
+          style: derived.projectileStyle,
+          pierce: derived.projectilePierce,
+          knockSpeed: derived.knockback,
+          hitEnemyIds: new Set(),
+          attackerId: p.id,
+          dist: 0,
+          drop: 0,
+          dropVy: 0,
+          dropStartDist: derived.projectileDropStartDist,
+          maxDist: derived.projectileMaxDist,
+        });
+      }
+      this.pendingEvents.push({ type: 'shoot', style: derived.projectileStyle });
+      return;
+    }
 
-    for (const angle of angles) {
+    this.executeMeleeStrike(p, derived, p.facingAngle, derived.slashColor, derived.slashDamage, 0);
+
+    const delayed = buildMeleeSlashSchedule(
+      p.classId,
+      derived.twinSlashLevel,
+      derived.slashColor,
+      '#f7cf4f',
+      derived.slashDamage
+    );
+    for (const strike of delayed) {
+      p.pendingSlashes.push(strike);
+    }
+  }
+
+  private executeMeleeStrike(
+    p: ServerPlayer,
+    derived: ReturnType<typeof computeDerivedCombat>,
+    baseAngle: number,
+    slashColor: string,
+    damage: number,
+    handIndex?: number
+  ): void {
+    const allStrikes = getMeleeStrikeSpecs(p.x, p.y, baseAngle, p.classId);
+    const strikes =
+      handIndex !== undefined
+        ? allStrikes.filter((s) => s.handIndex === handIndex)
+        : allStrikes;
+
+    for (const spec of strikes) {
+      const strikeSlashId = this.nextId++;
       this.pendingEvents.push({
         type: 'slash',
-        x: p.x,
-        y: p.y,
-        angle,
+        x: spec.x,
+        y: spec.y,
+        angle: spec.angle,
         radius: derived.slashRadius,
-        color: derived.twinSlashLevel > 0 ? '#f7cf4f' : '#f4eedc',
+        color: slashColor,
+        sweep: spec.sweep,
       });
 
       for (let i = this.props.length - 1; i >= 0; i--) {
         const prop = this.props[i];
         const cx = prop.x + prop.w / 2;
         const cy = prop.y + prop.h / 2;
-        if (isPointInSlashArc(p.x, p.y, angle, cx, cy, 8, derived.slashRadius, Math.PI * 0.46)) {
-          prop.hp -= derived.slashDamage >= 30 ? 2 : 1;
+        if (isPointInSlashArc(spec.x, spec.y, spec.angle, cx, cy, 8, derived.slashRadius, spec.halfArc)) {
+          prop.hp -= damage >= 30 ? 2 : 1;
           prop.flashTimer = 0.08;
           if (prop.hp <= 0) {
             this.breakProp(prop, i);
@@ -679,17 +836,28 @@ export class CoopRoom {
       }
 
       for (const e of this.enemies) {
-        if (e.dyingTimer > 0 || e.slashHitIds === slashId) continue;
+        if (e.dyingTimer > 0 || e.slashHitIds === strikeSlashId) continue;
         if (
-          isPointInSlashArc(p.x, p.y, angle, e.x, e.y, e.radius, derived.slashRadius, Math.PI * 0.48)
+          isPointInSlashArc(
+            spec.x,
+            spec.y,
+            spec.angle,
+            e.x,
+            e.y,
+            e.radius,
+            derived.slashRadius,
+            spec.halfArc
+          )
         ) {
-          e.slashHitIds = slashId;
+          e.slashHitIds = strikeSlashId;
+          const kb = e.kind === 'boss' ? derived.knockback * 0.34 : derived.knockback;
           this.damageEnemy(
             e,
-            derived.slashDamage,
-            Math.cos(angle) * (e.kind === 'boss' ? 45 : 135),
-            Math.sin(angle) * (e.kind === 'boss' ? 45 : 135),
-            p
+            damage,
+            Math.cos(spec.angle) * kb,
+            Math.sin(spec.angle) * kb,
+            p,
+            slashColor
           );
           if (derived.lightningLevel > 0) {
             this.triggerChainLightning(e, derived.lightningDamage, p);
@@ -861,6 +1029,80 @@ export class CoopRoom {
     }
   }
 
+  private updateLava(dt: number): void {
+    // Periodic mid-wave volcanic fissures that telegraph before erupting
+    this.lavaEruptTimer -= dt;
+    if (this.lavaEruptTimer <= 0) {
+      this.lavaEruptTimer = 6.0 + Math.random() * 2.0;
+      const livingPlayers = this.getLivingPlayers().map((p) => ({ x: p.x, y: p.y }));
+      const spot = findRandomLavaEruptionSpot(
+        livingPlayers,
+        this.pillars,
+        this.spikes,
+        this.props,
+        this.lava
+      );
+      if (spot) {
+        this.lava.push({
+          id: this.nextId++,
+          x: spot.x,
+          y: spot.y,
+          phase: 'telegraph',
+          timer: LAVA_TELEGRAPH_SECONDS,
+          permanent: false,
+          phaseOffset: Math.random() * Math.PI * 2,
+        });
+        this.pendingEvents.push({ type: 'lava_crack', x: spot.x + 8, y: spot.y + 8 });
+      }
+    }
+
+    const tick = tickLavaPools(this.lava, dt);
+    this.lava = tick.next;
+    for (const pool of tick.erupted) {
+      this.pendingEvents.push({ type: 'lava_erupt', x: pool.x + 8, y: pool.y + 8 });
+    }
+    for (const pool of tick.cooled) {
+      this.pendingEvents.push({ type: 'lava_cool', x: pool.x + 8, y: pool.y + 8 });
+    }
+
+    // Player lava contact (dashing skips lava burn damage)
+    for (const p of this.players.values()) {
+      if (p.lavaDashSparkTimer > 0) {
+        p.lavaDashSparkTimer = Math.max(0, p.lavaDashSparkTimer - dt);
+      }
+      if (p.downed) continue;
+      for (const pool of this.lava) {
+        if (!isPointInLavaPool(p.x, p.y, pool)) continue;
+        if (p.dashTimer > 0) {
+          if (p.lavaDashSparkTimer <= 0) {
+            p.lavaDashSparkTimer = 0.08;
+            this.pendingEvents.push({ type: 'lava_dash', x: p.x, y: p.y + 3 });
+          }
+        } else {
+          this.damagePlayer(p, 1, pool.x + 8, pool.y + 8);
+        }
+        break;
+      }
+    }
+
+    // Ground enemy burn ticks (airborne bats hover safely above lava)
+    const burnDamage = getLavaEnemyBurnDamage(this.wave);
+    for (const e of this.enemies) {
+      if (e.dyingTimer > 0 || e.kind === 'bat') continue;
+      if (e.lavaBurnTimer > 0) {
+        e.lavaBurnTimer = Math.max(0, e.lavaBurnTimer - dt);
+      }
+      if (e.lavaBurnTimer > 0) continue;
+      for (const pool of this.lava) {
+        if (isPointInLavaPool(e.x, e.y, pool)) {
+          e.lavaBurnTimer = 0.45;
+          this.damageEnemy(e, burnDamage, 0, 0, undefined, '#e86a24');
+          break;
+        }
+      }
+    }
+  }
+
   private updateFlames(dt: number): void {
     for (let i = this.flames.length - 1; i >= 0; i--) {
       const f = this.flames[i];
@@ -987,6 +1229,11 @@ export class CoopRoom {
               life: 2.6,
               damage: 1,
               angle: Math.atan2(shotDir.y, shotDir.x),
+              owner: 'enemy',
+              style: 'arrow',
+              pierce: 0,
+              knockSpeed: 0,
+              hitEnemyIds: new Set(),
             });
             this.pendingEvents.push({ type: 'arrow' });
             e.state = 'recover';
@@ -998,61 +1245,209 @@ export class CoopRoom {
           if (e.stateTimer <= 0) e.state = 'idle';
         }
       } else if (e.kind === 'boss') {
-        if (e.state === 'idle') {
-          moveX = toP.x * e.speed;
-          moveY = toP.y * e.speed;
-          if (e.cooldown <= 0) {
-            if (distP < 58 && Math.random() < 0.65) {
+        const bk: BossKind = e.bossKind ?? 'crypt_knight';
+        if (bk === 'magma_golem') {
+          if (e.state === 'idle') {
+            moveX = toP.x * e.speed;
+            moveY = toP.y * e.speed;
+            if (e.cooldown <= 0) {
               e.state = 'telegraph';
-              e.stateTimer = 0.68;
-              e.aimX = 0;
-              e.aimY = 0;
-            } else {
-              e.state = 'telegraph';
+              e.bossAction = Math.random() < 0.6 ? 'ring' : 'erupt';
+              e.stateTimer = e.bossAction === 'ring' ? 0.72 : 0.62;
+              e.aimX = target.x;
+              e.aimY = target.y;
+              e.flashTimer = 0.16;
+            }
+          } else if (e.state === 'telegraph') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) {
+              if (e.bossAction === 'ring') {
+                const count = 8;
+                const baseAngle = Math.atan2(toP.y, toP.x);
+                for (let k = 0; k < count; k++) {
+                  const a = baseAngle + (Math.PI * 2 * k) / count;
+                  this.projectiles.push({
+                    x: e.x + Math.cos(a) * 10,
+                    y: e.y + Math.sin(a) * 10,
+                    vx: Math.cos(a) * 84,
+                    vy: Math.sin(a) * 84,
+                    life: 2.8,
+                    damage: 1,
+                    angle: a,
+                    owner: 'enemy',
+                    style: 'fireball',
+                    pierce: 0,
+                    knockSpeed: 0,
+                    hitEnemyIds: new Set(),
+                  });
+                }
+                this.pendingEvents.push({ type: 'shoot', style: 'fireball' });
+                e.cooldown = 2.05;
+              } else {
+                const livingPos = this.getLivingPlayers().map((lp) => ({ x: lp.x, y: lp.y }));
+                const spot = findRandomLavaEruptionSpot(
+                  livingPos,
+                  this.pillars,
+                  this.spikes,
+                  this.props,
+                  this.lava
+                );
+                if (spot) {
+                  this.lava.push({
+                    id: this.nextId++,
+                    x: spot.x,
+                    y: spot.y,
+                    phase: 'telegraph',
+                    timer: LAVA_TELEGRAPH_SECONDS,
+                    permanent: false,
+                    phaseOffset: Math.random() * Math.PI * 2,
+                  });
+                  this.pendingEvents.push({ type: 'lava_crack', x: spot.x + 8, y: spot.y + 8 });
+                }
+                this.shockwaves.push({
+                  x: e.x,
+                  y: e.y + 4,
+                  radius: 8,
+                  maxRadius: 56,
+                  life: 0.4,
+                  duration: 0.4,
+                  hitIds: new Set(),
+                });
+                this.pendingEvents.push({ type: 'slam', x: e.x, y: e.y + 4, maxRadius: 56 });
+                e.cooldown = 2.25;
+              }
+              e.state = 'recover';
               e.stateTimer = 0.55;
+            }
+          } else if (e.state === 'recover') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) e.state = 'idle';
+          }
+        } else if (bk === 'bone_lich') {
+          if (e.state === 'idle') {
+            if (distP < 68) {
+              moveX = -toP.x * e.speed;
+              moveY = -toP.y * e.speed;
+            } else if (distP > 120) {
+              moveX = toP.x * e.speed;
+              moveY = toP.y * e.speed;
+            } else {
+              moveX = -toP.y * e.speed * 0.72;
+              moveY = toP.x * e.speed * 0.72;
+            }
+            if (e.cooldown <= 0) {
+              const aliveCount = this.enemies.filter((en) => en.dyingTimer <= 0).length;
+              e.bossAction = aliveCount < 8 && Math.random() < 0.38 ? 'summon' : 'volley';
+              e.state = 'telegraph';
+              e.stateTimer = e.bossAction === 'summon' ? 0.75 : 0.6;
+              e.aimX = toP.x;
+              e.aimY = toP.y;
+              e.flashTimer = 0.16;
+            }
+          } else if (e.state === 'telegraph') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) {
+              if (e.bossAction === 'summon') {
+                const count = 2;
+                for (let s = 0; s < count; s++) {
+                  const angle = Math.atan2(toP.y, toP.x) + (s === 0 ? -0.9 : 0.9);
+                  const sx = e.x + Math.cos(angle) * 26;
+                  const sy = e.y + Math.sin(angle) * 26;
+                  const kindToSpawn: EnemyKind = s === 0 ? 'skeleton' : 'bat';
+                  this.spawnEnemy(kindToSpawn, sx, sy);
+                  this.pendingEvents.push({ type: 'summon', x: sx, y: sy });
+                }
+                e.cooldown = 2.6;
+              } else {
+                const base = Math.atan2(toP.y, toP.x);
+                const offsets = [-0.42, -0.21, 0, 0.21, 0.42];
+                for (const off of offsets) {
+                  const a = base + off;
+                  this.projectiles.push({
+                    x: e.x + Math.cos(a) * 8,
+                    y: e.y + Math.sin(a) * 8,
+                    vx: Math.cos(a) * 98,
+                    vy: Math.sin(a) * 98,
+                    life: 2.8,
+                    damage: 1,
+                    angle: a,
+                    owner: 'enemy',
+                    style: 'soul',
+                    pierce: 0,
+                    knockSpeed: 0,
+                    hitEnemyIds: new Set(),
+                  });
+                }
+                this.pendingEvents.push({ type: 'shoot', style: 'soul' });
+                e.cooldown = 1.95;
+              }
+              e.state = 'recover';
+              e.stateTimer = 0.45;
+            }
+          } else if (e.state === 'recover') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) e.state = 'idle';
+          }
+        } else {
+          // Default: Crypt Knight
+          if (e.state === 'idle') {
+            moveX = toP.x * e.speed;
+            moveY = toP.y * e.speed;
+            if (e.cooldown <= 0) {
+              if (distP < 58 && Math.random() < 0.65) {
+                e.state = 'telegraph';
+                e.bossAction = 'slam';
+                e.stateTimer = 0.68;
+                e.aimX = 0;
+                e.aimY = 0;
+              } else {
+                e.state = 'telegraph';
+                e.bossAction = 'charge';
+                e.stateTimer = 0.55;
+                e.aimX = toP.x;
+                e.aimY = toP.y;
+              }
+              e.flashTimer = 0.14;
+            }
+          } else if (e.state === 'telegraph') {
+            e.stateTimer -= dt;
+            if (e.aimX !== 0 || e.aimY !== 0) {
               e.aimX = toP.x;
               e.aimY = toP.y;
             }
-            e.flashTimer = 0.14;
-          }
-        } else if (e.state === 'telegraph') {
-          e.stateTimer -= dt;
-          if (e.aimX !== 0 || e.aimY !== 0) {
-            e.aimX = toP.x;
-            e.aimY = toP.y;
-          }
-          if (e.stateTimer <= 0) {
-            if (e.aimX === 0 && e.aimY === 0) {
-              this.shockwaves.push({
-                x: e.x,
-                y: e.y + 4,
-                radius: 8,
-                maxRadius: 72,
-                life: 0.45,
-                duration: 0.45,
-                hitIds: new Set(),
-              });
-              this.pendingEvents.push({ type: 'slam', x: e.x, y: e.y + 4, maxRadius: 72 });
-              e.state = 'recover';
-              e.stateTimer = 0.55;
-              e.cooldown = 1.9;
-            } else {
-              e.state = 'attack';
-              e.stateTimer = 0.42;
+            if (e.stateTimer <= 0) {
+              if (e.aimX === 0 && e.aimY === 0) {
+                this.shockwaves.push({
+                  x: e.x,
+                  y: e.y + 4,
+                  radius: 8,
+                  maxRadius: 72,
+                  life: 0.45,
+                  duration: 0.45,
+                  hitIds: new Set(),
+                });
+                this.pendingEvents.push({ type: 'slam', x: e.x, y: e.y + 4, maxRadius: 72 });
+                e.state = 'recover';
+                e.stateTimer = 0.55;
+                e.cooldown = 1.9;
+              } else {
+                e.state = 'attack';
+                e.stateTimer = 0.42;
+              }
             }
+          } else if (e.state === 'attack') {
+            e.stateTimer -= dt;
+            moveX = e.aimX * 124;
+            moveY = e.aimY * 124;
+            if (e.stateTimer <= 0) {
+              e.state = 'recover';
+              e.stateTimer = 0.4;
+              e.cooldown = 1.45;
+            }
+          } else if (e.state === 'recover') {
+            e.stateTimer -= dt;
+            if (e.stateTimer <= 0) e.state = 'idle';
           }
-        } else if (e.state === 'attack') {
-          e.stateTimer -= dt;
-          moveX = e.aimX * 124;
-          moveY = e.aimY * 124;
-          if (e.stateTimer <= 0) {
-            e.state = 'recover';
-            e.stateTimer = 0.4;
-            e.cooldown = 1.45;
-          }
-        } else if (e.state === 'recover') {
-          e.stateTimer -= dt;
-          if (e.stateTimer <= 0) e.state = 'idle';
         }
       }
 
@@ -1092,10 +1487,39 @@ export class CoopRoom {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life -= dt;
-      pr.x += pr.vx * dt;
-      pr.y += pr.vy * dt;
+      let arrowLanded = false;
+      if (pr.owner === 'player' && pr.style === 'arrow' && pr.maxDist && pr.maxDist > 0) {
+        const res = stepArrowBallistics(
+          {
+            x: pr.x,
+            y: pr.y,
+            vx: pr.vx,
+            vy: pr.vy,
+            dist: pr.dist ?? 0,
+            drop: pr.drop ?? 0,
+            dropVy: pr.dropVy ?? 0,
+            angle: pr.angle,
+            dropStartDist: pr.dropStartDist ?? 64,
+            maxDist: pr.maxDist,
+          },
+          dt
+        );
+        pr.x = res.x;
+        pr.y = res.y;
+        pr.vx = res.vx;
+        pr.vy = res.vy;
+        pr.dist = res.dist;
+        pr.drop = res.drop;
+        pr.dropVy = res.dropVy;
+        pr.angle = res.angle;
+        arrowLanded = res.landed;
+      } else {
+        pr.x += pr.vx * dt;
+        pr.y += pr.vy * dt;
+      }
 
       if (
+        arrowLanded ||
         pr.life <= 0 ||
         pr.x < ROOM_LEFT ||
         pr.x > ROOM_RIGHT ||
@@ -1139,6 +1563,41 @@ export class CoopRoom {
         }
       }
       if (blocked) continue;
+
+      if (pr.owner === 'player') {
+        const attacker = pr.attackerId ? this.players.get(pr.attackerId) : undefined;
+        const derived = computeDerivedCombat(this.stats.upgrades, attacker?.classId ?? 'knight');
+        let consumed = false;
+        for (const e of this.enemies) {
+          if (e.dyingTimer > 0 || pr.hitEnemyIds.has(e.id)) continue;
+          if (Math.hypot(pr.x - e.x, pr.y - e.y) < e.radius + 4) {
+            pr.hitEnemyIds.add(e.id);
+            const kb = e.kind === 'boss' ? pr.knockSpeed * 0.3 : pr.knockSpeed;
+            const len = Math.hypot(pr.vx, pr.vy) || 1;
+            this.damageEnemy(
+              e,
+              pr.damage,
+              (pr.vx / len) * kb,
+              (pr.vy / len) * kb,
+              attacker,
+              pr.style === 'bolt' ? '#38b6d6' : '#f7cf4f'
+            );
+            if (derived.lightningLevel > 0 && attacker) {
+              this.triggerChainLightning(e, derived.lightningDamage, attacker);
+            }
+            if (pr.pierce > 0) {
+              pr.pierce -= 1;
+            } else {
+              consumed = true;
+              break;
+            }
+          }
+        }
+        if (consumed) {
+          this.projectiles.splice(i, 1);
+        }
+        continue;
+      }
 
       for (const p of this.players.values()) {
         if (p.downed) continue;
@@ -1234,6 +1693,7 @@ export class CoopRoom {
         id: p.id,
         slot: p.slot,
         name: p.name,
+        classId: p.classId,
         x: Math.round(p.x * 10) / 10,
         y: Math.round(p.y * 10) / 10,
         facing: p.facing,
@@ -1259,6 +1719,8 @@ export class CoopRoom {
       spikeElapsed: Math.max(0, Math.round((this.elapsedTime - this.layoutStartTime) * 100) / 100),
       wave: this.wave,
       isBossWave: this.isBossWave,
+      bossKind: this.activeBossKind,
+      bossName: this.activeBossName,
       waveBannerText: this.waveBannerText,
       waveBannerTimer: Math.max(0, Math.round(this.waveBannerTimer * 100) / 100),
       enemiesRemaining:
@@ -1273,6 +1735,7 @@ export class CoopRoom {
       enemies: this.enemies.map((e) => ({
         id: e.id,
         kind: e.kind,
+        bossKind: e.bossKind,
         x: Math.round(e.x * 10) / 10,
         y: Math.round(e.y * 10) / 10,
         hp: e.hp,
@@ -1288,6 +1751,10 @@ export class CoopRoom {
       })),
       pillars: this.pillars,
       spikes: this.spikes,
+      lava: this.lava.map((lv) => ({
+        ...lv,
+        timer: Math.round(lv.timer * 100) / 100,
+      })),
       props: this.props.map((pr) => ({
         id: pr.id,
         kind: pr.kind,
@@ -1300,6 +1767,9 @@ export class CoopRoom {
         x: Math.round(pr.x * 10) / 10,
         y: Math.round(pr.y * 10) / 10,
         angle: Math.round(pr.angle * 100) / 100,
+        owner: pr.owner,
+        style: pr.style,
+        ...(pr.drop && pr.drop > 0 ? { drop: Math.round(pr.drop * 10) / 10 } : {}),
       })),
       pickups: this.pickups.map((pk) => ({
         id: pk.id,

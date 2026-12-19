@@ -74,7 +74,7 @@ async function startServer() {
           : sanitizeRoomCode(msg.roomCode ?? '') || roomManager.generateRoomCode();
 
         const room = roomManager.getOrCreateRoom(requested);
-        const player = room.addPlayer(conn.id, msg.name);
+        const player = room.addPlayer(conn.id, msg.name, msg.classId);
         if (!player) {
           sendJson(ws, { type: 'error', message: 'ROOM FULL (MAX 4)' });
           return;
@@ -87,6 +87,7 @@ async function startServer() {
           slot: player.slot,
           roomCode: room.roomCode,
           name: player.name,
+          classId: player.classId,
         });
         sendJson(ws, { type: 'state', snapshot: room.getSnapshot() });
         return;

@@ -1,4 +1,5 @@
 import { PALETTE } from './palette';
+import { ClassId } from './rules';
 
 export interface SpriteVariant {
   canvas: HTMLCanvasElement;
@@ -23,6 +24,10 @@ export interface SpriteBank {
   bat: SpriteVariant[];
   boss: SpriteVariant[];
   bossSlam: SpriteVariant;
+  magmaGolem: SpriteVariant[];
+  magmaGolemCast: SpriteVariant;
+  boneLich: SpriteVariant[];
+  boneLichCast: SpriteVariant;
   floors: HTMLCanvasElement[];
   wallTop: HTMLCanvasElement;
   wallFront: HTMLCanvasElement;
@@ -36,10 +41,15 @@ export interface SpriteBank {
   spikeOff: HTMLCanvasElement;
   spikeWarn: HTMLCanvasElement;
   spikeOn: HTMLCanvasElement;
+  lavaWarn: HTMLCanvasElement[];
+  lava: HTMLCanvasElement[];
   heart: HTMLCanvasElement;
   coin: HTMLCanvasElement[];
   xpGem: HTMLCanvasElement[];
   arrow: HTMLCanvasElement;
+  arcaneBolt: HTMLCanvasElement;
+  fireball: HTMLCanvasElement;
+  soulOrb: HTMLCanvasElement;
 }
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -569,6 +579,406 @@ const BOSS_SLAM = [
 ];
 
 // ============================================================
+// MAGMA GOLEM BOSS (24x24) — Obsidian & molten core brute
+// ============================================================
+const MAGMA_GOLEM_0 = [
+  '.......kkkkkkkkkk.......',
+  '.....kkddpppppdddkk.....',
+  '....kddppoorrooppddk....',
+  '...kdpproyyyyyyorppdk...',
+  '...kdppkkooyyookkppdk...',
+  '...kdpkwwkoyyokwwkpdk...',
+  '..kkddkwwkoyyokwwkddkk..',
+  '.kddpddkkroooorkkddpddk.',
+  'kddppddprooyyoorpddppddk',
+  'kdproodproywwyorpdoorpdk',
+  'kdroyodppoyyyyoppdoyordk',
+  'kdppddpkkooyyookkpddppdk',
+  'kddpddkppooyyooppkddpddk',
+  'kddpppkpproyyorppkpppddk',
+  '.kdddkkddpoooopddkkdddk.',
+  '..kkk.kddproorpddk.kkk..',
+  '......kddppddppddk......',
+  '......kppk.kk.kppk......',
+  '......kdok....kodk......',
+  '......kppk....kppk......',
+  '.....kddok....koddk.....',
+  '.....kdddk....kdddk.....',
+  '.....kkkkk....kkkkk.....',
+  '........................',
+];
+
+const MAGMA_GOLEM_1 = [
+  '........................',
+  '.......kkkkkkkkkk.......',
+  '.....kkddpppppdddkk.....',
+  '....kddppoorrooppddk....',
+  '...kdpproyyyyyyorppdk...',
+  '...kdppkkooyyookkppdk...',
+  '...kdpkwwkoyyokwwkpdk...',
+  '..kkddkwwkoyyokwwkddkk..',
+  '.kddpddkkroooorkkddpddk.',
+  'kddppddprooyyoorpddppddk',
+  'kdproodproywwyorpdoorpdk',
+  'kdroyodppoyyyyoppdoyordk',
+  'kdppddpkkooyyookkpddppdk',
+  'kddpddkppooyyooppkddpddk',
+  'kddpppkpproyyorppkpppddk',
+  '.kdddkkddpoooopddkkdddk.',
+  '..kkk.kddproorpddk.kkk..',
+  '......kddppddppddk......',
+  '.....kppk..kk..kppk.....',
+  '.....kdok......kodk.....',
+  '.....kddok....koddk.....',
+  '.....kdddk....kdddk.....',
+  '.....kkkkk....kkkkk.....',
+  '........................',
+];
+
+const MAGMA_GOLEM_CAST = [
+  '.......kkoyyyokk........',
+  '.....kkdoyyyyyoddkk.....',
+  '....kddpooywwyoopddk....',
+  '...kdpproywwwwyorppdk...',
+  '...kdppkkooyyookkppdk...',
+  '..kkdpkyykoyyokyykpdkk..',
+  '.koyddkyykoyyokyykddyok.',
+  'koyypddkkroooorkkddpyyok',
+  'koywpddprooyyoorpddpwyok',
+  'koyyoodproywwyorpdooyyok',
+  'kdrooodppoywwwoppdodordk',
+  'kdppddpkkooyyookkpddppdk',
+  '.kddpdkppooyyooppkdpddk.',
+  '..kddpkpproyyorppkpddk..',
+  '...kkk.ddpoooopdd.kkk...',
+  '......kddproorpddk......',
+  '......kddppddppddk......',
+  '.....kppk..kk..kppk.....',
+  '.....kdok......kodk.....',
+  '.....kppk......kppk.....',
+  '....koyyok....koyyok....',
+  '....kooyok....koyook....',
+  '.....kkkk......kkkk.....',
+  '........................',
+];
+
+// ============================================================
+// BONE LICH BOSS (24x24) — Crowned necromancer & soul staff
+// ============================================================
+const BONE_LICH_0 = [
+  '......k.k..kk..k.k......',
+  '.....kyykkyyyykkyyk.....',
+  '......kyyyyyyyyyyk......',
+  '......kkwwwwwwwwkk......',
+  '.....kwwaaaaaaaawwk.....',
+  '.....kwkkwwaawwkkwk.....',
+  '.....kwckwwaawwkcwk.....',
+  '.....kwwkwwaawwkwwk.....',
+  '......kkwakkkaawkk......',
+  '......k..kwwwwk..k...kk.',
+  '....kkvvvkkwwkkvvvk.kcck',
+  '...kvvvvvkwwwwkvvvvkcwwc',
+  '..kvvvdkvkkwwkkvdvvvkcck',
+  '..kvvdkvvvkkkkvvvkdvkbbk',
+  '...k..kvvvvvvvvvvk..kbbk',
+  '......kvvvvvvvvvvk..kbbk',
+  '.....kvvvdvvvvdvvvk.kbbk',
+  '.....kvvdvvkkvvdvvk.kbbk',
+  '.....kvvvvvvvvvvvvk.kbbk',
+  '....kvvvdvvvvvvdvvvk.kk.',
+  '....kvvdkvvvvvvvdvvk....',
+  '....kddk..kddk..kddk....',
+  '.....kk....kk....kk.....',
+  '........................',
+];
+
+const BONE_LICH_1 = [
+  '........................',
+  '......k.k..kk..k.k......',
+  '.....kyykkyyyykkyyk.....',
+  '......kyyyyyyyyyyk......',
+  '......kkwwwwwwwwkk......',
+  '.....kwwaaaaaaaawwk.....',
+  '.....kwkkwwaawwkkwk.....',
+  '.....kwckwwaawwkcwk.....',
+  '.....kwwkwwaawwkwwk..kk.',
+  '......kkwakkkaawkk..kcck',
+  '....kkvvvkkwwkkvvvk.cwwc',
+  '...kvvvvvkwwwwkvvvvkcwwc',
+  '..kvvvdkvkkwwkkvdvvvkcck',
+  '..kvvdkvvvkkkkvvvkdvkbbk',
+  '...k..kvvvvvvvvvvk..kbbk',
+  '......kvvvvvvvvvvk..kbbk',
+  '.....kvvvdvvvvdvvvk.kbbk',
+  '.....kvvdvvkkvvdvvk.kbbk',
+  '.....kvvvvvvvvvvvvk.kbbk',
+  '....kvvvdvvvvvvdvvvk.kk.',
+  '...kddkvvvvvvvvvdkddk...',
+  '...kkk..kdd..ddk..kkk...',
+  '.........kk..kk.........',
+  '........................',
+];
+
+const BONE_LICH_CAST = [
+  '......k.k..kk..k.k...cc.',
+  '.....kyykkyyyykkyyk.cwwc',
+  '......kyyyyyyyyyyk.kcwwc',
+  '......kkwwwwwwwwkk.kcwwc',
+  '.....kwwaaaaaaaawwk.kcck',
+  '.....kwckwwaawwkcwk.kbbk',
+  '.....kwwcwwaawwcwwk.kbbk',
+  '.....kwwkwwaawwkwwk.kbbk',
+  '....kkkwakkwwkkawkkk.bb.',
+  '...kcvvvvkkwwkkvvvvk.kk.',
+  '..kcvvvvvkwwwwkvvvvck...',
+  '..kcvvdkvkkwwkkvdvvck...',
+  '...kkdkvvvkkkkvvvkdkk...',
+  '......kvvvvvvvvvvk......',
+  '.....kcvvvvvvvvvvck.....',
+  '.....kvvvdvvvvdvvvk.....',
+  '.....kvvdvvkkvvdvvk.....',
+  '....kvvvvvcwwcvvvvvk....',
+  '....kvvvdvcwwcvdvvvk....',
+  '....kvvdkvcwwcvkdvvk....',
+  '...kddkvvvccccvvvkddk...',
+  '...kkk..kk.cc.kk..kkk...',
+  '........................',
+  '........................',
+];
+
+// ============================================================
+// EXTRA PLAYABLE CLASSES (16x16) — Rogue, Mage, Archer
+// Cape/robe/hood accent uses 'r'/'o' so Co-op slot tints apply cleanly
+// ============================================================
+const ROGUE_DOWN_0 = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krrddppddrrk..',
+  '..krdwwwwwwdrk..',
+  '..kdwkwkkwkwdk..',
+  '..kddwaaaawddk..',
+  '..krrkppppkrrk..',
+  '.krrokpllpkorrk.',
+  'kawka.kppk.akwak',
+  '.kk...kllk...kk.',
+  '......kbbk......',
+  '.....kbkkbk.....',
+  '.....kpk.kpk....',
+  '.....kkk.kkk....',
+  '................',
+];
+
+const ROGUE_DOWN_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krrddppddrrk..',
+  '..krdwwwwwwdrk..',
+  '..kdwkwkkwkwdk..',
+  '..kddwaaaawddk..',
+  '..krrkppppkrrk..',
+  '.krrokpllpkorrk.',
+  'kawka.kppk.akwak',
+  '.kk...kllk...kk.',
+  '.....kbkkbk.....',
+  '.....kpk.kpk....',
+  '.....kkk.kkk....',
+  '................',
+];
+
+const ROGUE_UP_0 = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krroooooorrk..',
+  '..krrrrrrrrrrk..',
+  '..krrddrrddrrk..',
+  '..krrkppppkrrk..',
+  '.krrrrrrrrrrrrk.',
+  '.krroorrrroorrk.',
+  'kawkrrrrrrrrkwak',
+  '.kk..krrrrk..kk.',
+  '.....kbbbbk.....',
+  '.....kbkkbk.....',
+  '.....kpk.kpk....',
+  '.....kkk.kkk....',
+  '................',
+];
+
+const ROGUE_SIDE_0 = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krrddppwwwk...',
+  '..krrddpwwkwwk..',
+  '..krrddpaaaaak..',
+  '..krrkppppkllk..',
+  '.krrokpllpkaawk.',
+  '.krrkpppppkkwkk.',
+  '..k..kbbbbk..k..',
+  '.....kbkkbk.....',
+  '.....kbkkpk.....',
+  '.....kkkkkk.....',
+  '................',
+  '................',
+  '................',
+];
+
+const MAGE_DOWN_0 = [
+  '......kkkk......',
+  '.....krrrkk.....',
+  '....krroorrk....',
+  '...krrrrrrrrk...',
+  '..kkkyyyyyykkk..',
+  '.krrrrwwwwrrrrk.',
+  '..kkkwkwwkwkkk..',
+  '....kwaaaawk.kck',
+  '...krrkppkrrkcwc',
+  '..krrkpoopkrkckk',
+  '..krkrrrrrrkrkbk',
+  '..kk.krrrrk.kkbk',
+  '.....krrrrk..kbk',
+  '....krrkkrrk.kkk',
+  '....kkkkkkkk....',
+  '................',
+];
+
+const MAGE_DOWN_1 = [
+  '................',
+  '......kkkk......',
+  '.....krrrkk.....',
+  '....krroorrk....',
+  '...krrrrrrrrk...',
+  '..kkkyyyyyykkk..',
+  '.krrrrwwwwrrrrk.',
+  '..kkkwkwwkwkkk..',
+  '....kwaaaawk.kck',
+  '...krrkppkrrkcwc',
+  '..krrkpoopkrkckk',
+  '..krkrrrrrrkrkbk',
+  '.....krrrrk..kbk',
+  '....krrkkrrk.kkk',
+  '....kkkkkkkk....',
+  '................',
+];
+
+const MAGE_UP_0 = [
+  '......kkkk......',
+  '.....krrrkk.....',
+  '....krroorrk....',
+  '...krrrrrrrrk...',
+  '..kkkyyyyyykkk..',
+  '.krrrrrrrrrrrrk.',
+  '..kkrrrrrrrrkk..',
+  '...krrrrrrrrkkck',
+  '..krrrrrrrrrkcwc',
+  '..krroooooorrckk',
+  '..krrrrrrrrrrkbk',
+  '..kk.krrrrk.kkbk',
+  '.....krrrrk..kbk',
+  '....krrkkrrk.kkk',
+  '....kkkkkkkk....',
+  '................',
+];
+
+const MAGE_SIDE_0 = [
+  '......kkkk......',
+  '.....krrrkk.....',
+  '....krroorrk....',
+  '...krrrrrrrrk...',
+  '..kkkyyyyyykkk..',
+  '.krrrkwwwwwkk...',
+  '..kkkpwwkwwk.kck',
+  '...krrwaaaak.cwc',
+  '..krrkpoopkrkckk',
+  '..krkrrrrrrkrkbk',
+  '..kk.krrrrk..kbk',
+  '.....krrrrk..kbk',
+  '....krrkkrrk.kkk',
+  '....kkkkkkkk....',
+  '................',
+  '................',
+];
+
+const ARCHER_DOWN_0 = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrawwwwarrk..',
+  '..krrwkwkkwkrk..',
+  '..kkrwaaaawrkk..',
+  '...kbbkrrkbbk...',
+  '..krrkbyybkrrk..',
+  '.krrokbnnbbkbkk.',
+  '.krkkbnnnnbbknk.',
+  '..k..kbbbbk.kbnk',
+  '.....kbkkbk..kbk',
+  '....kbk..kbk.kk.',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const ARCHER_DOWN_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrawwwwarrk..',
+  '..krrwkwkkwkrk..',
+  '..kkrwaaaawrkk..',
+  '...kbbkrrkbbk...',
+  '..krrkbyybkrrk..',
+  '.krrokbnnbbkbkk.',
+  '.krkkbnnnnbbknk.',
+  '.....kbbbbk.kbnk',
+  '....kbk..kbk.kbk',
+  '....kpk..kpk.kk.',
+  '....kkk..kkk....',
+  '................',
+];
+
+const ARCHER_UP_0 = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrrrrrrrrk..',
+  '..krrwrrrrwrrk..',
+  '..kkrbbkkbbrkk..',
+  '..kbnnkrrknnbbk.',
+  '.krrbnnyynnbkrrk',
+  '.krrkbbnnbbkkrrk',
+  '..k..krrrrk..knk',
+  '.....kbbbbk..kbk',
+  '.....kbkkbk..kk.',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const ARCHER_SIDE_0 = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrawwwwkk...',
+  '..krrrawwkwwk...',
+  '.kbbkrwaaaaak...',
+  '.knnkbbkrrkkbkk.',
+  '.knnkrkbyybkwnk.',
+  '.kbbkrrkbbk.kwnk',
+  '..k..kbbbbk.kbnk',
+  '.....kbkkbk..kk.',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+  '................',
+];
+
+// ============================================================
 // ENVIRONMENT TILES (16x16)
 // ============================================================
 const FLOOR_0 = [
@@ -1001,6 +1411,137 @@ const ARROW = [
   '........',
 ];
 
+const ARCANE_BOLT = [
+  '..kkkk..',
+  '.kcccck.',
+  'kcwwwwck',
+  'kcwwwwck',
+  '.kcccck.',
+  '..kkkk..',
+  '........',
+  '........',
+];
+
+const FIREBALL = [
+  '..kkkk..',
+  '.krrrrk.',
+  'kroooork',
+  'koywwyok',
+  'kroooork',
+  '.krrrrk.',
+  '..kkkk..',
+  '........',
+];
+
+const SOUL_ORB = [
+  '..kkkk..',
+  '.kvvvvk.',
+  'kvwwwwvk',
+  'kvwccwvk',
+  'kvwwwwvk',
+  '.kvvvvk.',
+  '..kkkk..',
+  '........',
+];
+
+// ============================================================
+// LAVA FLOOR HAZARDS (16x16) — Cracking telegraph + molten pool
+// ============================================================
+const LAVA_WARN_0 = [
+  '................',
+  '....k......k....',
+  '...kok....kk....',
+  '....k.k..krok...',
+  '..kk...k.kr.k...',
+  '.krok..kork..k..',
+  '..k.kkorook.ko..',
+  '...k.rororok.k..',
+  '....kroyork.....',
+  '...korororok.k..',
+  '..k.kkroorkkk...',
+  '...k..kork..k...',
+  '....k..kk.ko....',
+  '.....k...k..k...',
+  '................',
+  '................',
+];
+
+const LAVA_WARN_1 = [
+  '................',
+  '...kok....kok...',
+  '..koryk..koryk..',
+  '...korkkkoryk...',
+  '.kkororoororkk..',
+  '.kroyoyoyoork...',
+  '..koryyyyyorok..',
+  '..korywyywyrork.',
+  '..koroyyyyyrork.',
+  '.kkoryoyooyork..',
+  '..korororororok.',
+  '...koryk.koryk..',
+  '....kok...kok...',
+  '.....k.....k....',
+  '................',
+  '................',
+];
+
+const LAVA_0 = [
+  '....kkkkkkkk....',
+  '..kkddrrrrddkk..',
+  '.kdrroooooorrdk.',
+  '.kdrooyyyyoordk.',
+  'kdrooyooooooyrdk',
+  'kdrooooyyoooordk',
+  'kdrooorrroooordk',
+  'kdroorooooroyrdk',
+  'kdrooooyyoooyrdk',
+  'kdrooyooooooyrdk',
+  'kdroooyyyoooordk',
+  '.kdroooyyyoordk.',
+  '.kdrroooooorrdk.',
+  '..kkddrrrrddkk..',
+  '....kkkkkkkk....',
+  '................',
+];
+
+const LAVA_1 = [
+  '....kkkkkkkk....',
+  '..kkddrrrrddkk..',
+  '.kdrrooyyooorrk.',
+  '.kdrooyyyooordk.',
+  'kdrooooorrooordk',
+  'kdrooyyoyyooordk',
+  'kdrooywoooooyrdk',
+  'kdrooyyoooyyordk',
+  'kdrooooorooyyrdk',
+  'kdrooyoooyywordk',
+  'kdrooooooyyoordk',
+  '.kdrooyyoooordk.',
+  '.kdrrooooyyorrk.',
+  '..kkddrrrrddkk..',
+  '....kkkkkkkk....',
+  '................',
+];
+
+const LAVA_2 = [
+  '....kkkkkkkk....',
+  '..kkddrrrrddkk..',
+  '.kdrroooooorrdk.',
+  '.kdrooooyyoordk.',
+  'kdrooroooyywordk',
+  'kdroooooyyyoordk',
+  'kdrooyyooorooydk',
+  'kdrooyyoooooorrk',
+  'kdrooorrroooyydk',
+  'kdroooyywoooordk',
+  'kdrooyyooooyyrdk',
+  '.kdrooooooyordk.',
+  '.kdrroyyooorrdk.',
+  '..kkddrrrrddkk..',
+  '....kkkkkkkk....',
+  '................',
+];
+
 let cachedBank: SpriteBank | null = null;
 
 export function getSpriteBank(): SpriteBank {
@@ -1042,6 +1583,10 @@ export function getSpriteBank(): SpriteBank {
     bat: [buildVariant(BAT_0), buildVariant(BAT_1)],
     boss: [buildVariant(BOSS_0), buildVariant(BOSS_1)],
     bossSlam: buildVariant(BOSS_SLAM),
+    magmaGolem: [buildVariant(MAGMA_GOLEM_0), buildVariant(MAGMA_GOLEM_1)],
+    magmaGolemCast: buildVariant(MAGMA_GOLEM_CAST),
+    boneLich: [buildVariant(BONE_LICH_0), buildVariant(BONE_LICH_1)],
+    boneLichCast: buildVariant(BONE_LICH_CAST),
     floors: [
       renderMatrix(FLOOR_0),
       renderMatrix(FLOOR_1),
@@ -1065,10 +1610,15 @@ export function getSpriteBank(): SpriteBank {
     spikeOff: renderMatrix(SPIKE_OFF),
     spikeWarn: renderMatrix(SPIKE_WARN),
     spikeOn: renderMatrix(SPIKE_ON),
+    lavaWarn: [renderMatrix(LAVA_WARN_0), renderMatrix(LAVA_WARN_1)],
+    lava: [renderMatrix(LAVA_0), renderMatrix(LAVA_1), renderMatrix(LAVA_2)],
     heart: renderMatrix(HEART),
     coin: [renderMatrix(COIN_0), renderMatrix(COIN_1)],
     xpGem: [renderMatrix(XP_GEM_0), renderMatrix(XP_GEM_1)],
     arrow: renderMatrix(ARROW),
+    arcaneBolt: renderMatrix(ARCANE_BOLT),
+    fireball: renderMatrix(FIREBALL),
+    soulOrb: renderMatrix(SOUL_ORB),
   };
 
   return cachedBank;
@@ -1086,35 +1636,78 @@ export interface HeroSpriteSet {
 }
 
 const SLOT_CAPE_OVERRIDES: Array<Record<string, string> | undefined> = [
-  undefined, // P1: Crimson cape (default)
-  { r: '#2889a8', o: '#38b6d6' }, // P2: Arcane Cyan cape
-  { r: '#2c8c4f', o: '#6de058' }, // P3: Emerald cape
-  { r: '#673194', o: '#a86ee0' }, // P4: Shadow Violet cape
+  undefined, // P1: Crimson / class default
+  { r: '#2889a8', o: '#38b6d6' }, // P2: Arcane Cyan
+  { r: '#2c8c4f', o: '#6de058' }, // P3: Emerald
+  { r: '#673194', o: '#a86ee0' }, // P4: Shadow Violet
 ];
 
-const cachedHeroSets: Partial<Record<number, HeroSpriteSet>> = {};
+const CLASS_DEFAULT_OVERRIDES: Record<ClassId, Record<string, string> | undefined> = {
+  knight: undefined, // Crimson cape
+  rogue: { r: '#2e223d', o: '#6de058' }, // Shadow cloak + emerald trim
+  mage: { r: '#286694', o: '#38b6d6' }, // Arcane sapphire robe + cyan trim
+  archer: { r: '#2c8c4f', o: '#6de058' }, // Ranger green hood + lime trim
+};
 
-export function getHeroSpritesForSlot(slot: number): HeroSpriteSet {
-  const idx = ((slot % 4) + 4) % 4;
-  if (cachedHeroSets[idx]) return cachedHeroSets[idx]!;
-  if (idx === 0) {
-    const b = getSpriteBank();
-    const set: HeroSpriteSet = {
-      down: b.heroDown,
-      up: b.heroUp,
-      side: b.heroSide,
-      sideFlip: b.heroSideFlip,
-      downIdle: b.heroDownIdle,
-      upIdle: b.heroUpIdle,
-      sideIdle: b.heroSideIdle,
-      sideIdleFlip: b.heroSideIdleFlip,
+const cachedHeroSets: Partial<Record<string, HeroSpriteSet>> = {};
+
+function buildClassHeroSet(
+  classId: ClassId,
+  ov?: Record<string, string>
+): HeroSpriteSet {
+  if (classId === 'rogue') {
+    const d0 = buildVariant(ROGUE_DOWN_0, false, ov);
+    const d1 = buildVariant(ROGUE_DOWN_1, false, ov);
+    const u0 = buildVariant(ROGUE_UP_0, false, ov);
+    const s0 = buildVariant(ROGUE_SIDE_0, false, ov);
+    const s0f = buildVariant(ROGUE_SIDE_0, true, ov);
+    return {
+      down: [d0, d1, d0, d1],
+      up: [u0, u0, u0, u0],
+      side: [s0, s0, s0, s0],
+      sideFlip: [s0f, s0f, s0f, s0f],
+      downIdle: [d0, d1],
+      upIdle: [u0, u0],
+      sideIdle: [s0, s0],
+      sideIdleFlip: [s0f, s0f],
     };
-    cachedHeroSets[0] = set;
-    return set;
+  }
+  if (classId === 'mage') {
+    const d0 = buildVariant(MAGE_DOWN_0, false, ov);
+    const d1 = buildVariant(MAGE_DOWN_1, false, ov);
+    const u0 = buildVariant(MAGE_UP_0, false, ov);
+    const s0 = buildVariant(MAGE_SIDE_0, false, ov);
+    const s0f = buildVariant(MAGE_SIDE_0, true, ov);
+    return {
+      down: [d0, d1, d0, d1],
+      up: [u0, u0, u0, u0],
+      side: [s0, s0, s0, s0],
+      sideFlip: [s0f, s0f, s0f, s0f],
+      downIdle: [d0, d1],
+      upIdle: [u0, u0],
+      sideIdle: [s0, s0],
+      sideIdleFlip: [s0f, s0f],
+    };
+  }
+  if (classId === 'archer') {
+    const d0 = buildVariant(ARCHER_DOWN_0, false, ov);
+    const d1 = buildVariant(ARCHER_DOWN_1, false, ov);
+    const u0 = buildVariant(ARCHER_UP_0, false, ov);
+    const s0 = buildVariant(ARCHER_SIDE_0, false, ov);
+    const s0f = buildVariant(ARCHER_SIDE_0, true, ov);
+    return {
+      down: [d0, d1, d0, d1],
+      up: [u0, u0, u0, u0],
+      side: [s0, s0, s0, s0],
+      sideFlip: [s0f, s0f, s0f, s0f],
+      downIdle: [d0, d1],
+      upIdle: [u0, u0],
+      sideIdle: [s0, s0],
+      sideIdleFlip: [s0f, s0f],
+    };
   }
 
-  const ov = SLOT_CAPE_OVERRIDES[idx];
-  const set: HeroSpriteSet = {
+  return {
     down: [
       buildVariant(HERO_DOWN_0, false, ov),
       buildVariant(HERO_DOWN_W1, false, ov),
@@ -1144,6 +1737,35 @@ export function getHeroSpritesForSlot(slot: number): HeroSpriteSet {
     sideIdle: [buildVariant(HERO_SIDE_0, false, ov), buildVariant(HERO_SIDE_1, false, ov)],
     sideIdleFlip: [buildVariant(HERO_SIDE_0, true, ov), buildVariant(HERO_SIDE_1, true, ov)],
   };
-  cachedHeroSets[idx] = set;
+}
+
+export function getHeroSpritesForClassAndSlot(classId: ClassId, slot: number): HeroSpriteSet {
+  const idx = ((slot % 4) + 4) % 4;
+  const key = `${classId}:${idx}`;
+  if (cachedHeroSets[key]) return cachedHeroSets[key]!;
+
+  if (classId === 'knight' && idx === 0) {
+    const b = getSpriteBank();
+    const set: HeroSpriteSet = {
+      down: b.heroDown,
+      up: b.heroUp,
+      side: b.heroSide,
+      sideFlip: b.heroSideFlip,
+      downIdle: b.heroDownIdle,
+      upIdle: b.heroUpIdle,
+      sideIdle: b.heroSideIdle,
+      sideIdleFlip: b.heroSideIdleFlip,
+    };
+    cachedHeroSets[key] = set;
+    return set;
+  }
+
+  const ov = idx === 0 ? CLASS_DEFAULT_OVERRIDES[classId] : SLOT_CAPE_OVERRIDES[idx];
+  const set = buildClassHeroSet(classId, ov);
+  cachedHeroSets[key] = set;
   return set;
+}
+
+export function getHeroSpritesForSlot(slot: number): HeroSpriteSet {
+  return getHeroSpritesForClassAndSlot('knight', slot);
 }

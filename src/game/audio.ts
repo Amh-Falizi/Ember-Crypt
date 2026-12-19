@@ -203,6 +203,28 @@ export class RetroAudio {
     this.playTone(680, 'square', 0.06, 0.04, 240);
   }
 
+  public sfxBowShot(): void {
+    const pitch = 0.94 + Math.random() * 0.12;
+    this.playTone(760 * pitch, 'triangle', 0.07, 0.055, 290 * pitch);
+    this.playNoise(0.05, 0.05, 2400);
+  }
+
+  public sfxCastBolt(): void {
+    const pitch = 0.92 + Math.random() * 0.16;
+    this.playTone(520 * pitch, 'sine', 0.11, 0.06, 980 * pitch);
+    this.playTone(780 * pitch, 'triangle', 0.08, 0.035, 360 * pitch, 0.02);
+  }
+
+  public sfxFireball(): void {
+    this.playNoise(0.16, 0.09, 780);
+    this.playTone(185, 'sawtooth', 0.18, 0.07, 68);
+  }
+
+  public sfxSummon(): void {
+    this.playTone(220, 'triangle', 0.14, 0.06, 330);
+    this.playTone(330, 'square', 0.18, 0.045, 520, 0.06);
+  }
+
   public sfxLightning(): void {
     this.playTone(1100, 'sawtooth', 0.07, 0.045, 220);
     this.playNoise(0.06, 0.06, 3200);
@@ -211,6 +233,20 @@ export class RetroAudio {
   public sfxBossSlam(): void {
     this.playTone(110, 'sawtooth', 0.28, 0.11, 36);
     this.playNoise(0.24, 0.12, 480);
+  }
+
+  public sfxLavaCrack(): void {
+    this.playTone(95, 'sawtooth', 0.16, 0.055, 52);
+    this.playNoise(0.11, 0.05, 620);
+  }
+
+  public sfxLavaErupt(): void {
+    this.playTone(135, 'triangle', 0.22, 0.075, 42);
+    this.playNoise(0.22, 0.085, 1150);
+  }
+
+  public sfxLavaSizzle(): void {
+    this.playNoise(0.1, 0.055, 2900);
   }
 
   public sfxLevelUp(): void {

@@ -3,21 +3,37 @@ import assert from 'node:assert/strict';
 import {
   addXp,
   applyUpgrade,
+  BOSS_KINDS,
+  buildMeleeSlashSchedule,
   buildWavePlan,
   clampEntityToRoom,
+  CLASS_DEFS,
+  CLASS_ORDER,
   computeDerivedCombat,
   createInitialStats,
+  findRandomLavaEruptionSpot,
   generateWaveLayout,
+  getBossDef,
+  getLavaEnemyBurnDamage,
+  getMeleeStrikeSpecs,
+  isPointInLavaPool,
   isPointInSlashArc,
   isSpikePhaseDangerous,
+  LAVA_ACTIVE_SECONDS,
+  LAVA_TELEGRAPH_SECONDS,
+  MAX_LAVA_POOLS,
   normalizeVector,
+  pickRandomBossKind,
   resolveCircleRect,
   rollUpgradeChoices,
   ROOM_LEFT,
   ROOM_RIGHT,
   ROOM_TOP,
   ROOM_BOTTOM,
+  sanitizeClassId,
   shouldSlimeSplit,
+  stepArrowBallistics,
+  tickLavaPools,
   xpThresholdForLevel,
 } from './rules';
 
@@ -152,6 +168,7 @@ test('generateWaveLayout stays in bounds, respects player clearance, and varies 
     assert.ok(layout.pillars.length >= 2 && layout.pillars.length <= maxPillars);
     assert.ok(layout.spikes.length >= 2 && layout.spikes.length <= 5);
     assert.ok(layout.props.length >= 4 && layout.props.length <= 8);
+    assert.ok(layout.lava.length >= 1 && layout.lava.length <= (wave % 5 === 0 ? 2 : 4));
 
     // Every object stays strictly inside playable room bounds and clear of player
     for (const pl of layout.pillars) {
@@ -169,6 +186,13 @@ test('generateWaveLayout stays in bounds, respects player clearance, and varies 
       assert.ok(pr.x >= ROOM_LEFT && pr.x + 14 <= ROOM_RIGHT);
       assert.ok(pr.y >= ROOM_TOP && pr.y + 14 <= ROOM_BOTTOM);
       assert.ok(Math.hypot(pr.x + 7 - 160, pr.y + 7 - 96) >= 28);
+    }
+    for (const lv of layout.lava) {
+      assert.ok(lv.x >= ROOM_LEFT && lv.x + 16 <= ROOM_RIGHT);
+      assert.ok(lv.y >= ROOM_TOP && lv.y + 16 <= ROOM_BOTTOM);
+      assert.ok(Math.hypot(lv.x + 8 - 160, lv.y + 8 - 96) >= 34);
+      assert.equal(lv.phase, 'active');
+      assert.equal(lv.permanent, true);
     }
 
     // No pillar overlaps any other pillar, spike, or prop
@@ -189,3 +213,151 @@ test('generateWaveLayout stays in bounds, respects player clearance, and varies 
   const b = generateWaveLayout(3, player, makeSeededRng(42));
   assert.deepEqual(a, b);
 });
+
+test('lava pool lifecycle transitions telegraph -> active -> cooled and respects permanent flag', () => {
+  const start = [
+    { id: 1, x: 64, y: 64, phase: 'telegraph' as const, timer: LAVA_TELEGRAPH_SECONDS, permanent: false, phaseOffset: 0 },
+    { id: 2, x: 128, y: 64, phase: 'active' as const, timer: 0, permanent: true, phaseOffset: 0 },
+  ];
+
+  // Telegraph pool is not yet dangerous
+  assert.equal(isPointInLavaPool(72, 72, start[0]), false);
+  assert.equal(isPointInLavaPool(136, 72, start[1]), true);
+
+  // Advance past telegraph
+  const eruptedStep = tickLavaPools(start, LAVA_TELEGRAPH_SECONDS + 0.05);
+  assert.equal(eruptedStep.erupted.length, 1);
+  assert.equal(eruptedStep.next[0].phase, 'active');
+  assert.equal(isPointInLavaPool(72, 72, eruptedStep.next[0]), true);
+
+  // Advance past active duration: temp cools, permanent remains
+  const cooledStep = tickLavaPools(eruptedStep.next, LAVA_ACTIVE_SECONDS + 0.1);
+  assert.equal(cooledStep.cooled.length, 1);
+  assert.equal(cooledStep.next.length, 1);
+  assert.equal(cooledStep.next[0].id, 2);
+});
+
+test('findRandomLavaEruptionSpot respects pool cap and avoids players and obstacles', () => {
+  const player = [{ x: 160, y: 96 }];
+  const spot = findRandomLavaEruptionSpot(player, [{ x: 64, y: 64, w: 16, h: 16 }], [], [], [], makeSeededRng(9));
+  assert.ok(spot !== null);
+  assert.ok(Math.hypot(spot.x + 8 - 160, spot.y + 8 - 96) >= 26);
+
+  const full = Array.from({ length: MAX_LAVA_POOLS }, (_, i) => ({
+    id: i + 1,
+    x: 32 + i * 16,
+    y: 48,
+    phase: 'active' as const,
+    timer: 5,
+    permanent: false,
+    phaseOffset: 0,
+  }));
+  assert.equal(findRandomLavaEruptionSpot(player, [], [], [], full, makeSeededRng(9)), null);
+  assert.ok(getLavaEnemyBurnDamage(5) > getLavaEnemyBurnDamage(1));
+});
+
+test('all four character classes have distinct weapon stats and sanitize safely', () => {
+  assert.deepEqual([...CLASS_ORDER], ['knight', 'rogue', 'mage', 'archer']);
+  assert.equal(sanitizeClassId('mage'), 'mage');
+  assert.equal(sanitizeClassId('invalid'), 'knight');
+
+  const knight = computeDerivedCombat({}, 'knight');
+  const rogue = computeDerivedCombat({}, 'rogue');
+  const mage = computeDerivedCombat({}, 'mage');
+  const archer = computeDerivedCombat({}, 'archer');
+
+  assert.equal(CLASS_DEFS.knight.maxHp, 8);
+  assert.equal(CLASS_DEFS.rogue.maxHp, 6);
+  assert.equal(CLASS_DEFS.archer.maxHp, 5);
+  assert.equal(CLASS_DEFS.mage.maxHp, 4);
+  assert.ok(CLASS_DEFS.mage.maxHp < CLASS_DEFS.archer.maxHp);
+  assert.ok(CLASS_DEFS.archer.maxHp < CLASS_DEFS.rogue.maxHp);
+  assert.ok(mage.slashDamage > knight.slashDamage);
+  assert.ok(mage.slashDamage > archer.slashDamage);
+  assert.ok(mage.slashDamage > rogue.slashDamage);
+  assert.ok(archer.slashDamage < mage.slashDamage);
+  assert.equal(knight.attackStyle, 'melee');
+  assert.equal(rogue.attackStyle, 'melee');
+  assert.equal(mage.attackStyle, 'projectile');
+  assert.equal(archer.attackStyle, 'projectile');
+  assert.ok(rogue.moveSpeed > knight.moveSpeed);
+  assert.ok(rogue.slashCooldown < knight.slashCooldown);
+  assert.ok(rogue.dashCooldown < knight.dashCooldown);
+  assert.equal(rogue.dualArc, true);
+  assert.equal(knight.dualArc, false);
+  assert.ok(mage.projectilePierce >= 2);
+  assert.ok(archer.projectileSpeed > mage.projectileSpeed);
+  assert.ok(archer.projectileMaxDist > 0);
+});
+
+test('getMeleeStrikeSpecs gives Rogue two mini angled arcs and Knight one broad arc', () => {
+  const knightStrikes = getMeleeStrikeSpecs(100, 100, 0, 'knight');
+  const rogueStrikes = getMeleeStrikeSpecs(100, 100, 0, 'rogue');
+
+  assert.equal(knightStrikes.length, 1);
+  assert.equal(rogueStrikes.length, 2);
+  assert.notEqual(rogueStrikes[0].angle, rogueStrikes[1].angle);
+  assert.ok(rogueStrikes[0].angle > 0 && rogueStrikes[1].angle < 0);
+  assert.ok(rogueStrikes[0].sweep < knightStrikes[0].sweep);
+  assert.ok(rogueStrikes[0].y !== rogueStrikes[1].y);
+
+  const rogueDelayed = buildMeleeSlashSchedule('rogue', 0, '#38b6d6', '#f7cf4f', 12);
+  assert.equal(rogueDelayed.length, 1);
+  assert.equal(rogueDelayed[0].handIndex, 1);
+  assert.ok(rogueDelayed[0].timer > 0);
+
+  const rogueTwinDelayed = buildMeleeSlashSchedule('rogue', 1, '#38b6d6', '#f7cf4f', 12);
+  assert.equal(rogueTwinDelayed.length, 3);
+  assert.equal(rogueTwinDelayed[0].handIndex, 1);
+  assert.equal(rogueTwinDelayed[1].angleOffset, Math.PI);
+  assert.equal(rogueTwinDelayed[2].angleOffset, Math.PI);
+  assert.ok(rogueTwinDelayed[2].timer > rogueTwinDelayed[1].timer);
+  assert.ok(rogueTwinDelayed[1].timer > rogueTwinDelayed[0].timer);
+});
+
+test('stepArrowBallistics flies flat early then drops and lands at max range', () => {
+  let state = {
+    x: 50,
+    y: 100,
+    vx: 200,
+    vy: 0,
+    dist: 0,
+    drop: 0,
+    dropVy: 0,
+    angle: 0,
+    dropStartDist: 64,
+    maxDist: 108,
+  };
+
+  // Early flight stays flat
+  const early = stepArrowBallistics(state, 0.1);
+  assert.equal(early.drop, 0);
+  assert.equal(early.landed, false);
+
+  let landed = false;
+  let maxDropSeen = 0;
+  for (let i = 0; i < 40; i++) {
+    const next = stepArrowBallistics(state, 0.033);
+    state = { ...state, ...next };
+    maxDropSeen = Math.max(maxDropSeen, next.drop);
+    if (next.landed) {
+      landed = true;
+      break;
+    }
+  }
+  assert.equal(landed, true);
+  assert.ok(maxDropSeen > 0, 'Expected arrow to drop downward after dropStartDist');
+});
+
+test('pickRandomBossKind selects across all three bosses fairly', () => {
+  const seen = new Set<string>();
+  const rng = makeSeededRng(123);
+  for (let i = 0; i < 40; i++) {
+    const kind = pickRandomBossKind(rng);
+    seen.add(kind);
+    assert.ok(getBossDef(kind).name.length > 0);
+  }
+  assert.equal(seen.size, BOSS_KINDS.length);
+});
+
+
