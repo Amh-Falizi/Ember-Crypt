@@ -1,10 +1,16 @@
 import {
+  BiomeId,
   BossKind,
+  ChamberDoorDef,
   ClassId,
+  DoorSide,
   EnemyKind,
   LavaPoolDef,
   PillarDef,
   ProjectileStyle,
+  Rect,
+  RoomShapeId,
+  ShiftBlockDef,
   SpikeDef,
   UpgradeDef,
   UpgradeId,
@@ -131,6 +137,15 @@ export interface NetRoomSnapshot {
   pickups: NetPickupState[];
   flames: NetFlameState[];
   activeUpgrades: Partial<Record<UpgradeId, number>>;
+  biome: BiomeId;
+  roomShape: RoomShapeId;
+  carvedWalls: Rect[];
+  shiftBlocks: ShiftBlockDef[];
+  doors: ChamberDoorDef[];
+  doorsOpen: boolean;
+  pendingDoorId: number | null;
+  doorCountdown: number;
+  entrySide: DoorSide;
 }
 
 export type NetEvent =
@@ -164,6 +179,11 @@ export type NetEvent =
   | { type: 'revive'; x: number; y: number; name: string }
   | { type: 'levelup'; level: number; choices: UpgradeDef[] }
   | { type: 'upgrade_picked'; name: string; accent: string }
+  | { type: 'shift_telegraph'; blocks: { x: number; y: number; rising: boolean }[] }
+  | { type: 'shift_lock'; blocks: { x: number; y: number }[] }
+  | { type: 'shift_drop'; blocks: { x: number; y: number }[] }
+  | { type: 'doors_open'; isBossDoor: boolean }
+  | { type: 'chamber_enter'; side: DoorSide; biome: BiomeId; shape: RoomShapeId }
   | { type: 'gameover' }
   | { type: 'restart' };
 

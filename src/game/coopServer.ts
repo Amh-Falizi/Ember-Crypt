@@ -10,28 +10,39 @@ import {
   addXp,
   applyEliteModifiers,
   applyUpgrade,
+  BIOME_DEFS,
+  BiomeId,
   BossKind,
   buildMeleeSlashSchedule,
   buildWavePlan,
+  ChamberDoorDef,
   clampEntityToRoom,
   CLASS_DEFS,
   ClassId,
   computeDerivedCombat,
   computeEnemyHpScale,
+  COOP_DOOR_COUNTDOWN_SECONDS,
+  createInitialShiftBlocks,
   createInitialStats,
+  DOOR_TRIGGER_RADIUS,
+  DoorSide,
   EnemyKind,
   findRandomLavaEruptionSpot,
   generateWaveLayout,
   getBossDef,
+  getDoorSpawnPoint,
+  getDoorwayAprons,
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  isChamberClearWave,
   isPointInLavaPool,
   isPointInSlashArc,
   isSpikePhaseDangerous,
   LAVA_TELEGRAPH_SECONDS,
   LavaPoolDef,
   normalizeVector,
+  oppositeDoorSide,
   pickRandomBossKind,
   PillarDef,
   PlayerStats,
@@ -39,18 +50,26 @@ import {
   Rect,
   resolveProjectileAngles,
   resolveWorldObstacles,
+  rollChamberDoors,
   rollUpgradeChoices,
   ROOM_BOTTOM,
   ROOM_LEFT,
   ROOM_RIGHT,
+  ROOM_SHAPE_DEFS,
   ROOM_TOP,
+  RoomShapeId,
   sanitizeClassId,
   ScheduledMeleeStrike,
+  SHIFT_INTERVAL_MAX,
+  SHIFT_INTERVAL_MIN,
+  ShiftBlockDef,
   shouldSlimeSplit,
   SpawnModifier,
   SpikeDef,
   stepArrowBallistics,
+  stepShiftBlocks,
   tickLavaPools,
+  triggerRandomShift,
   UpgradeDef,
 } from './rules';
 
@@ -225,9 +244,21 @@ export class CoopRoom {
   private vampKillCounter = 0;
   private upgradeBannerChoices: UpgradeDef[] = [];
   private upgradeTimer = 0;
+  private biome: BiomeId = 'crypt';
+  private roomShape: RoomShapeId = 'hall';
+  private carvedWalls: Rect[] = [];
+  private shiftBlocks: ShiftBlockDef[] = [];
+  private shiftTimer = 9.0;
+  private doors: ChamberDoorDef[] = [];
+  private doorsOpen = false;
+  private pendingDoorId: number | null = null;
+  private doorCountdown = 0;
+  private entrySide: DoorSide = 'south';
+  private pendingForcedBossKind?: BossKind;
 
   constructor(roomCode: string) {
     this.roomCode = sanitizeRoomCode(roomCode) || 'CRYPT';
+    this.setChamberState('crypt', 'hall', 'south');
     this.beginWave(1);
   }
 
@@ -346,6 +377,8 @@ export class CoopRoom {
     this.vampKillCounter = 0;
     this.upgradeBannerChoices = [];
     this.upgradeTimer = 0;
+    this.pendingForcedBossKind = undefined;
+    this.setChamberState('crypt', 'hall', 'south');
 
     for (const p of this.players.values()) {
       const sp = SPAWN_OFFSETS[p.slot % SPAWN_OFFSETS.length];
@@ -369,6 +402,19 @@ export class CoopRoom {
 
     this.beginWave(1);
     this.pendingEvents.push({ type: 'restart' });
+  }
+
+  private setChamberState(biome: BiomeId, shape: RoomShapeId, entrySide: DoorSide): void {
+    this.biome = biome;
+    this.roomShape = shape;
+    this.entrySide = entrySide;
+    this.carvedWalls = [...ROOM_SHAPE_DEFS[shape].carvedWalls];
+    this.shiftBlocks = createInitialShiftBlocks(shape);
+    this.shiftTimer = 8.0 + Math.random() * 2.5;
+    this.doors = [];
+    this.doorsOpen = false;
+    this.pendingDoorId = null;
+    this.doorCountdown = 0;
   }
 
   public drainEvents(): NetEvent[] {
@@ -400,6 +446,8 @@ export class CoopRoom {
     }
 
     this.updateWaveSpawns(dt);
+    this.updateShiftBlocks(dt);
+    this.updateDoors(dt);
     this.updatePlayers(dt);
     this.updateTraps();
     this.updateLava(dt);
@@ -410,13 +458,23 @@ export class CoopRoom {
     this.updatePickups(dt);
   }
 
+  private getExtraBlockedLayoutRects(): Rect[] {
+    return [
+      ...this.carvedWalls,
+      ...ROOM_SHAPE_DEFS[this.roomShape].shiftSlots,
+      ...getDoorwayAprons(),
+    ];
+  }
+
   private applyWaveLayout(waveNum: number): void {
     const playerPositions = Array.from(this.players.values())
       .filter((p) => !p.downed)
       .map((p) => ({ x: p.x, y: p.y }));
     const layout = generateWaveLayout(
       waveNum,
-      playerPositions.length > 0 ? playerPositions : SPAWN_OFFSETS.slice(0, 2)
+      playerPositions.length > 0 ? playerPositions : SPAWN_OFFSETS.slice(0, 2),
+      Math.random,
+      this.getExtraBlockedLayoutRects()
     );
 
     this.pillars = layout.pillars;
@@ -490,15 +548,192 @@ export class CoopRoom {
     }
 
     this.applyWaveLayout(waveNum);
+    this.waveBannerText = plan.isBossWave
+      ? `${BIOME_DEFS[this.biome].shortName} · BOSS`
+      : waveNum === 1 || this.doors.length === 0
+        ? `${BIOME_DEFS[this.biome].shortName} · WAVE ${this.wave}`
+        : `WAVE ${this.wave}`;
     this.pendingEvents.push({ type: 'wave', wave: this.wave, isBoss: this.isBossWave });
   }
 
   private getSolidObstacles(): Rect[] {
-    const obs: Rect[] = [...this.pillars];
+    const obs: Rect[] = [...this.carvedWalls, ...this.pillars];
+    for (const sb of this.shiftBlocks) {
+      if (sb.phase === 'solid') {
+        obs.push({ x: sb.x, y: sb.y, w: sb.w, h: sb.h });
+      }
+    }
     for (const prop of this.props) {
       obs.push({ x: prop.x, y: prop.y, w: prop.w, h: prop.h });
     }
     return obs;
+  }
+
+  private updateShiftBlocks(dt: number): void {
+    if (this.doorsOpen || this.shiftBlocks.length === 0) return;
+
+    const stepped = stepShiftBlocks(this.shiftBlocks, dt);
+    this.shiftBlocks = stepped.next;
+
+    if (stepped.lockedSolid.length > 0) {
+      const obstacles = this.getSolidObstacles();
+      for (const p of this.players.values()) {
+        const res = resolveWorldObstacles(p.x, p.y, 5, obstacles);
+        p.x = res.x;
+        p.y = res.y;
+      }
+      for (const e of this.enemies) {
+        if (e.kind === 'bat' || e.dyingTimer > 0) continue;
+        const res = resolveWorldObstacles(e.x, e.y, e.radius, obstacles);
+        e.x = res.x;
+        e.y = res.y;
+      }
+      for (const pk of this.pickups) {
+        const res = resolveWorldObstacles(pk.x, pk.y, 4, obstacles);
+        pk.x = res.x;
+        pk.y = res.y;
+      }
+      this.pendingEvents.push({
+        type: 'shift_lock',
+        blocks: stepped.lockedSolid.map((b) => ({ x: b.x, y: b.y })),
+      });
+    }
+
+    if (stepped.finishedDrop.length > 0) {
+      this.pendingEvents.push({
+        type: 'shift_drop',
+        blocks: stepped.finishedDrop.map((b) => ({ x: b.x, y: b.y })),
+      });
+    }
+
+    // Trigger periodic mid-wave stone shifts during active combat
+    const hasActiveCombat =
+      this.pendingSpawns.length > 0 || this.enemies.some((e) => e.dyingTimer <= 0);
+    if (!hasActiveCombat) return;
+
+    this.shiftTimer -= dt;
+    if (this.shiftTimer <= 0) {
+      const shifted = triggerRandomShift(this.shiftBlocks, Math.random, this.isBossWave ? 1 : 2);
+      this.shiftBlocks = shifted.next;
+      if (shifted.started.length > 0) {
+        this.pendingEvents.push({
+          type: 'shift_telegraph',
+          blocks: shifted.started.map((b) => ({
+            x: b.x,
+            y: b.y,
+            rising: b.phase === 'telegraph_rise',
+          })),
+        });
+      }
+      this.shiftTimer =
+        SHIFT_INTERVAL_MIN + Math.random() * (SHIFT_INTERVAL_MAX - SHIFT_INTERVAL_MIN);
+    }
+  }
+
+  private openChamberDoors(): void {
+    this.doors = rollChamberDoors(
+      this.wave,
+      this.biome,
+      this.roomShape,
+      this.entrySide,
+      Math.random
+    );
+    this.doorsOpen = true;
+    this.pendingDoorId = null;
+    this.doorCountdown = 0;
+    // Gently retract shifting blocks once chamber is clear so doorways are unobstructed
+    this.shiftBlocks = this.shiftBlocks.map((b) =>
+      b.phase === 'solid' || b.phase === 'telegraph_rise'
+        ? { ...b, phase: 'retracted', timer: 0 }
+        : b
+    );
+    this.waveBannerText = this.doors.some((d) => d.isBossDoor)
+      ? 'BOSS DOOR OPEN'
+      : 'CHOOSE A DOOR';
+    this.waveBannerTimer = 2.6;
+    this.pendingEvents.push({
+      type: 'doors_open',
+      isBossDoor: this.doors.some((d) => d.isBossDoor),
+    });
+  }
+
+  private updateDoors(dt: number): void {
+    if (!this.doorsOpen || this.doors.length === 0) return;
+    const living = this.getLivingPlayers();
+    if (living.length === 0) return;
+
+    let triggeredDoor: ChamberDoorDef | null = null;
+    let insideCount = 0;
+
+    if (this.pendingDoorId !== null) {
+      triggeredDoor = this.doors.find((d) => d.id === this.pendingDoorId) ?? null;
+    }
+
+    if (!triggeredDoor) {
+      for (const door of this.doors) {
+        if (living.some((p) => Math.hypot(p.x - door.triggerX, p.y - door.triggerY) <= DOOR_TRIGGER_RADIUS)) {
+          triggeredDoor = door;
+          this.pendingDoorId = door.id;
+          this.doorCountdown = COOP_DOOR_COUNTDOWN_SECONDS;
+          break;
+        }
+      }
+    }
+
+    if (!triggeredDoor) {
+      this.doorCountdown = 0;
+      return;
+    }
+
+    for (const p of living) {
+      if (
+        Math.hypot(p.x - triggeredDoor.triggerX, p.y - triggeredDoor.triggerY) <=
+        DOOR_TRIGGER_RADIUS + 4
+      ) {
+        insideCount += 1;
+      }
+    }
+
+    if (insideCount >= living.length) {
+      this.enterChamberDoor(triggeredDoor);
+      return;
+    }
+
+    this.doorCountdown -= dt;
+    if (this.doorCountdown <= 0) {
+      this.enterChamberDoor(triggeredDoor);
+    }
+  }
+
+  private enterChamberDoor(door: ChamberDoorDef): void {
+    const entrySide = oppositeDoorSide(door.side);
+    this.pendingForcedBossKind = door.isBossDoor ? door.targetBossKind : undefined;
+    this.setChamberState(door.targetBiome, door.targetShape, entrySide);
+    this.projectiles = [];
+    this.flames = [];
+    this.shockwaves = [];
+    this.pickups = [];
+
+    const baseSpawn = getDoorSpawnPoint(entrySide);
+    let idx = 0;
+    for (const p of this.players.values()) {
+      const offX = (idx % 2 === 0 ? -1 : 1) * (entrySide === 'north' || entrySide === 'south' ? 8 : 4);
+      const offY = (idx < 2 ? -1 : 1) * (entrySide === 'west' || entrySide === 'east' ? 8 : 4);
+      p.x = baseSpawn.x + offX;
+      p.y = baseSpawn.y + offY;
+      p.knockX = 0;
+      p.knockY = 0;
+      p.invulnTimer = Math.max(p.invulnTimer, 0.9);
+      idx += 1;
+    }
+
+    this.pendingEvents.push({
+      type: 'chamber_enter',
+      side: door.side,
+      biome: this.biome,
+      shape: this.roomShape,
+    });
+    this.beginWave(this.wave + 1);
   }
 
   private getLivingPlayers(): ServerPlayer[] {
@@ -535,11 +770,19 @@ export class CoopRoom {
       return;
     }
 
+    if (this.doorsOpen) {
+      return;
+    }
+
     const living = this.enemies.filter((e) => e.dyingTimer <= 0).length;
     if (living === 0) {
       this.waveClearDelay += dt;
-      if (this.waveClearDelay >= 1.2) {
-        this.beginWave(this.wave + 1);
+      if (this.waveClearDelay >= 1.15) {
+        if (isChamberClearWave(this.wave)) {
+          this.openChamberDoors();
+        } else {
+          this.beginWave(this.wave + 1);
+        }
       }
     }
   }
@@ -552,7 +795,13 @@ export class CoopRoom {
     isElite = false,
     isChampion = false
   ): void {
-    const bossKind = kind === 'boss' ? forcedBossKind ?? pickRandomBossKind() : undefined;
+    const bossKind =
+      kind === 'boss'
+        ? forcedBossKind ?? this.pendingForcedBossKind ?? pickRandomBossKind()
+        : undefined;
+    if (kind === 'boss') {
+      this.pendingForcedBossKind = undefined;
+    }
     const bossDef = bossKind ? getBossDef(bossKind) : undefined;
     const playerScale = 1 + Math.max(0, this.players.size - 1) * 0.45;
     const effectiveHpScale =
@@ -1836,6 +2085,18 @@ export class CoopRoom {
         y: Math.round(f.y),
       })),
       activeUpgrades: this.stats.upgrades,
+      biome: this.biome,
+      roomShape: this.roomShape,
+      carvedWalls: this.carvedWalls,
+      shiftBlocks: this.shiftBlocks.map((b) => ({
+        ...b,
+        timer: Math.round(b.timer * 100) / 100,
+      })),
+      doors: this.doors,
+      doorsOpen: this.doorsOpen,
+      pendingDoorId: this.pendingDoorId,
+      doorCountdown: Math.max(0, Math.round(this.doorCountdown * 100) / 100),
+      entrySide: this.entrySide,
     };
   }
 }

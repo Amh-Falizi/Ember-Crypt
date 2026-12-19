@@ -17,7 +17,7 @@ export type AttackStyle = 'melee' | 'projectile';
 export type ProjectileStyle = 'arrow' | 'bolt' | 'fireball' | 'soul';
 export type BossKind = 'crypt_knight' | 'magma_golem' | 'bone_lich';
 
-export const CLASS_ORDER: readonly ClassId[] = ['knight', 'rogue', 'mage', 'archer'];
+export const CLASS_ORDER: readonly ClassId[] = ['knight', 'rogue', 'archer', 'mage'];
 export const BOSS_KINDS: readonly BossKind[] = ['crypt_knight', 'magma_golem', 'bone_lich'];
 
 export const TWIN_SLASH_DELAY = 0.1;
@@ -67,7 +67,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     speedMult: 1.0,
     dashCooldownMult: 1.0,
     attackStyle: 'melee',
-    baseDamage: 11,
+    baseDamage: 10,
     attackCooldown: 0.27,
     slashRadius: 24,
     slashHalfArc: Math.PI * 0.48,
@@ -105,7 +105,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     speedMult: 0.94,
     dashCooldownMult: 1.08,
     attackStyle: 'projectile',
-    baseDamage: 22,
+    baseDamage: 25,
     attackCooldown: 0.48,
     slashRadius: 18,
     slashColor: '#38b6d6',
@@ -125,7 +125,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     speedMult: 1.08,
     dashCooldownMult: 0.94,
     attackStyle: 'projectile',
-    baseDamage: 9,
+    baseDamage: 14,
     attackCooldown: 0.3,
     slashRadius: 18,
     slashColor: '#f7cf4f',
@@ -347,7 +347,8 @@ export const DEFAULT_TITLE_PROPS: readonly PropSlotDef[] = [
 export function generateWaveLayout(
   wave: number,
   playerPositions: readonly Vec2[],
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  extraBlockedRects: readonly Rect[] = []
 ): ArenaLayout {
   const safeWave = Math.max(1, Math.floor(wave));
   const isBossWave = safeWave % 5 === 0;
@@ -423,6 +424,18 @@ export function generateWaveLayout(
   ): boolean => {
     const cx = x + size / 2;
     const cy = y + size / 2;
+
+    // Never place dynamic cover/traps onto carved room walls, shifting blocks, or doorway aprons
+    for (const rect of extraBlockedRects) {
+      if (
+        x < rect.x + rect.w + 2 &&
+        x + size > rect.x - 2 &&
+        y < rect.y + rect.h + 2 &&
+        y + size > rect.y - 2
+      ) {
+        return true;
+      }
+    }
 
     if (checkPillars) {
       for (const pl of pillars) {
@@ -1258,6 +1271,535 @@ export function tickLavaPools(
   }
 
   return { next, erupted, cooled };
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic Dungeon Biomes, Room Shapes, Shifting Walls & Connected Doors
+// ---------------------------------------------------------------------------
+
+export type BiomeId = 'crypt' | 'magma' | 'moss' | 'frost';
+
+export const BIOME_ORDER: readonly BiomeId[] = ['crypt', 'magma', 'moss', 'frost'];
+
+export interface BiomeDef {
+  id: BiomeId;
+  name: string;
+  shortName: string;
+  accent: string;
+  floorColors: readonly [string, string, string, string];
+  floorMortar: string;
+  wallTop: string;
+  wallFront: string;
+  wallBrick: string;
+  wallHighlight: string;
+  wallShadow: string;
+  rugPrimary: string;
+  rugSecondary: string;
+  rugAccent: string;
+  torchOuter: string;
+  torchInner: string;
+  particleColor: string;
+  particleStyle: 'dust' | 'ember' | 'spore' | 'snow';
+  hazardTint: string;
+}
+
+export const BIOME_DEFS: Record<BiomeId, BiomeDef> = {
+  crypt: {
+    id: 'crypt',
+    name: 'EMBER CRYPT',
+    shortName: 'CRYPT',
+    accent: '#c92a3e',
+    floorColors: ['#2e223d', '#342744', '#291e37', '#261b33'],
+    floorMortar: '#1b1326',
+    wallTop: '#1c1428',
+    wallFront: '#382c4b',
+    wallBrick: '#463959',
+    wallHighlight: '#6b5d7a',
+    wallShadow: '#0d0814',
+    rugPrimary: 'rgba(201, 42, 62, 0.28)',
+    rugSecondary: 'rgba(13, 8, 20, 0.36)',
+    rugAccent: 'rgba(247, 207, 79, 0.30)',
+    torchOuter: 'rgba(232, 106, 36, 0.10)',
+    torchInner: 'rgba(247, 207, 79, 0.11)',
+    particleColor: '#f7cf4f',
+    particleStyle: 'dust',
+    hazardTint: '#e86a24',
+  },
+  magma: {
+    id: 'magma',
+    name: 'MAGMA CRUCIBLE',
+    shortName: 'MAGMA',
+    accent: '#e86a24',
+    floorColors: ['#2b1b1d', '#342022', '#261719', '#3b1e16'],
+    floorMortar: '#160c0e',
+    wallTop: '#1a0f12',
+    wallFront: '#3d221f',
+    wallBrick: '#4d2b24',
+    wallHighlight: '#8f472e',
+    wallShadow: '#0d0608',
+    rugPrimary: 'rgba(232, 106, 36, 0.28)',
+    rugSecondary: 'rgba(201, 42, 62, 0.26)',
+    rugAccent: 'rgba(247, 207, 79, 0.38)',
+    torchOuter: 'rgba(232, 106, 36, 0.13)',
+    torchInner: 'rgba(247, 207, 79, 0.13)',
+    particleColor: '#e86a24',
+    particleStyle: 'ember',
+    hazardTint: '#f7cf4f',
+  },
+  moss: {
+    id: 'moss',
+    name: 'MOSS RUINS',
+    shortName: 'MOSS',
+    accent: '#6de058',
+    floorColors: ['#21322e', '#263b35', '#1d2b28', '#233c2a'],
+    floorMortar: '#121d1a',
+    wallTop: '#15221d',
+    wallFront: '#2c4239',
+    wallBrick: '#355245',
+    wallHighlight: '#4e8a5c',
+    wallShadow: '#0b120f',
+    rugPrimary: 'rgba(44, 140, 79, 0.32)',
+    rugSecondary: 'rgba(13, 24, 18, 0.34)',
+    rugAccent: 'rgba(109, 224, 88, 0.34)',
+    torchOuter: 'rgba(109, 224, 88, 0.09)',
+    torchInner: 'rgba(247, 207, 79, 0.10)',
+    particleColor: '#6de058',
+    particleStyle: 'spore',
+    hazardTint: '#6de058',
+  },
+  frost: {
+    id: 'frost',
+    name: 'FROST OSSUARY',
+    shortName: 'FROST',
+    accent: '#38b6d6',
+    floorColors: ['#1e2b3d', '#24344a', '#192434', '#264159'],
+    floorMortar: '#101824',
+    wallTop: '#131d2b',
+    wallFront: '#2d4259',
+    wallBrick: '#38526e',
+    wallHighlight: '#79b8d4',
+    wallShadow: '#090e17',
+    rugPrimary: 'rgba(56, 182, 214, 0.25)',
+    rugSecondary: 'rgba(13, 20, 36, 0.36)',
+    rugAccent: 'rgba(244, 238, 220, 0.36)',
+    torchOuter: 'rgba(56, 182, 214, 0.11)',
+    torchInner: 'rgba(244, 238, 220, 0.11)',
+    particleColor: '#d9f4ff',
+    particleStyle: 'snow',
+    hazardTint: '#38b6d6',
+  },
+};
+
+export function sanitizeBiomeId(raw: unknown): BiomeId {
+  if (raw === 'magma' || raw === 'moss' || raw === 'frost' || raw === 'crypt') {
+    return raw;
+  }
+  return 'crypt';
+}
+
+export type RoomShapeId = 'hall' | 'corners' | 'colonnade' | 'cross' | 'island' | 'alcoves';
+
+export const ROOM_SHAPE_ORDER: readonly RoomShapeId[] = [
+  'hall',
+  'corners',
+  'colonnade',
+  'cross',
+  'island',
+  'alcoves',
+];
+
+export interface RoomShapeDef {
+  id: RoomShapeId;
+  name: string;
+  carvedWalls: readonly Rect[];
+  shiftSlots: readonly Rect[];
+}
+
+export const ROOM_SHAPE_DEFS: Record<RoomShapeId, RoomShapeDef> = {
+  hall: {
+    id: 'hall',
+    name: 'GRAND HALL',
+    carvedWalls: [],
+    shiftSlots: [
+      { x: 96, y: 64, w: 16, h: 16 },
+      { x: 208, y: 64, w: 16, h: 16 },
+      { x: 96, y: 112, w: 16, h: 16 },
+      { x: 208, y: 112, w: 16, h: 16 },
+    ],
+  },
+  corners: {
+    id: 'corners',
+    name: 'OCTAGON SANCTUM',
+    carvedWalls: [
+      { x: 16, y: 32, w: 32, h: 16 },
+      { x: 272, y: 32, w: 32, h: 16 },
+      { x: 16, y: 144, w: 32, h: 16 },
+      { x: 272, y: 144, w: 32, h: 16 },
+      { x: 16, y: 48, w: 16, h: 16 },
+      { x: 288, y: 48, w: 16, h: 16 },
+      { x: 16, y: 128, w: 16, h: 16 },
+      { x: 288, y: 128, w: 16, h: 16 },
+    ],
+    shiftSlots: [
+      { x: 112, y: 80, w: 16, h: 16 },
+      { x: 192, y: 80, w: 16, h: 16 },
+      { x: 144, y: 48, w: 16, h: 16 },
+      { x: 144, y: 128, w: 16, h: 16 },
+    ],
+  },
+  colonnade: {
+    id: 'colonnade',
+    name: 'COLONNADE',
+    carvedWalls: [
+      { x: 64, y: 48, w: 16, h: 32 },
+      { x: 240, y: 48, w: 16, h: 32 },
+      { x: 64, y: 112, w: 16, h: 32 },
+      { x: 240, y: 112, w: 16, h: 32 },
+    ],
+    shiftSlots: [
+      { x: 128, y: 48, w: 16, h: 16 },
+      { x: 176, y: 48, w: 16, h: 16 },
+      { x: 128, y: 128, w: 16, h: 16 },
+      { x: 176, y: 128, w: 16, h: 16 },
+    ],
+  },
+  cross: {
+    id: 'cross',
+    name: 'CROSS ARENA',
+    carvedWalls: [
+      { x: 32, y: 48, w: 32, h: 16 },
+      { x: 256, y: 48, w: 32, h: 16 },
+      { x: 32, y: 128, w: 32, h: 16 },
+      { x: 256, y: 128, w: 32, h: 16 },
+    ],
+    shiftSlots: [
+      { x: 96, y: 48, w: 16, h: 16 },
+      { x: 208, y: 48, w: 16, h: 16 },
+      { x: 96, y: 128, w: 16, h: 16 },
+      { x: 208, y: 128, w: 16, h: 16 },
+    ],
+  },
+  island: {
+    id: 'island',
+    name: 'TWIN MONOLITHS',
+    carvedWalls: [
+      { x: 112, y: 80, w: 16, h: 32 },
+      { x: 192, y: 80, w: 16, h: 32 },
+    ],
+    shiftSlots: [
+      { x: 64, y: 64, w: 16, h: 16 },
+      { x: 240, y: 64, w: 16, h: 16 },
+      { x: 64, y: 112, w: 16, h: 16 },
+      { x: 240, y: 112, w: 16, h: 16 },
+    ],
+  },
+  alcoves: {
+    id: 'alcoves',
+    name: 'ALCOVE COURT',
+    carvedWalls: [
+      { x: 80, y: 32, w: 32, h: 16 },
+      { x: 208, y: 32, w: 32, h: 16 },
+      { x: 80, y: 144, w: 32, h: 16 },
+      { x: 208, y: 144, w: 32, h: 16 },
+    ],
+    shiftSlots: [
+      { x: 80, y: 80, w: 16, h: 16 },
+      { x: 224, y: 80, w: 16, h: 16 },
+      { x: 144, y: 64, w: 16, h: 16 },
+      { x: 144, y: 112, w: 16, h: 16 },
+    ],
+  },
+};
+
+export function sanitizeRoomShapeId(raw: unknown): RoomShapeId {
+  if (
+    raw === 'hall' ||
+    raw === 'corners' ||
+    raw === 'colonnade' ||
+    raw === 'cross' ||
+    raw === 'island' ||
+    raw === 'alcoves'
+  ) {
+    return raw;
+  }
+  return 'hall';
+}
+
+export type DoorSide = 'north' | 'south' | 'east' | 'west';
+
+export interface ChamberDoorDef {
+  id: number;
+  side: DoorSide;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  triggerX: number;
+  triggerY: number;
+  targetBiome: BiomeId;
+  targetShape: RoomShapeId;
+  isBossDoor: boolean;
+  targetBossKind?: BossKind;
+}
+
+export type ShiftBlockPhase = 'retracted' | 'telegraph_rise' | 'solid' | 'telegraph_drop';
+
+export interface ShiftBlockDef {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  phase: ShiftBlockPhase;
+  timer: number;
+}
+
+export const SHIFT_TELEGRAPH_SECONDS = 1.5;
+export const SHIFT_INTERVAL_MIN = 10.5;
+export const SHIFT_INTERVAL_MAX = 14.0;
+export const CHAMBER_WIPE_SECONDS = 0.45;
+export const COOP_DOOR_COUNTDOWN_SECONDS = 3.0;
+export const DOOR_TRIGGER_RADIUS = 13;
+
+export function biomeForBoss(bossKind: BossKind): BiomeId {
+  if (bossKind === 'magma_golem') return 'magma';
+  if (bossKind === 'bone_lich') return 'frost';
+  return 'crypt';
+}
+
+/**
+ * Chamber progression cadence:
+ * Waves 1–2 (clear W2 → 2 doors) → Waves 3–4 (clear W4 → Boss door)
+ * → Wave 5 Boss (clear W5 → 2 doors) → repeats every 5 waves.
+ */
+export function isChamberClearWave(wave: number): boolean {
+  const w = Math.max(1, Math.floor(wave));
+  const mod = w % 5;
+  return mod === 0 || mod === 2 || mod === 4;
+}
+
+export function isNextWaveBoss(wave: number): boolean {
+  return (Math.max(1, Math.floor(wave)) + 1) % 5 === 0;
+}
+
+export function oppositeDoorSide(side: DoorSide): DoorSide {
+  switch (side) {
+    case 'north':
+      return 'south';
+    case 'south':
+      return 'north';
+    case 'east':
+      return 'west';
+    case 'west':
+      return 'east';
+  }
+}
+
+export function getDoorGeometry(side: DoorSide): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  triggerX: number;
+  triggerY: number;
+} {
+  switch (side) {
+    case 'north':
+      return { x: 148, y: 16, w: 24, h: 16, triggerX: 160, triggerY: 36 };
+    case 'south':
+      return { x: 148, y: 160, w: 24, h: 16, triggerX: 160, triggerY: 154 };
+    case 'west':
+      return { x: 0, y: 84, w: 16, h: 24, triggerX: 24, triggerY: 96 };
+    case 'east':
+      return { x: 304, y: 84, w: 16, h: 24, triggerX: 296, triggerY: 96 };
+  }
+}
+
+export function getDoorSpawnPoint(entrySide: DoorSide): Vec2 {
+  switch (entrySide) {
+    case 'north':
+      return { x: 160, y: 48 };
+    case 'south':
+      return { x: 160, y: 142 };
+    case 'west':
+      return { x: 36, y: 96 };
+    case 'east':
+      return { x: 284, y: 96 };
+  }
+}
+
+export function getDoorwayAprons(): Rect[] {
+  return [
+    { x: 142, y: 32, w: 36, h: 24 }, // North entry apron
+    { x: 142, y: 136, w: 36, h: 24 }, // South entry apron
+    { x: 16, y: 78, w: 28, h: 36 }, // West entry apron
+    { x: 276, y: 78, w: 28, h: 36 }, // East entry apron
+  ];
+}
+
+export function pickNextRoomShape(
+  prevShape: RoomShapeId | undefined,
+  isBoss: boolean,
+  rng: () => number = Math.random
+): RoomShapeId {
+  const pool: readonly RoomShapeId[] = isBoss
+    ? ['hall', 'corners']
+    : ROOM_SHAPE_ORDER.filter((s) => s !== prevShape);
+  const candidates = pool.length > 0 ? pool : ROOM_SHAPE_ORDER;
+  const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * candidates.length);
+  return candidates[idx];
+}
+
+export function rollChamberDoors(
+  currentWave: number,
+  currentBiome: BiomeId,
+  currentShape: RoomShapeId,
+  entrySide: DoorSide,
+  rng: () => number = Math.random,
+  forcedBossKind?: BossKind
+): ChamberDoorDef[] {
+  const randPick = <T,>(arr: readonly T[]): T =>
+    arr[Math.floor(Math.min(0.999999, Math.max(0, rng())) * arr.length)];
+
+  if (isNextWaveBoss(currentWave)) {
+    const bossKind = forcedBossKind ?? pickRandomBossKind(rng);
+    const side: DoorSide = entrySide === 'north' ? 'east' : 'north';
+    const geo = getDoorGeometry(side);
+    return [
+      {
+        id: 1,
+        side,
+        ...geo,
+        targetBiome: biomeForBoss(bossKind),
+        targetShape: pickNextRoomShape(currentShape, true, rng),
+        isBossDoor: true,
+        targetBossKind: bossKind,
+      },
+    ];
+  }
+
+  // Pick 2 distinct doorway walls avoiding the wall the player just entered from
+  const availableSides: DoorSide[] = (['north', 'east', 'west', 'south'] as DoorSide[]).filter(
+    (s) => s !== entrySide
+  );
+  const chosenSides: DoorSide[] = [];
+  const sidePool = [...availableSides];
+  for (let i = 0; i < 2 && sidePool.length > 0; i++) {
+    const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * sidePool.length);
+    chosenSides.push(sidePool.splice(idx, 1)[0]);
+  }
+
+  // Pick 2 distinct target biomes, preferring biomes different from the current chamber
+  const otherBiomes = BIOME_ORDER.filter((b) => b !== currentBiome);
+  const biomePool = otherBiomes.length >= 2 ? [...otherBiomes] : [...BIOME_ORDER];
+  const doors: ChamberDoorDef[] = [];
+
+  for (let i = 0; i < chosenSides.length; i++) {
+    const bIdx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * biomePool.length);
+    const targetBiome = biomePool.splice(bIdx, 1)[0] ?? randPick(BIOME_ORDER);
+    const geo = getDoorGeometry(chosenSides[i]);
+    doors.push({
+      id: i + 1,
+      side: chosenSides[i],
+      ...geo,
+      targetBiome,
+      targetShape: pickNextRoomShape(currentShape, false, rng),
+      isBossDoor: false,
+    });
+  }
+
+  return doors;
+}
+
+export function createInitialShiftBlocks(shapeId: RoomShapeId): ShiftBlockDef[] {
+  const slots = ROOM_SHAPE_DEFS[shapeId].shiftSlots;
+  return slots.map((rect, idx) => ({
+    id: idx + 1,
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: rect.h,
+    phase: 'retracted' as const,
+    timer: 0,
+  }));
+}
+
+export function stepShiftBlocks(
+  blocks: readonly ShiftBlockDef[],
+  dt: number
+): {
+  next: ShiftBlockDef[];
+  lockedSolid: ShiftBlockDef[];
+  finishedDrop: ShiftBlockDef[];
+} {
+  const next: ShiftBlockDef[] = [];
+  const lockedSolid: ShiftBlockDef[] = [];
+  const finishedDrop: ShiftBlockDef[] = [];
+
+  for (const b of blocks) {
+    if (b.phase === 'telegraph_rise') {
+      const timer = b.timer - dt;
+      if (timer <= 0) {
+        const updated: ShiftBlockDef = { ...b, phase: 'solid', timer: 0 };
+        next.push(updated);
+        lockedSolid.push(updated);
+      } else {
+        next.push({ ...b, timer });
+      }
+    } else if (b.phase === 'telegraph_drop') {
+      const timer = b.timer - dt;
+      if (timer <= 0) {
+        const updated: ShiftBlockDef = { ...b, phase: 'retracted', timer: 0 };
+        next.push(updated);
+        finishedDrop.push(updated);
+      } else {
+        next.push({ ...b, timer });
+      }
+    } else {
+      next.push(b);
+    }
+  }
+
+  return { next, lockedSolid, finishedDrop };
+}
+
+export function triggerRandomShift(
+  blocks: readonly ShiftBlockDef[],
+  rng: () => number = Math.random,
+  maxCount = 2
+): { next: ShiftBlockDef[]; started: ShiftBlockDef[] } {
+  const eligibleIndices: number[] = [];
+  for (let i = 0; i < blocks.length; i++) {
+    if (blocks[i].phase === 'retracted' || blocks[i].phase === 'solid') {
+      eligibleIndices.push(i);
+    }
+  }
+  if (eligibleIndices.length === 0) {
+    return { next: [...blocks], started: [] };
+  }
+
+  const pickCount = Math.min(maxCount, eligibleIndices.length);
+  const chosen = new Set<number>();
+  const pool = [...eligibleIndices];
+  for (let i = 0; i < pickCount && pool.length > 0; i++) {
+    const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * pool.length);
+    chosen.add(pool.splice(idx, 1)[0]);
+  }
+
+  const started: ShiftBlockDef[] = [];
+  const next = blocks.map((b, i) => {
+    if (!chosen.has(i)) return b;
+    const phase: ShiftBlockPhase = b.phase === 'retracted' ? 'telegraph_rise' : 'telegraph_drop';
+    const updated: ShiftBlockDef = {
+      ...b,
+      phase,
+      timer: SHIFT_TELEGRAPH_SECONDS,
+    };
+    started.push(updated);
+    return updated;
+  });
+
+  return { next, started };
 }
 
 export interface PersistedRecords {

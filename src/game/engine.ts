@@ -6,15 +6,22 @@ import {
   applyUpgrade,
   ARENA_PILLARS,
   ARENA_SPIKES,
+  BIOME_DEFS,
+  BiomeId,
   BossKind,
   buildMeleeSlashSchedule,
   buildWavePlan,
+  CHAMBER_WIPE_SECONDS,
+  ChamberDoorDef,
   clampEntityToRoom,
   ClassId,
   computeDerivedCombat,
   computeEnemyHpScale,
+  createInitialShiftBlocks,
   createInitialStats,
   DEFAULT_TITLE_PROPS,
+  DOOR_TRIGGER_RADIUS,
+  DoorSide,
   EnemyKind,
   findRandomLavaEruptionSpot,
   GAME_H,
@@ -22,9 +29,12 @@ import {
   GameMode,
   generateWaveLayout,
   getBossDef,
+  getDoorSpawnPoint,
+  getDoorwayAprons,
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  isChamberClearWave,
   isPointInLavaPool,
   isPointInSlashArc,
   isSpikePhaseDangerous,
@@ -32,6 +42,7 @@ import {
   LavaPoolDef,
   loadRecords,
   normalizeVector,
+  oppositeDoorSide,
   pickRandomBossKind,
   PillarDef,
   PlayerStats,
@@ -39,20 +50,29 @@ import {
   Rect,
   resolveProjectileAngles,
   resolveWorldObstacles,
+  rollChamberDoors,
   rollUpgradeChoices,
   ROOM_BOTTOM,
   ROOM_LEFT,
   ROOM_RIGHT,
+  ROOM_SHAPE_DEFS,
   ROOM_TOP,
+  RoomShapeId,
   sanitizeClassId,
   saveRecords,
   ScheduledMeleeStrike,
+  SHIFT_INTERVAL_MAX,
+  SHIFT_INTERVAL_MIN,
+  SHIFT_TELEGRAPH_SECONDS,
+  ShiftBlockDef,
   shouldSlimeSplit,
   SpawnModifier,
   SpikeDef,
   stepArrowBallistics,
+  stepShiftBlocks,
   tickLavaPools,
   TILE,
+  triggerRandomShift,
   UpgradeDef,
   UpgradeId,
 } from './rules';
@@ -321,6 +341,21 @@ export class EmberCryptEngine {
   private ctx: CanvasRenderingContext2D;
   private sprites: SpriteBank;
   private roomBg: HTMLCanvasElement;
+  private roomBgKey = 'crypt:hall';
+  private biome: BiomeId = 'crypt';
+  private roomShape: RoomShapeId = 'hall';
+  private carvedWalls: Rect[] = [];
+  private shiftBlocks: ShiftBlockDef[] = [];
+  private shiftTimer = 9.0;
+  private doors: ChamberDoorDef[] = [];
+  private doorsOpen = false;
+  private entrySide: DoorSide = 'south';
+  private pendingForcedBossKind?: BossKind;
+  private wipeActive = false;
+  private wipeProgress = 0;
+  private wipeSwapped = false;
+  private wipeSide: DoorSide = 'north';
+  private pendingDoorTransition: ChamberDoorDef | null = null;
   private audio: RetroAudio;
   private currentMusicTrack: MusicTrack = 'char_knight';
   private onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -519,14 +554,66 @@ export class EmberCryptEngine {
     }
   }
 
-  private buildRoomBackground(): HTMLCanvasElement {
+  private ensureRoomBackground(biomeId: BiomeId, shapeId: RoomShapeId): void {
+    const key = `${biomeId}:${shapeId}`;
+    if (this.roomBgKey === key && this.roomBg) return;
+    this.roomBgKey = key;
+    this.roomBg = this.buildRoomBackground(biomeId, shapeId);
+  }
+
+  private drawCarvedWallRect(
+    c: CanvasRenderingContext2D,
+    biome: (typeof BIOME_DEFS)[BiomeId],
+    rect: Rect
+  ): void {
+    // Drop shadow along south floor edge
+    c.fillStyle = 'rgba(13, 8, 20, 0.44)';
+    c.fillRect(rect.x, rect.y + rect.h, rect.w, 4);
+    // Outer ink outline
+    c.fillStyle = biome.wallShadow;
+    c.fillRect(rect.x, rect.y, rect.w, rect.h);
+    // Top cap
+    c.fillStyle = biome.wallTop;
+    c.fillRect(rect.x + 1, rect.y + 1, rect.w - 2, Math.max(4, rect.h - 7));
+    // Crisp top bevel highlight
+    c.fillStyle = biome.wallHighlight;
+    c.fillRect(rect.x + 1, rect.y + 1, rect.w - 2, 1);
+    c.fillRect(rect.x + 1, rect.y + rect.h - 6, rect.w - 2, 1);
+    // Front stone brick face
+    c.fillStyle = biome.wallBrick;
+    c.fillRect(rect.x + 1, rect.y + rect.h - 5, rect.w - 2, 4);
+    // Brick seam lines
+    c.fillStyle = biome.wallShadow;
+    for (let bx = rect.x + 8; bx < rect.x + rect.w - 2; bx += 8) {
+      c.fillRect(bx, rect.y + rect.h - 5, 1, 4);
+    }
+    // Small moss/frost/magma accent detail
+    if (biome.id === 'magma') {
+      c.fillStyle = 'rgba(232, 106, 36, 0.55)';
+      c.fillRect(rect.x + 3, rect.y + rect.h - 3, 2, 1);
+    } else if (biome.id === 'moss') {
+      c.fillStyle = 'rgba(109, 224, 88, 0.52)';
+      c.fillRect(rect.x + 2, rect.y + 2, Math.min(4, rect.w - 4), 2);
+      c.fillRect(rect.x + rect.w - 5, rect.y + rect.h - 6, 3, 2);
+    } else if (biome.id === 'frost') {
+      c.fillStyle = 'rgba(217, 244, 255, 0.52)';
+      c.fillRect(rect.x + 2, rect.y + 1, Math.min(6, rect.w - 4), 1);
+      c.fillRect(rect.x + rect.w - 6, rect.y + 3, 2, 2);
+    }
+  }
+
+  private buildRoomBackground(
+    biomeId: BiomeId = this.biome,
+    shapeId: RoomShapeId = this.roomShape
+  ): HTMLCanvasElement {
     const off = document.createElement('canvas');
     off.width = GAME_W;
     off.height = GAME_H;
     const c = off.getContext('2d')!;
     c.imageSmoothingEnabled = false;
 
-    c.fillStyle = PALETTE_HEX.ink;
+    const biome = BIOME_DEFS[biomeId];
+    c.fillStyle = biome.wallShadow;
     c.fillRect(0, 0, GAME_W, GAME_H);
 
     // Draw floor across 18x8 playable interior
@@ -539,47 +626,108 @@ export class EmberCryptEngine {
         if (hash === 3 || hash === 11) tileIdx = 1;
         else if (hash === 7) tileIdx = 2;
         else if (hash === 15) tileIdx = 3;
-        c.drawImage(this.sprites.floors[tileIdx], tx, ty);
+
+        if (biomeId === 'crypt') {
+          c.drawImage(this.sprites.floors[tileIdx], tx, ty);
+        } else {
+          // Crisp procedural biome flagstones with mortar & subtle surface detail
+          c.fillStyle = biome.floorMortar;
+          c.fillRect(tx, ty, TILE, TILE);
+          c.fillStyle = biome.floorColors[tileIdx];
+          c.fillRect(tx + 1, ty + 1, TILE - 2, TILE - 2);
+          // Subtle inner stone bevel highlight
+          c.fillStyle = 'rgba(255, 255, 255, 0.05)';
+          c.fillRect(tx + 1, ty + 1, TILE - 3, 1);
+          c.fillRect(tx + 1, ty + 1, 1, TILE - 3);
+
+          if (biomeId === 'magma' && (tileIdx === 3 || hash === 5)) {
+            c.fillStyle = 'rgba(232, 106, 36, 0.42)';
+            c.fillRect(tx + 4, ty + 7, 5, 1);
+            c.fillRect(tx + 8, ty + 8, 3, 1);
+          } else if (biomeId === 'moss' && (tileIdx === 2 || tileIdx === 3)) {
+            c.fillStyle = 'rgba(109, 224, 88, 0.28)';
+            c.fillRect(tx + 2, ty + 2, 3, 2);
+            c.fillRect(tx + 10, ty + 11, 4, 2);
+          } else if (biomeId === 'frost' && (tileIdx === 1 || tileIdx === 3)) {
+            c.fillStyle = 'rgba(217, 244, 255, 0.22)';
+            c.fillRect(tx + 3, ty + 4, 4, 1);
+            c.fillRect(tx + 6, ty + 5, 1, 3);
+            c.fillRect(tx + 11, ty + 10, 2, 1);
+          }
+        }
       }
     }
 
-    // Top stone walls (2 rows: y=0 and y=16)
-    for (let col = 0; col < 20; col++) {
-      c.drawImage(this.sprites.wallTop, col * TILE, 0);
-      c.drawImage(this.sprites.wallFront, col * TILE, TILE);
+    // Top, bottom, and side perimeter stone walls
+    if (biomeId === 'crypt') {
+      for (let col = 0; col < 20; col++) {
+        c.drawImage(this.sprites.wallTop, col * TILE, 0);
+        c.drawImage(this.sprites.wallFront, col * TILE, TILE);
+      }
+      for (let col = 0; col < 20; col++) {
+        c.drawImage(this.sprites.wallBrick, col * TILE, ROOM_BOTTOM);
+        c.drawImage(this.sprites.wallTop, col * TILE, ROOM_BOTTOM + 4);
+      }
+      for (let row = 2; row < 10; row++) {
+        c.drawImage(this.sprites.wallBrick, 0, row * TILE);
+        c.drawImage(this.sprites.wallBrick, ROOM_RIGHT, row * TILE);
+      }
+    } else {
+      // Biome-themed perimeter stone walls
+      c.fillStyle = biome.wallTop;
+      c.fillRect(0, 0, GAME_W, TILE);
+      c.fillStyle = biome.wallFront;
+      c.fillRect(0, TILE, GAME_W, TILE);
+      c.fillStyle = biome.wallHighlight;
+      c.fillRect(0, TILE, GAME_W, 1);
+      c.fillRect(0, TILE * 2 - 2, GAME_W, 1);
+      c.fillStyle = biome.wallBrick;
+      for (let col = 0; col < 20; col++) {
+        const bx = col * TILE;
+        c.fillStyle = biome.wallShadow;
+        c.fillRect(bx, TILE, 1, TILE);
+        c.fillStyle = biome.wallBrick;
+        c.fillRect(bx + 2, TILE + 3, TILE - 4, 5);
+        c.fillRect(bx + 1, TILE + 10, TILE - 3, 4);
+      }
+      // Side & bottom walls
+      c.fillStyle = biome.wallBrick;
+      c.fillRect(0, ROOM_TOP, ROOM_LEFT, ROOM_BOTTOM - ROOM_TOP);
+      c.fillRect(ROOM_RIGHT, ROOM_TOP, TILE, ROOM_BOTTOM - ROOM_TOP);
+      c.fillRect(0, ROOM_BOTTOM, GAME_W, GAME_H - ROOM_BOTTOM);
+      c.fillStyle = biome.wallTop;
+      c.fillRect(0, ROOM_BOTTOM + 6, GAME_W, GAME_H - ROOM_BOTTOM - 6);
+      c.fillStyle = biome.wallHighlight;
+      c.fillRect(ROOM_LEFT, ROOM_BOTTOM, ROOM_RIGHT - ROOM_LEFT, 1);
+      c.fillRect(ROOM_LEFT - 1, ROOM_TOP, 1, ROOM_BOTTOM - ROOM_TOP);
+      c.fillRect(ROOM_RIGHT, ROOM_TOP, 1, ROOM_BOTTOM - ROOM_TOP);
     }
 
-    // Bottom wall strip (y=160..180)
-    for (let col = 0; col < 20; col++) {
-      c.drawImage(this.sprites.wallBrick, col * TILE, ROOM_BOTTOM);
-      c.drawImage(this.sprites.wallTop, col * TILE, ROOM_BOTTOM + 4);
-    }
-
-    // Side walls
-    for (let row = 2; row < 10; row++) {
-      c.drawImage(this.sprites.wallBrick, 0, row * TILE);
-      c.drawImage(this.sprites.wallBrick, ROOM_RIGHT, row * TILE);
-    }
-
-    // Ornate pixel-art crimson crypt rug in center of floor
-    c.fillStyle = PALETTE_HEX.cryptDark;
+    // Centerpiece biome floor motif
+    c.fillStyle = biome.wallTop;
     c.fillRect(136, 72, 48, 48);
-    c.fillStyle = 'rgba(201, 42, 62, 0.24)';
+    c.fillStyle = biome.rugPrimary;
     c.fillRect(138, 74, 44, 44);
-    c.fillStyle = 'rgba(13, 8, 20, 0.35)';
+    c.fillStyle = biome.rugSecondary;
     c.fillRect(142, 78, 36, 36);
-    c.fillStyle = 'rgba(201, 42, 62, 0.28)';
+    c.fillStyle = biome.rugPrimary;
     c.fillRect(144, 80, 32, 32);
-    // Gold woven rune diamond + corner studs
-    c.fillStyle = 'rgba(247, 207, 79, 0.26)';
+    // Corner studs & woven rune cross
+    c.fillStyle = biome.rugAccent;
     c.fillRect(139, 75, 2, 2);
     c.fillRect(179, 75, 2, 2);
     c.fillRect(139, 115, 2, 2);
     c.fillRect(179, 115, 2, 2);
     c.fillRect(158, 88, 4, 16);
     c.fillRect(152, 94, 16, 4);
-    c.fillStyle = 'rgba(232, 106, 36, 0.38)';
+    c.fillStyle = biome.accent;
     c.fillRect(158, 94, 4, 4);
+
+    // Carved interior walls for the active room shape archetype
+    const shapeWalls = ROOM_SHAPE_DEFS[shapeId].carvedWalls;
+    for (const wall of shapeWalls) {
+      this.drawCarvedWallRect(c, biome, wall);
+    }
 
     // Crisp inner wall drop shadow along north edge
     c.fillStyle = 'rgba(13, 8, 20, 0.45)';
@@ -890,6 +1038,38 @@ export class EmberCryptEngine {
           this.spawnBurst(ev.x, ev.y, 12, PALETTE_HEX.slime, 55);
           this.audio.sfxHeart();
           break;
+        case 'shift_telegraph':
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.14);
+          this.audio.sfxWallShift(false);
+          for (const b of ev.blocks) {
+            this.spawnBurst(b.x + 8, b.y + 8, 6, b.rising ? PALETTE_HEX.gold : PALETTE_HEX.steel, 24);
+          }
+          break;
+        case 'shift_lock':
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.26);
+          this.audio.sfxWallShift(true);
+          for (const b of ev.blocks) {
+            this.spawnBurst(b.x + 8, b.y + 10, 12, PALETTE_HEX.steel, 42);
+          }
+          break;
+        case 'shift_drop':
+          this.audio.sfxWallShift(false);
+          for (const b of ev.blocks) {
+            this.spawnBurst(b.x + 8, b.y + 8, 8, PALETTE_HEX.steel, 28);
+          }
+          break;
+        case 'doors_open':
+          this.audio.sfxDoorOpen();
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
+          break;
+        case 'chamber_enter':
+          this.ensureRoomBackground(ev.biome, ev.shape);
+          this.wipeActive = true;
+          this.wipeProgress = 0.5;
+          this.wipeSwapped = true;
+          this.wipeSide = ev.side;
+          this.audio.sfxChamberWipe();
+          break;
         case 'levelup':
           this.upgradeChoices = ev.choices;
           this.selectedUpgradeIndex = 0;
@@ -923,6 +1103,7 @@ export class EmberCryptEngine {
           this.mode = 'playing';
           this.endReason = null;
           this.upgradeChoices = [];
+          this.ensureRoomBackground('crypt', 'hall');
           this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
           this.syncBodyState();
           this.emitHud();
@@ -1159,6 +1340,12 @@ export class EmberCryptEngine {
     this.flames = [];
     this.bolts = [];
     this.clearPools();
+    this.pendingForcedBossKind = undefined;
+    this.wipeActive = false;
+    this.wipeProgress = 0;
+    this.wipeSwapped = false;
+    this.pendingDoorTransition = null;
+    this.setChamberState('crypt', 'hall', 'south');
 
     this.mode = 'playing';
     this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
@@ -1192,6 +1379,10 @@ export class EmberCryptEngine {
     this.coopRoomCode = '';
     this.netSnapshot = null;
     this.upgradeChoices = [];
+    this.wipeActive = false;
+    this.wipeProgress = 0;
+    this.pendingDoorTransition = null;
+    this.setChamberState('crypt', 'hall', 'south');
     this.resetTitleLayout();
     this.mode = 'title';
     this.syncMusicState();
@@ -1387,8 +1578,33 @@ export class EmberCryptEngine {
     this.lavaEruptTimer = 6.5;
   }
 
+  private setChamberState(biome: BiomeId, shape: RoomShapeId, entrySide: DoorSide): void {
+    this.biome = biome;
+    this.roomShape = shape;
+    this.entrySide = entrySide;
+    this.carvedWalls = [...ROOM_SHAPE_DEFS[shape].carvedWalls];
+    this.shiftBlocks = createInitialShiftBlocks(shape);
+    this.shiftTimer = 8.0 + Math.random() * 2.5;
+    this.doors = [];
+    this.doorsOpen = false;
+    this.ensureRoomBackground(biome, shape);
+  }
+
+  private getExtraBlockedLayoutRects(): Rect[] {
+    return [
+      ...this.carvedWalls,
+      ...ROOM_SHAPE_DEFS[this.roomShape].shiftSlots,
+      ...getDoorwayAprons(),
+    ];
+  }
+
   private applyWaveLayout(waveNum: number): void {
-    const layout = generateWaveLayout(waveNum, [{ x: this.px, y: this.py }]);
+    const layout = generateWaveLayout(
+      waveNum,
+      [{ x: this.px, y: this.py }],
+      Math.random,
+      this.getExtraBlockedLayoutRects()
+    );
     this.pillars = layout.pillars;
     this.spikes = layout.spikes;
     this.lava = layout.lava.map((lv) => ({ ...lv, id: this.nextId++ }));
@@ -1440,15 +1656,19 @@ export class EmberCryptEngine {
     this.waveClearDelay = 0;
 
     const hasChampion = plan.spawnModifiers.some((m) => m.isChampion);
+    const biomeLabel = BIOME_DEFS[this.biome].shortName;
     this.waveBannerText = plan.isBossWave
-      ? 'BOSS WAVE'
+      ? `${biomeLabel} · BOSS`
       : hasChampion
         ? `WAVE ${plan.wave} · CHAMP`
-        : `WAVE ${plan.wave}`;
-    this.waveBannerTimer = 1.6;
+        : waveNum === 1 || this.doors.length === 0
+          ? `${biomeLabel} · WAVE ${plan.wave}`
+          : `WAVE ${plan.wave}`;
+    this.waveBannerTimer = 1.8;
     if (waveNum > 1) {
       this.audio.sfxWaveStart();
     }
+
     this.applyWaveLayout(waveNum);
 
     if (this.wave > this.bestWave) {
@@ -1460,7 +1680,12 @@ export class EmberCryptEngine {
   }
 
   private getSolidObstacles(): Rect[] {
-    const obs: Rect[] = [...this.pillars];
+    const obs: Rect[] = [...this.carvedWalls, ...this.pillars];
+    for (const sb of this.shiftBlocks) {
+      if (sb.phase === 'solid') {
+        obs.push({ x: sb.x, y: sb.y, w: sb.w, h: sb.h });
+      }
+    }
     for (const prop of this.props) {
       obs.push({ x: prop.x, y: prop.y, w: prop.w, h: prop.h });
     }
@@ -1475,7 +1700,13 @@ export class EmberCryptEngine {
     isElite = false,
     isChampion = false
   ): void {
-    const bossKind = kind === 'boss' ? forcedBossKind ?? pickRandomBossKind() : undefined;
+    const bossKind =
+      kind === 'boss'
+        ? forcedBossKind ?? this.pendingForcedBossKind ?? pickRandomBossKind()
+        : undefined;
+    if (kind === 'boss') {
+      this.pendingForcedBossKind = undefined;
+    }
     const bossDef = bossKind ? getBossDef(bossKind) : undefined;
     const effectiveHpScale =
       kind === 'boss'
@@ -1691,12 +1922,31 @@ export class EmberCryptEngine {
       this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
     }
 
+    if (this.wipeActive) {
+      this.wipeProgress += dt / CHAMBER_WIPE_SECONDS;
+      if (!this.wipeSwapped && this.wipeProgress >= 0.5) {
+        this.wipeSwapped = true;
+        if (!this.isCoop && this.pendingDoorTransition) {
+          this.completeSoloDoorTransition(this.pendingDoorTransition);
+          this.pendingDoorTransition = null;
+        }
+      }
+      if (this.wipeProgress >= 1) {
+        this.wipeActive = false;
+        this.wipeProgress = 0;
+        this.wipeSwapped = false;
+      }
+      return;
+    }
+
     if (this.isCoop) {
       this.updateCoopClient(dt);
       return;
     }
 
     this.updateWaveSpawns(dt);
+    this.updateShiftBlocks(dt);
+    this.updateSoloDoors();
     this.updatePlayer(dt);
     this.updateTraps(dt);
     this.updateLava(dt);
@@ -1716,6 +1966,123 @@ export class EmberCryptEngine {
     }
   }
 
+  private updateShiftBlocks(dt: number): void {
+    if (this.doorsOpen || this.shiftBlocks.length === 0) return;
+
+    const stepped = stepShiftBlocks(this.shiftBlocks, dt);
+    this.shiftBlocks = stepped.next;
+
+    if (stepped.lockedSolid.length > 0) {
+      const obstacles = this.getSolidObstacles();
+      const pr = resolveWorldObstacles(this.px, this.py, this.pRadius, obstacles);
+      this.px = pr.x;
+      this.py = pr.y;
+      for (const e of this.enemies) {
+        if (e.kind === 'bat' || e.dyingTimer > 0) continue;
+        const er = resolveWorldObstacles(e.x, e.y, e.radius, obstacles);
+        e.x = er.x;
+        e.y = er.y;
+      }
+      for (const pk of this.pickups) {
+        const kr = resolveWorldObstacles(pk.x, pk.y, 4, obstacles);
+        pk.x = kr.x;
+        pk.y = kr.y;
+      }
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
+      this.audio.sfxWallShift(true);
+      for (const b of stepped.lockedSolid) {
+        this.spawnBurst(b.x + 8, b.y + 10, 12, PALETTE_HEX.steel, 42);
+      }
+    }
+
+    if (stepped.finishedDrop.length > 0) {
+      this.audio.sfxWallShift(false);
+      for (const b of stepped.finishedDrop) {
+        this.spawnBurst(b.x + 8, b.y + 8, 8, PALETTE_HEX.steel, 28);
+      }
+    }
+
+    const hasActiveCombat =
+      this.pendingSpawns.length > 0 || this.enemies.some((e) => e.dyingTimer <= 0);
+    if (!hasActiveCombat) return;
+
+    this.shiftTimer -= dt;
+    if (this.shiftTimer <= 0) {
+      const shifted = triggerRandomShift(this.shiftBlocks, Math.random, this.isBossWave ? 1 : 2);
+      this.shiftBlocks = shifted.next;
+      if (shifted.started.length > 0) {
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.14);
+        this.audio.sfxWallShift(false);
+        for (const b of shifted.started) {
+          this.spawnBurst(
+            b.x + 8,
+            b.y + 8,
+            6,
+            b.phase === 'telegraph_rise' ? PALETTE_HEX.gold : PALETTE_HEX.steel,
+            24
+          );
+        }
+      }
+      this.shiftTimer =
+        SHIFT_INTERVAL_MIN + Math.random() * (SHIFT_INTERVAL_MAX - SHIFT_INTERVAL_MIN);
+    }
+  }
+
+  private openSoloDoors(): void {
+    this.doors = rollChamberDoors(
+      this.wave,
+      this.biome,
+      this.roomShape,
+      this.entrySide,
+      Math.random
+    );
+    this.doorsOpen = true;
+    this.shiftBlocks = this.shiftBlocks.map((b) =>
+      b.phase === 'solid' || b.phase === 'telegraph_rise'
+        ? { ...b, phase: 'retracted', timer: 0 }
+        : b
+    );
+    this.waveBannerText = this.doors.some((d) => d.isBossDoor)
+      ? 'BOSS DOOR OPEN'
+      : 'CHOOSE A DOOR';
+    this.waveBannerTimer = 2.6;
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
+    this.audio.sfxDoorOpen();
+  }
+
+  private updateSoloDoors(): void {
+    if (!this.doorsOpen || this.wipeActive || this.doors.length === 0) return;
+    for (const door of this.doors) {
+      if (Math.hypot(this.px - door.triggerX, this.py - door.triggerY) <= DOOR_TRIGGER_RADIUS) {
+        this.pendingDoorTransition = door;
+        this.wipeActive = true;
+        this.wipeProgress = 0;
+        this.wipeSwapped = false;
+        this.wipeSide = door.side;
+        this.audio.sfxChamberWipe();
+        return;
+      }
+    }
+  }
+
+  private completeSoloDoorTransition(door: ChamberDoorDef): void {
+    const entrySide = oppositeDoorSide(door.side);
+    this.pendingForcedBossKind = door.isBossDoor ? door.targetBossKind : undefined;
+    this.setChamberState(door.targetBiome, door.targetShape, entrySide);
+    this.projectiles = [];
+    this.flames = [];
+    this.shockwaves = [];
+    this.pickups = [];
+
+    const spawn = getDoorSpawnPoint(entrySide);
+    this.px = spawn.x;
+    this.py = spawn.y;
+    this.knockX = 0;
+    this.knockY = 0;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.9);
+    this.beginWave(this.wave + 1);
+  }
+
   private updateWaveSpawns(dt: number): void {
     if (this.pendingSpawns.length > 0) {
       this.spawnTimer -= dt;
@@ -1728,11 +2095,19 @@ export class EmberCryptEngine {
       return;
     }
 
+    if (this.doorsOpen) {
+      return;
+    }
+
     const living = this.enemies.filter((e) => e.dyingTimer <= 0).length;
     if (living === 0) {
       this.waveClearDelay += dt;
       if (this.waveClearDelay >= 1.15) {
-        this.beginWave(this.wave + 1);
+        if (isChamberClearWave(this.wave)) {
+          this.openSoloDoors();
+        } else {
+          this.beginWave(this.wave + 1);
+        }
       }
     }
   }
@@ -3093,6 +3468,12 @@ export class EmberCryptEngine {
     // 2b. Molten lava pools & cracking eruption telegraphs
     this.drawLavaPools(ctx, this.lava);
 
+    // 2c. Shifting floor sockets & telegraph crack outlines
+    this.drawShiftBlockFloor(ctx, this.shiftBlocks);
+
+    // 2d. Unlocked glowing archway doors between dungeon chambers
+    this.drawChamberDoors(ctx, this.doors, this.doorsOpen, null, 0);
+
     // 3. Flame trail patches
     for (const f of this.flames) {
       const r = 4 + (Math.floor(this.elapsedTime * 12 + f.x) % 2);
@@ -3118,7 +3499,8 @@ export class EmberCryptEngine {
       ctx.stroke();
     }
 
-    // 5. Wall torches with crisp stepped pixel light halos
+    // 5. Wall torches with biome-tinted stepped pixel light halos
+    const activeBiome = BIOME_DEFS[this.biome];
     const torchFrame = Math.floor(this.elapsedTime * 9) % 4;
     for (const t of TORCH_POSITIONS) {
       const flicker = Math.round(Math.sin(this.elapsedTime * 11 + t.x) * 2);
@@ -3126,11 +3508,11 @@ export class EmberCryptEngine {
 
       const rOuter = 26 + flicker;
       const rMid = 16 + Math.round(flicker * 0.5);
-      ctx.fillStyle = 'rgba(232, 106, 36, 0.09)';
+      ctx.fillStyle = activeBiome.torchOuter;
       ctx.fillRect(t.x - rOuter, t.y + 4 - rOuter + 6, rOuter * 2, (rOuter - 6) * 2);
       ctx.fillRect(t.x - rOuter + 6, t.y + 4 - rOuter, (rOuter - 6) * 2, rOuter * 2);
 
-      ctx.fillStyle = 'rgba(247, 207, 79, 0.10)';
+      ctx.fillStyle = activeBiome.torchInner;
       ctx.fillRect(t.x - rMid, t.y + 2 - rMid + 4, rMid * 2, (rMid - 4) * 2);
       ctx.fillRect(t.x - rMid + 4, t.y + 2 - rMid, (rMid - 4) * 2, rMid * 2);
     }
@@ -3233,6 +3615,15 @@ export class EmberCryptEngine {
       });
     }
 
+    for (const sb of this.shiftBlocks) {
+      if (sb.phase === 'solid' || sb.phase === 'telegraph_drop') {
+        drawList.push({
+          y: sb.y + sb.h,
+          draw: () => this.drawShiftBlockSolid(ctx, sb, this.biome),
+        });
+      }
+    }
+
     for (const prop of this.props) {
       drawList.push({
         y: prop.y + prop.h,
@@ -3317,12 +3708,8 @@ export class EmberCryptEngine {
     }
     ctx.globalAlpha = 1;
 
-    // 14. Ambient drifting embers
-    for (const emb of this.ambientEmbers) {
-      const bright = Math.sin(this.elapsedTime * 8 + emb.x) > 0;
-      ctx.fillStyle = bright ? 'rgba(247, 207, 79, 0.55)' : 'rgba(232, 106, 36, 0.45)';
-      ctx.fillRect(Math.round(emb.x), Math.round(emb.y), 1, 1);
-    }
+    // 14. Ambient biome-themed drifting particles (dust, embers, spores, snow)
+    this.drawAmbientBiomeParticles(ctx, this.biome);
 
     // 15. Floating pixel damage numbers
     for (const f of this.floatTexts) {
@@ -3363,7 +3750,176 @@ export class EmberCryptEngine {
       ctx.fillRect(GAME_W - 5, 0, 5, GAME_H);
     }
 
+    // 18. Directional chamber wipe transition
+    if (this.wipeActive) {
+      this.drawChamberWipe(ctx);
+    }
+
     ctx.restore();
+  }
+
+  private drawShiftBlockFloor(
+    ctx: CanvasRenderingContext2D,
+    blocks: readonly ShiftBlockDef[]
+  ): void {
+    for (const b of blocks) {
+      if (b.phase === 'retracted') {
+        ctx.fillStyle = 'rgba(13, 8, 20, 0.36)';
+        ctx.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+        ctx.strokeStyle = 'rgba(158, 162, 184, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3);
+      } else if (b.phase === 'telegraph_rise') {
+        const pulse = Math.floor(this.elapsedTime * 14) % 2 === 0;
+        const pct = Math.max(0, Math.min(1, 1 - b.timer / SHIFT_TELEGRAPH_SECONDS));
+        ctx.fillStyle = pulse ? 'rgba(232, 106, 36, 0.32)' : 'rgba(247, 207, 79, 0.24)';
+        ctx.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+        ctx.strokeStyle = pulse ? PALETTE_HEX.gold : PALETTE_HEX.ember;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+        // Rising inner fill indicator
+        const innerH = Math.max(1, Math.round((b.h - 4) * pct));
+        ctx.fillStyle = 'rgba(247, 207, 79, 0.55)';
+        ctx.fillRect(b.x + 2, b.y + b.h - 2 - innerH, b.w - 4, innerH);
+      }
+    }
+  }
+
+  private drawShiftBlockSolid(
+    ctx: CanvasRenderingContext2D,
+    b: ShiftBlockDef,
+    biomeId: BiomeId
+  ): void {
+    const biome = BIOME_DEFS[biomeId];
+    const jitter =
+      b.phase === 'telegraph_drop' && Math.floor(this.elapsedTime * 22) % 2 === 0 ? 1 : 0;
+    const x = b.x + jitter;
+    const y = b.y;
+    ctx.fillStyle = 'rgba(13, 8, 20, 0.52)';
+    ctx.fillRect(x - 1, y + b.h - 2, b.w + 2, 5);
+    ctx.fillStyle = biome.wallShadow;
+    ctx.fillRect(x, y - 2, b.w, b.h + 2);
+    ctx.fillStyle = b.phase === 'telegraph_drop' ? '#5e6b7c' : biome.wallTop;
+    ctx.fillRect(x + 1, y - 1, b.w - 2, b.h - 4);
+    ctx.fillStyle = b.phase === 'telegraph_drop' ? PALETTE_HEX.cyan : biome.wallHighlight;
+    ctx.fillRect(x + 1, y - 1, b.w - 2, 1);
+    ctx.fillRect(x + 1, y + b.h - 5, b.w - 2, 1);
+    ctx.fillStyle = biome.wallBrick;
+    ctx.fillRect(x + 1, y + b.h - 4, b.w - 2, 3);
+    if (b.phase === 'telegraph_drop') {
+      // Glowing warning fissures
+      ctx.fillStyle = PALETTE_HEX.cyan;
+      ctx.fillRect(x + 4, y + 3, 2, 4);
+      ctx.fillRect(x + 9, y + 6, 3, 2);
+    }
+  }
+
+  private drawChamberDoors(
+    ctx: CanvasRenderingContext2D,
+    doors: readonly ChamberDoorDef[],
+    doorsOpen: boolean,
+    pendingDoorId: number | null,
+    countdown: number
+  ): void {
+    if (!doorsOpen || doors.length === 0) return;
+    const pulse = Math.sin(this.elapsedTime * 7) * 0.5 + 0.5;
+    const bob = Math.round(Math.sin(this.elapsedTime * 6) * 1.4);
+
+    for (const door of doors) {
+      const target = BIOME_DEFS[door.targetBiome];
+      const accent = door.isBossDoor ? PALETTE_HEX.crimson : target.accent;
+      const glow = door.isBossDoor ? PALETTE_HEX.gold : target.accent;
+
+      // Dark open archway cavity
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(door.x, door.y, door.w, door.h);
+
+      // Glowing beacon frame
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(door.x + 0.5, door.y + 0.5, door.w - 1, door.h - 1);
+
+      // Soft pulsing doorway floor spill
+      ctx.save();
+      ctx.globalAlpha = 0.22 + pulse * 0.2;
+      ctx.fillStyle = glow;
+      ctx.fillRect(door.triggerX - 10, door.triggerY - 8, 20, 16);
+      ctx.restore();
+
+      // Inner rune beacon dots
+      ctx.fillStyle = glow;
+      const rx = Math.round(door.x + door.w / 2);
+      const ry = Math.round(door.y + door.h / 2);
+      ctx.fillRect(rx - 2, ry - 2, 4, 4);
+      ctx.fillStyle = PALETTE_HEX.bone;
+      ctx.fillRect(rx - 1, ry - 1, 2, 2);
+
+      // Floating destination biome label
+      const label = door.isBossDoor ? 'BOSS' : target.shortName;
+      const lx =
+        door.side === 'west'
+          ? door.triggerX + 8
+          : door.side === 'east'
+            ? door.triggerX - 12
+            : door.triggerX;
+      const ly =
+        door.side === 'north'
+          ? door.triggerY + 9 + bob
+          : door.side === 'south'
+            ? door.triggerY - 14 - bob
+            : door.triggerY - 14 + bob;
+      this.drawMiniText(ctx, label, lx, ly, door.isBossDoor ? PALETTE_HEX.gold : glow, true);
+
+      if (pendingDoorId === door.id && countdown > 0) {
+        const secs = Math.max(1, Math.ceil(countdown));
+        this.drawMiniText(ctx, `${secs}`, door.triggerX, door.triggerY - 4, PALETTE_HEX.gold, true);
+      }
+    }
+  }
+
+  private drawAmbientBiomeParticles(ctx: CanvasRenderingContext2D, biomeId: BiomeId): void {
+    const biome = BIOME_DEFS[biomeId];
+    for (const emb of this.ambientEmbers) {
+      const bright = Math.sin(this.elapsedTime * 8 + emb.x) > 0;
+      if (biome.particleStyle === 'snow') {
+        const sx = Math.round(emb.x + Math.sin(this.elapsedTime * 1.8 + emb.life) * 3);
+        const sy = Math.round(GAME_H - ((emb.y * 1.1) % GAME_H));
+        ctx.fillStyle = bright ? 'rgba(217, 244, 255, 0.65)' : 'rgba(121, 184, 212, 0.45)';
+        ctx.fillRect(sx, sy, 1, 1);
+      } else if (biome.particleStyle === 'spore') {
+        const sx = Math.round(emb.x + Math.sin(this.elapsedTime * 2.4 + emb.y * 0.1) * 2);
+        ctx.fillStyle = bright ? 'rgba(109, 224, 88, 0.55)' : 'rgba(44, 140, 79, 0.45)';
+        ctx.fillRect(sx, Math.round(emb.y), bright ? 2 : 1, 1);
+      } else if (biome.particleStyle === 'ember') {
+        ctx.fillStyle = bright ? 'rgba(247, 207, 79, 0.68)' : 'rgba(232, 106, 36, 0.55)';
+        ctx.fillRect(Math.round(emb.x), Math.round(emb.y), 1, bright ? 2 : 1);
+      } else {
+        ctx.fillStyle = bright ? 'rgba(247, 207, 79, 0.52)' : 'rgba(232, 106, 36, 0.42)';
+        ctx.fillRect(Math.round(emb.x), Math.round(emb.y), 1, 1);
+      }
+    }
+  }
+
+  private drawChamberWipe(ctx: CanvasRenderingContext2D): void {
+    const p = Math.max(0, Math.min(1, this.wipeProgress));
+    // Slide dark curtain closed (0..0.5), then slide open (0.5..1.0)
+    const cover = p <= 0.5 ? p * 2 : (1 - p) * 2;
+    ctx.fillStyle = PALETTE_HEX.ink;
+    if (this.wipeSide === 'north' || this.wipeSide === 'south') {
+      const h = Math.ceil(GAME_H * cover);
+      const y =
+        (p <= 0.5 && this.wipeSide === 'north') || (p > 0.5 && this.wipeSide === 'south')
+          ? 0
+          : GAME_H - h;
+      ctx.fillRect(0, y, GAME_W, h);
+    } else {
+      const w = Math.ceil(GAME_W * cover);
+      const x =
+        (p <= 0.5 && this.wipeSide === 'west') || (p > 0.5 && this.wipeSide === 'east')
+          ? 0
+          : GAME_W - w;
+      ctx.fillRect(x, 0, w, GAME_H);
+    }
   }
 
   private getHeroIdleSprite(facing: 'down' | 'up' | 'left' | 'right'): SpriteVariant {
@@ -3791,6 +4347,10 @@ export class EmberCryptEngine {
   }
 
   private renderCoop(ctx: CanvasRenderingContext2D, snap: NetRoomSnapshot): void {
+    const biomeId = snap.biome ?? 'crypt';
+    const shapeId = snap.roomShape ?? 'hall';
+    this.ensureRoomBackground(biomeId, shapeId);
+    const activeBiome = BIOME_DEFS[biomeId];
     ctx.drawImage(this.roomBg, 0, 0);
 
     // Spikes synced to server wave layout timer
@@ -3810,6 +4370,18 @@ export class EmberCryptEngine {
 
     // Lava pools synced from Co-op server
     this.drawLavaPools(ctx, snap.lava);
+
+    // Shifting floor sockets & telegraphs
+    this.drawShiftBlockFloor(ctx, snap.shiftBlocks ?? []);
+
+    // Chamber archway doors
+    this.drawChamberDoors(
+      ctx,
+      snap.doors ?? [],
+      Boolean(snap.doorsOpen),
+      snap.pendingDoorId ?? null,
+      snap.doorCountdown ?? 0
+    );
 
     // Flames
     for (const f of snap.flames) {
@@ -3837,10 +4409,10 @@ export class EmberCryptEngine {
       ctx.drawImage(this.sprites.torch[torchFrame], Math.round(t.x - 8), Math.round(t.y - 6));
       const rOuter = 26 + flicker;
       const rMid = 16 + Math.round(flicker * 0.5);
-      ctx.fillStyle = 'rgba(232, 106, 36, 0.09)';
+      ctx.fillStyle = activeBiome.torchOuter;
       ctx.fillRect(t.x - rOuter, t.y + 4 - rOuter + 6, rOuter * 2, (rOuter - 6) * 2);
       ctx.fillRect(t.x - rOuter + 6, t.y + 4 - rOuter, (rOuter - 6) * 2, rOuter * 2);
-      ctx.fillStyle = 'rgba(247, 207, 79, 0.10)';
+      ctx.fillStyle = activeBiome.torchInner;
       ctx.fillRect(t.x - rMid, t.y + 2 - rMid + 4, rMid * 2, (rMid - 4) * 2);
       ctx.fillRect(t.x - rMid + 4, t.y + 2 - rMid, (rMid - 4) * 2, rMid * 2);
     }
@@ -3879,6 +4451,15 @@ export class EmberCryptEngine {
           ctx.drawImage(this.sprites.pillar, pillar.x, pillar.y - 2);
         },
       });
+    }
+
+    for (const sb of snap.shiftBlocks ?? []) {
+      if (sb.phase === 'solid' || sb.phase === 'telegraph_drop') {
+        drawList.push({
+          y: sb.y + sb.h,
+          draw: () => this.drawShiftBlockSolid(ctx, sb, biomeId),
+        });
+      }
     }
 
     for (const prop of snap.props) {
@@ -4018,10 +4599,7 @@ export class EmberCryptEngine {
       ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
     }
     ctx.globalAlpha = 1;
-    for (const emb of this.ambientEmbers) {
-      ctx.fillStyle = Math.sin(this.elapsedTime * 8 + emb.x) > 0 ? 'rgba(247, 207, 79, 0.55)' : 'rgba(232, 106, 36, 0.45)';
-      ctx.fillRect(Math.round(emb.x), Math.round(emb.y), 1, 1);
-    }
+    this.drawAmbientBiomeParticles(ctx, biomeId);
     for (const f of this.floatTexts) {
       if (!f.active) continue;
       ctx.globalAlpha = Math.max(0, Math.min(1, (f.life / f.maxLife) * 1.4));
@@ -4038,6 +4616,10 @@ export class EmberCryptEngine {
       ctx.fillRect(96, 51, 128, 1);
       this.drawMiniText(ctx, snap.waveBannerText, 160, 41, snap.isBossWave ? PALETTE_HEX.gold : PALETTE_HEX.bone, true);
       ctx.globalAlpha = 1;
+    }
+
+    if (this.wipeActive) {
+      this.drawChamberWipe(ctx);
     }
   }
 

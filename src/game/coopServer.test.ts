@@ -280,3 +280,46 @@ test('CoopRoom emits dual mini-arcs for Rogue, delayed Twin Slash for melee, and
   }
   assert.equal(sawDrop, true, 'Expected Archer arrow to drop downward after distance');
 });
+
+test('CoopRoom syncs biome, roomShape, shifting blocks, and opens glowing doors on chamber clear', () => {
+  const room = new CoopRoom('DOOR');
+  const p1 = room.addPlayer('p1', 'Scout', 'rogue')!;
+  const snap0 = room.getSnapshot();
+  assert.equal(snap0.biome, 'crypt');
+  assert.equal(snap0.roomShape, 'hall');
+  assert.equal(snap0.doorsOpen, false);
+  assert.ok(snap0.shiftBlocks.length >= 2);
+
+  // Force clearing Wave 2 so chamber doors unlock
+  const roomAny = room as unknown as {
+    wave: number;
+    pendingSpawns: unknown[];
+    enemies: unknown[];
+    waveClearDelay: number;
+    openChamberDoors: () => void;
+  };
+  roomAny.wave = 2;
+  roomAny.pendingSpawns = [];
+  roomAny.enemies = [];
+  roomAny.waveClearDelay = 1.2;
+  room.step(1 / 30);
+
+  const openSnap = room.getSnapshot();
+  assert.equal(openSnap.doorsOpen, true);
+  assert.equal(openSnap.doors.length, 2);
+
+  // Move solo player into first unlocked door to immediately transition chambers
+  const chosen = openSnap.doors[0];
+  p1.x = chosen.triggerX;
+  p1.y = chosen.triggerY;
+  room.drainEvents();
+  room.step(1 / 30);
+
+  const events = room.drainEvents();
+  assert.ok(events.some((e) => e.type === 'chamber_enter'));
+  const nextSnap = room.getSnapshot();
+  assert.equal(nextSnap.doorsOpen, false);
+  assert.equal(nextSnap.biome, chosen.targetBiome);
+  assert.equal(nextSnap.roomShape, chosen.targetShape);
+  assert.equal(nextSnap.wave, 3);
+});

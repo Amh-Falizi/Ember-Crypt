@@ -29,165 +29,165 @@ interface TrackDef {
   arpEveryStep: boolean;
 }
 
-const OPEN_MUSIC_GAIN = 0.82;
-const DUCKED_MUSIC_GAIN = 0.24;
-const OPEN_FILTER_HZ = 2200;
-const DUCKED_FILTER_HZ = 520;
+const OPEN_MUSIC_GAIN = 0.86;
+const DUCKED_MUSIC_GAIN = 0.25;
+const OPEN_FILTER_HZ = 1480;
+const DUCKED_FILTER_HZ = 420;
 
 const TRACKS: Record<MusicTrack, TrackDef> = {
-  // Knight: Gallant Crest — bright upbeat G major / E minor anthem (178ms/step)
+  // Knight: Iron Vigil — solemn, heavy D minor crypt dirge (228ms/step): Dm -> Bb -> Gm -> A
   char_knight: {
-    stepMs: 178,
+    stepMs: 228,
     drumStyle: 'heroic',
-    bassVol: 0.1,
-    bassSawVol: 0.02,
+    bassVol: 0.135,
+    bassSawVol: 0.044,
+    leadVol: 0.04,
+    leadType: 'triangle',
+    arpVol: 0.022,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      73.42, 0, 0, 0, 73.42, 0, 87.31, 0,
+      73.42, 0, 0, 0, 110.0, 0, 98.0, 0,
+      58.27, 0, 0, 0, 58.27, 0, 73.42, 0,
+      58.27, 0, 0, 0, 87.31, 0, 82.41, 0,
+      49.0, 0, 0, 0, 49.0, 0, 58.27, 0,
+      49.0, 0, 0, 0, 73.42, 0, 65.41, 0,
+      55.0, 0, 0, 0, 69.3, 0, 82.41, 0,
+      55.0, 0, 0, 0, 73.42, 0, 65.41, 0,
+    ],
+    lead: [
+      293.66, 0, 0, 0, 0, 0, 261.63, 0,
+      293.66, 0, 0, 0, 349.23, 0, 0, 0,
+      233.08, 0, 0, 0, 0, 0, 220.0, 0,
+      233.08, 0, 0, 0, 293.66, 0, 0, 0,
+      196.0, 0, 0, 0, 233.08, 0, 261.63, 0,
+      293.66, 0, 0, 0, 220.0, 0, 0, 0,
+      277.18, 0, 0, 0, 220.0, 0, 261.63, 0,
+      293.66, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    arpChords: [
+      [146.83, 174.61, 220.0, 293.66], // Dm low
+      [116.54, 146.83, 174.61, 233.08], // Bb low
+      [98.0, 116.54, 146.83, 196.0], // Gm low
+      [110.0, 138.59, 164.81, 220.0], // A low
+    ],
+  },
+
+  // Rogue: Nightstalker — tense, brooding E Phrygian shadow pulse (202ms/step): Em -> F -> Dm -> Em
+  char_rogue: {
+    stepMs: 202,
+    drumStyle: 'groove',
+    bassVol: 0.13,
+    bassSawVol: 0.042,
+    leadVol: 0.036,
+    leadType: 'sawtooth',
+    arpVol: 0.02,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      82.41, 0, 0, 82.41, 0, 0, 87.31, 0,
+      82.41, 0, 0, 0, 123.47, 0, 98.0, 0,
+      87.31, 0, 0, 87.31, 0, 0, 98.0, 0,
+      87.31, 0, 0, 0, 82.41, 0, 73.42, 0,
+      73.42, 0, 0, 73.42, 0, 0, 82.41, 0,
+      73.42, 0, 0, 0, 110.0, 0, 87.31, 0,
+      82.41, 0, 87.31, 0, 82.41, 0, 0, 0,
+      61.74, 0, 73.42, 0, 82.41, 0, 0, 0,
+    ],
+    lead: [
+      246.94, 0, 0, 0, 261.63, 0, 246.94, 0,
+      0, 0, 0, 0, 196.0, 0, 0, 0,
+      261.63, 0, 0, 0, 293.66, 0, 261.63, 0,
+      0, 0, 246.94, 0, 220.0, 0, 0, 0,
+      293.66, 0, 0, 0, 329.63, 0, 261.63, 0,
+      246.94, 0, 0, 0, 0, 0, 0, 0,
+      246.94, 0, 261.63, 0, 329.63, 0, 246.94, 0,
+      220.0, 0, 196.0, 0, 246.94, 0, 0, 0,
+    ],
+    arpChords: [
+      [164.81, 196.0, 246.94, 329.63], // Em low
+      [174.61, 220.0, 261.63, 349.23], // F low
+      [146.83, 174.61, 220.0, 293.66], // Dm low
+      [164.81, 196.0, 246.94, 311.13], // Em / dim tension
+    ],
+  },
+
+  // Mage: Astral Abyss — cavernous C harmonic minor gothic organ (238ms/step): Cm -> Ab -> Fm -> G
+  char_mage: {
+    stepMs: 238,
+    drumStyle: 'shimmer',
+    bassVol: 0.13,
+    bassSawVol: 0.04,
     leadVol: 0.038,
     leadType: 'triangle',
     arpVol: 0.024,
     arpType: 'triangle',
     arpEveryStep: false,
     bass: [
-      196.0, 0, 146.83, 0, 196.0, 0, 246.94, 0,
-      164.81, 0, 123.47, 0, 164.81, 0, 196.0, 0,
-      130.81, 0, 164.81, 0, 196.0, 0, 164.81, 0,
-      146.83, 0, 185.0, 0, 220.0, 0, 146.83, 0,
-      196.0, 0, 146.83, 0, 196.0, 0, 246.94, 0,
-      164.81, 0, 196.0, 0, 246.94, 0, 196.0, 0,
-      130.81, 0, 196.0, 0, 146.83, 0, 220.0, 0,
-      196.0, 0, 146.83, 196.0, 246.94, 0, 0, 0,
+      65.41, 0, 0, 0, 0, 0, 98.0, 0,
+      65.41, 0, 0, 0, 77.78, 0, 0, 0,
+      51.91, 0, 0, 0, 0, 0, 77.78, 0,
+      51.91, 0, 0, 0, 65.41, 0, 0, 0,
+      87.31, 0, 0, 0, 0, 0, 65.41, 0,
+      87.31, 0, 0, 0, 77.78, 0, 0, 0,
+      49.0, 0, 0, 0, 61.74, 0, 73.42, 0,
+      49.0, 0, 0, 0, 65.41, 0, 0, 0,
     ],
     lead: [
-      392.0, 493.88, 587.33, 0, 783.99, 0, 659.25, 587.33,
-      493.88, 0, 587.33, 659.25, 493.88, 0, 0, 0,
-      523.25, 0, 659.25, 587.33, 523.25, 493.88, 392.0, 0,
-      440.0, 0, 587.33, 0, 587.33, 523.25, 493.88, 0,
-      392.0, 493.88, 587.33, 0, 783.99, 0, 880.0, 783.99,
-      659.25, 0, 587.33, 493.88, 659.25, 0, 0, 0,
-      523.25, 587.33, 659.25, 0, 587.33, 0, 493.88, 440.0,
-      392.0, 0, 493.88, 0, 587.33, 0, 0, 0,
+      311.13, 0, 0, 0, 261.63, 0, 0, 0,
+      392.0, 0, 0, 0, 311.13, 0, 0, 0,
+      311.13, 0, 0, 0, 246.94, 0, 0, 0,
+      261.63, 0, 0, 0, 0, 0, 0, 0,
+      349.23, 0, 0, 0, 311.13, 0, 261.63, 0,
+      349.23, 0, 0, 0, 261.63, 0, 0, 0,
+      246.94, 0, 0, 0, 293.66, 0, 311.13, 0,
+      246.94, 0, 0, 0, 261.63, 0, 0, 0,
     ],
     arpChords: [
-      [196.0, 246.94, 293.66, 392.0], // G
-      [164.81, 196.0, 246.94, 329.63], // Em
-      [261.63, 329.63, 392.0, 523.25], // C
-      [146.83, 185.0, 220.0, 293.66], // D
+      [130.81, 155.56, 196.0, 261.63], // Cm low
+      [103.83, 130.81, 155.56, 207.65], // Ab low
+      [174.61, 207.65, 261.63, 349.23], // Fm low
+      [98.0, 123.47, 146.83, 196.0], // G low
     ],
   },
 
-  // Rogue: Shadow Jig — funky nimble A major / F# minor groove (162ms/step)
-  char_rogue: {
-    stepMs: 162,
-    drumStyle: 'groove',
-    bassVol: 0.1,
-    bassSawVol: 0.022,
-    leadVol: 0.034,
-    leadType: 'square',
-    arpVol: 0.022,
-    arpType: 'triangle',
-    arpEveryStep: false,
-    bass: [
-      185.0, 0, 0, 185.0, 220.0, 0, 185.0, 0,
-      146.83, 0, 0, 146.83, 185.0, 0, 164.81, 0,
-      220.0, 0, 0, 220.0, 246.94, 0, 220.0, 0,
-      164.81, 0, 196.0, 0, 185.0, 0, 164.81, 0,
-      185.0, 0, 0, 185.0, 220.0, 0, 246.94, 0,
-      146.83, 0, 0, 185.0, 220.0, 0, 185.0, 0,
-      123.47, 0, 146.83, 0, 164.81, 0, 207.65, 0,
-      185.0, 0, 164.81, 0, 146.83, 0, 0, 0,
-    ],
-    lead: [
-      554.37, 0, 440.0, 554.37, 659.25, 0, 0, 554.37,
-      587.33, 0, 440.0, 0, 493.88, 440.0, 369.99, 0,
-      440.0, 0, 554.37, 659.25, 739.99, 0, 659.25, 0,
-      554.37, 493.88, 440.0, 0, 493.88, 0, 0, 0,
-      659.25, 0, 554.37, 440.0, 554.37, 0, 739.99, 0,
-      659.25, 0, 587.33, 554.37, 440.0, 0, 0, 0,
-      493.88, 0, 587.33, 0, 659.25, 0, 554.37, 493.88,
-      440.0, 0, 369.99, 0, 440.0, 0, 0, 0,
-    ],
-    arpChords: [
-      [185.0, 220.0, 277.18, 369.99], // F#m
-      [146.83, 185.0, 220.0, 293.66], // D
-      [220.0, 277.18, 329.63, 440.0], // A
-      [164.81, 207.65, 246.94, 329.63], // E
-    ],
-  },
-
-  // Mage: Starlight Pulse — sparkling upbeat C major / A minor synth-pop (172ms/step)
-  char_mage: {
-    stepMs: 172,
-    drumStyle: 'shimmer',
-    bassVol: 0.095,
-    bassSawVol: 0.018,
+  // Archer: Ashwood Dusk — somber mist-forest B minor pulse (216ms/step): Bm -> G -> Em -> F#
+  char_archer: {
+    stepMs: 216,
+    drumStyle: 'jig',
+    bassVol: 0.128,
+    bassSawVol: 0.038,
     leadVol: 0.038,
     leadType: 'triangle',
-    arpVol: 0.025,
-    arpType: 'triangle',
-    arpEveryStep: true,
-    bass: [
-      130.81, 0, 196.0, 0, 130.81, 0, 164.81, 0,
-      110.0, 0, 164.81, 0, 110.0, 0, 130.81, 0,
-      174.61, 0, 220.0, 0, 174.61, 0, 130.81, 0,
-      196.0, 0, 146.83, 0, 196.0, 0, 164.81, 0,
-      130.81, 0, 196.0, 0, 261.63, 0, 196.0, 0,
-      110.0, 0, 164.81, 0, 220.0, 0, 164.81, 0,
-      174.61, 0, 130.81, 0, 196.0, 0, 246.94, 0,
-      130.81, 0, 196.0, 0, 261.63, 0, 0, 0,
-    ],
-    lead: [
-      523.25, 0, 659.25, 0, 783.99, 659.25, 587.33, 0,
-      523.25, 0, 440.0, 523.25, 659.25, 0, 0, 0,
-      698.46, 0, 659.25, 587.33, 523.25, 0, 440.0, 0,
-      587.33, 0, 659.25, 0, 587.33, 493.88, 392.0, 0,
-      783.99, 0, 659.25, 0, 880.0, 783.99, 659.25, 0,
-      523.25, 0, 659.25, 523.25, 440.0, 0, 0, 0,
-      698.46, 0, 587.33, 0, 783.99, 659.25, 587.33, 0,
-      523.25, 0, 392.0, 493.88, 523.25, 0, 0, 0,
-    ],
-    arpChords: [
-      [261.63, 329.63, 392.0, 523.25], // C
-      [220.0, 261.63, 329.63, 440.0], // Am
-      [174.61, 220.0, 261.63, 349.23], // F
-      [196.0, 246.94, 293.66, 392.0], // G
-    ],
-  },
-
-  // Archer: Briarwood Hop — breezy D major / B minor woodland hop (168ms/step)
-  char_archer: {
-    stepMs: 168,
-    drumStyle: 'jig',
-    bassVol: 0.1,
-    bassSawVol: 0.018,
-    leadVol: 0.036,
-    leadType: 'triangle',
-    arpVol: 0.022,
+    arpVol: 0.021,
     arpType: 'triangle',
     arpEveryStep: false,
     bass: [
-      146.83, 0, 220.0, 0, 146.83, 0, 185.0, 0,
-      123.47, 0, 185.0, 0, 123.47, 0, 146.83, 0,
-      196.0, 0, 146.83, 0, 196.0, 0, 246.94, 0,
-      220.0, 0, 164.81, 0, 220.0, 0, 185.0, 0,
-      146.83, 0, 220.0, 0, 293.66, 0, 220.0, 0,
-      123.47, 0, 146.83, 0, 185.0, 0, 123.47, 0,
-      196.0, 0, 246.94, 0, 220.0, 0, 164.81, 0,
-      146.83, 0, 185.0, 220.0, 293.66, 0, 0, 0,
+      61.74, 0, 0, 0, 92.5, 0, 61.74, 0,
+      61.74, 0, 0, 0, 73.42, 0, 0, 0,
+      49.0, 0, 0, 0, 73.42, 0, 49.0, 0,
+      49.0, 0, 0, 0, 61.74, 0, 0, 0,
+      82.41, 0, 0, 0, 61.74, 0, 82.41, 0,
+      82.41, 0, 0, 0, 73.42, 0, 0, 0,
+      46.25, 0, 0, 0, 55.0, 0, 69.3, 0,
+      46.25, 0, 0, 0, 61.74, 0, 0, 0,
     ],
     lead: [
-      587.33, 659.25, 739.99, 0, 587.33, 0, 440.0, 0,
-      493.88, 587.33, 659.25, 0, 587.33, 0, 0, 0,
-      493.88, 0, 587.33, 739.99, 783.99, 739.99, 659.25, 0,
-      659.25, 0, 587.33, 554.37, 440.0, 0, 0, 0,
-      739.99, 0, 880.0, 739.99, 659.25, 0, 587.33, 0,
-      493.88, 0, 587.33, 659.25, 739.99, 0, 0, 0,
-      783.99, 739.99, 659.25, 0, 659.25, 587.33, 554.37, 0,
-      587.33, 0, 440.0, 0, 587.33, 0, 0, 0,
+      246.94, 0, 0, 0, 293.66, 0, 0, 0,
+      277.18, 0, 0, 0, 246.94, 0, 0, 0,
+      196.0, 0, 0, 0, 246.94, 0, 293.66, 0,
+      220.0, 0, 0, 0, 0, 0, 0, 0,
+      246.94, 0, 0, 0, 329.63, 0, 293.66, 0,
+      246.94, 0, 0, 0, 196.0, 0, 0, 0,
+      233.08, 0, 0, 0, 277.18, 0, 246.94, 0,
+      185.0, 0, 0, 0, 246.94, 0, 0, 0,
     ],
     arpChords: [
-      [146.83, 185.0, 220.0, 293.66], // D
-      [123.47, 146.83, 185.0, 246.94], // Bm
-      [196.0, 246.94, 293.66, 392.0], // G
-      [220.0, 277.18, 329.63, 440.0], // A
+      [123.47, 146.83, 185.0, 246.94], // Bm low
+      [98.0, 123.47, 146.83, 196.0], // G low
+      [164.81, 196.0, 246.94, 329.63], // Em low
+      [92.5, 116.54, 138.59, 185.0], // F# low
     ],
   },
 
@@ -475,32 +475,46 @@ export class RetroAudio {
       const beatSec = this.getEffectiveStepMs(this.musicTrack) / 1000;
       this.musicStep += 1;
 
-      // Bass: sub triangle + filtered octave sawtooth so it translates on small speakers
+      // Bass: deep sub triangle + filtered octave sawtooth sustained across rests
       const bassFreq = trackDef.bass[step];
       if (bassFreq > 0) {
-        this.playMusicTone(bassFreq, 'triangle', beatSec * 1.1, trackDef.bassVol, bassFreq * 0.99);
+        let holdSteps = 1;
+        while (
+          holdSteps < 4 &&
+          trackDef.bass[(step + holdSteps) % trackDef.bass.length] === 0
+        ) {
+          holdSteps += 1;
+        }
+        const bassDur = beatSec * Math.min(2.6, 0.95 + holdSteps * 0.48);
+        this.playMusicTone(bassFreq, 'triangle', bassDur, trackDef.bassVol, bassFreq * 0.99);
         this.playMusicTone(
           bassFreq * 2,
           'sawtooth',
-          beatSec * 0.72,
+          bassDur * 0.72,
           trackDef.bassSawVol,
           bassFreq * 1.98
         );
       }
 
-      // Lead melody with sustained hold
+      // Lead melody with moody sustained hold across rests
       const leadFreq = trackDef.lead[step];
       if (leadFreq > 0) {
-        const nextLead = trackDef.lead[(step + 1) % trackDef.lead.length];
-        const leadDur = nextLead === 0 ? beatSec * 1.65 : beatSec * 0.92;
+        let holdSteps = 1;
+        while (
+          holdSteps < 4 &&
+          trackDef.lead[(step + holdSteps) % trackDef.lead.length] === 0
+        ) {
+          holdSteps += 1;
+        }
+        const leadDur = beatSec * Math.min(2.8, 0.88 + holdSteps * 0.52);
         this.playMusicTone(leadFreq, trackDef.leadType, leadDur, trackDef.leadVol);
       }
 
-      // Midrange arpeggio / baroque pulse
+      // Low-register ambient arpeggio pulse
       const chord = trackDef.arpChords[bar];
       const arpFreq = chord[stepInBar % chord.length];
       if (trackDef.arpEveryStep || stepInBar % 2 === 1) {
-        this.playMusicTone(arpFreq, trackDef.arpType, beatSec * 0.65, trackDef.arpVol);
+        this.playMusicTone(arpFreq, trackDef.arpType, beatSec * 0.9, trackDef.arpVol);
       }
 
       // Track-specific chiptune drum groove
@@ -511,45 +525,48 @@ export class RetroAudio {
 
   private playMusicDrums(style: DrumStyle, stepInBar: number, bar: number): void {
     if (style === 'heroic') {
-      if (stepInBar === 0 || stepInBar === 8 || stepInBar === 10) {
-        this.playMusicTone(135, 'triangle', 0.085, 0.095, 44);
-      } else if (stepInBar === 4 || stepInBar === 12) {
-        this.playMusicNoise(0.055, 0.036, 1700);
-      } else if (stepInBar % 2 === 0) {
-        this.playMusicNoise(0.02, 0.014, 3600);
+      // Heavy war-drum crypt march
+      if (stepInBar === 0 || stepInBar === 8) {
+        this.playMusicTone(96, 'triangle', 0.14, 0.13, 32);
+        this.playMusicNoise(0.05, 0.022, 650);
+      } else if (stepInBar === 12) {
+        this.playMusicTone(112, 'triangle', 0.11, 0.095, 38);
+      } else if (stepInBar === 4) {
+        this.playMusicNoise(0.075, 0.036, 950);
       }
       return;
     }
 
     if (style === 'groove') {
+      // Tense stalking heartbeat + muted rim ticks
       if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10) {
-        this.playMusicTone(130, 'triangle', 0.075, 0.095, 42);
+        this.playMusicTone(104, 'triangle', 0.11, 0.115, 35);
       } else if (stepInBar === 4 || stepInBar === 12 || (bar === 3 && stepInBar === 14)) {
-        this.playMusicNoise(0.045, 0.036, 2200);
-      } else if (stepInBar % 2 === 1) {
-        this.playMusicNoise(0.018, 0.016, 4000);
+        this.playMusicNoise(0.05, 0.032, 1100);
+      } else if (stepInBar === 2 || stepInBar === 14) {
+        this.playMusicNoise(0.025, 0.014, 1800);
       }
       return;
     }
 
     if (style === 'shimmer') {
-      if (stepInBar === 0 || stepInBar === 8) {
-        this.playMusicTone(125, 'triangle', 0.08, 0.075, 48);
-      } else if (stepInBar === 4 || stepInBar === 12) {
-        this.playMusicNoise(0.04, 0.024, 2400);
-      } else if (stepInBar % 4 === 2) {
-        this.playMusicNoise(0.022, 0.012, 4200);
+      // Cavernous cathedral timpani booms
+      if (stepInBar === 0 || stepInBar === 10) {
+        this.playMusicTone(84, 'triangle', 0.18, 0.125, 28);
+      } else if (stepInBar === 8) {
+        this.playMusicNoise(0.08, 0.024, 780);
       }
       return;
     }
 
     if (style === 'jig') {
-      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 8 || stepInBar === 14) {
-        this.playMusicTone(140, 'triangle', 0.07, 0.088, 50);
+      // Somber forest ritual tom/kick pulse
+      if (stepInBar === 0 || stepInBar === 8) {
+        this.playMusicTone(108, 'triangle', 0.13, 0.115, 36);
+      } else if (stepInBar === 6 || stepInBar === 14) {
+        this.playMusicTone(124, 'triangle', 0.09, 0.075, 48);
       } else if (stepInBar === 4 || stepInBar === 12) {
-        this.playMusicNoise(0.042, 0.03, 2100);
-      } else if (stepInBar % 2 === 1) {
-        this.playMusicNoise(0.016, 0.014, 3800);
+        this.playMusicNoise(0.06, 0.028, 980);
       }
       return;
     }
@@ -838,5 +855,26 @@ export class RetroAudio {
 
   public sfxMenuClick(): void {
     this.playTone(587.33, 'square', 0.05, 0.04);
+  }
+
+  public sfxDoorOpen(): void {
+    this.playTone(130.81, 'triangle', 0.28, 0.09, 98);
+    this.playTone(261.63, 'square', 0.12, 0.045, 329.63, 0.12);
+    this.playTone(392.0, 'square', 0.16, 0.05, undefined, 0.22);
+  }
+
+  public sfxWallShift(locking = false): void {
+    if (locking) {
+      this.playTone(110, 'sawtooth', 0.16, 0.08, 65);
+      this.playNoise(0.11, 0.05, 220);
+    } else {
+      this.playTone(146.83, 'triangle', 0.24, 0.06, 110);
+      this.playNoise(0.18, 0.03, 180);
+    }
+  }
+
+  public sfxChamberWipe(): void {
+    this.playTone(220, 'triangle', 0.14, 0.055, 329.63);
+    this.playTone(329.63, 'triangle', 0.16, 0.05, 440, 0.09);
   }
 }

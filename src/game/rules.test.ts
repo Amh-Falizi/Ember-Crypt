@@ -6,6 +6,9 @@ import {
   applyUpgrade,
   ARROW_DROP_START_DIST,
   ARROW_MAX_DIST,
+  BIOME_DEFS,
+  BIOME_ORDER,
+  biomeForBoss,
   BOSS_KINDS,
   buildMeleeSlashSchedule,
   buildWavePlan,
@@ -14,13 +17,17 @@ import {
   CLASS_ORDER,
   computeDerivedCombat,
   computeEnemyHpScale,
+  createInitialShiftBlocks,
   createInitialStats,
   findRandomLavaEruptionSpot,
   generateWaveLayout,
   getBossDef,
+  getDoorwayAprons,
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  isChamberClearWave,
+  isNextWaveBoss,
   isPointInLavaPool,
   isPointInSlashArc,
   isSpikePhaseDangerous,
@@ -29,18 +36,25 @@ import {
   MAX_LAVA_POOLS,
   MAX_PLAYER_PROJECTILES,
   normalizeVector,
+  pickNextRoomShape,
   pickRandomBossKind,
   resolveCircleRect,
   resolveProjectileAngles,
+  rollChamberDoors,
   rollUpgradeChoices,
   ROOM_LEFT,
   ROOM_RIGHT,
+  ROOM_SHAPE_DEFS,
+  ROOM_SHAPE_ORDER,
   ROOM_TOP,
   ROOM_BOTTOM,
   sanitizeClassId,
+  SHIFT_TELEGRAPH_SECONDS,
   shouldSlimeSplit,
   stepArrowBallistics,
+  stepShiftBlocks,
   tickLavaPools,
+  triggerRandomShift,
   xpThresholdForLevel,
 } from './rules';
 
@@ -264,7 +278,7 @@ test('findRandomLavaEruptionSpot respects pool cap and avoids players and obstac
 });
 
 test('all four character classes have distinct weapon stats and sanitize safely', () => {
-  assert.deepEqual([...CLASS_ORDER], ['knight', 'rogue', 'mage', 'archer']);
+  assert.deepEqual([...CLASS_ORDER], ['knight', 'rogue', 'archer', 'mage']);
   assert.equal(sanitizeClassId('mage'), 'mage');
   assert.equal(sanitizeClassId('invalid'), 'knight');
 
@@ -284,10 +298,14 @@ test('all four character classes have distinct weapon stats and sanitize safely'
   assert.ok(CLASS_DEFS.mage.maxHp < CLASS_DEFS.archer.maxHp);
   assert.ok(CLASS_DEFS.archer.maxHp < CLASS_DEFS.rogue.maxHp);
   assert.ok(CLASS_DEFS.rogue.maxHp < CLASS_DEFS.knight.maxHp);
-  // Damage ordering: Mage > Rogue (burst) > Knight (tank) > Archer (skirmisher)
-  assert.ok(mage.slashDamage > rogue.slashDamage);
+  // Damage ordering: Mage (25) > Archer (14) > Rogue (12 per dagger) > Knight (10)
+  assert.equal(mage.slashDamage, 25);
+  assert.equal(archer.slashDamage, 14);
+  assert.equal(rogue.slashDamage, 12);
+  assert.equal(knight.slashDamage, 10);
+  assert.ok(mage.slashDamage > archer.slashDamage);
+  assert.ok(archer.slashDamage > rogue.slashDamage);
   assert.ok(rogue.slashDamage > knight.slashDamage);
-  assert.ok(knight.slashDamage > archer.slashDamage);
   assert.equal(CLASS_DEFS.rogue.role, 'BURST');
   assert.equal(CLASS_DEFS.archer.role, 'SKIRMISHER');
   assert.equal(knight.attackStyle, 'melee');
@@ -438,5 +456,78 @@ test('buildWavePlan spawns elites on wave 2+, champions on milestone waves, and 
   assert.ok(elite.xp > base.xp && champ.xp > elite.xp);
   assert.ok(elite.coins > base.coins && champ.coins > elite.coins);
   assert.ok(elite.damage > base.damage && champ.damage > base.damage);
+});
+
+test('all 4 biomes and 6 room shapes keep doorway aprons clear and valid bounds', () => {
+  assert.deepEqual([...BIOME_ORDER], ['crypt', 'magma', 'moss', 'frost']);
+  for (const id of BIOME_ORDER) {
+    assert.ok(BIOME_DEFS[id].name.length > 0);
+    assert.equal(BIOME_DEFS[id].floorColors.length, 4);
+  }
+  assert.equal(ROOM_SHAPE_ORDER.length, 6);
+  const aprons = getDoorwayAprons();
+  for (const shapeId of ROOM_SHAPE_ORDER) {
+    const def = ROOM_SHAPE_DEFS[shapeId];
+    for (const wall of def.carvedWalls) {
+      assert.ok(wall.x >= ROOM_LEFT && wall.x + wall.w <= ROOM_RIGHT);
+      assert.ok(wall.y >= ROOM_TOP && wall.y + wall.h <= ROOM_BOTTOM);
+      for (const apron of aprons) {
+        const overlaps =
+          wall.x < apron.x + apron.w &&
+          wall.x + wall.w > apron.x &&
+          wall.y < apron.y + apron.h &&
+          wall.y + wall.h > apron.y;
+        assert.equal(overlaps, false, `Shape ${shapeId} wall overlapped doorway apron`);
+      }
+    }
+    assert.ok(def.shiftSlots.length >= 2);
+  }
+});
+
+test('chamber cadence opens 2 biome doors on regular clears and 1 matching boss door before boss waves', () => {
+  assert.equal(isChamberClearWave(1), false);
+  assert.equal(isChamberClearWave(2), true);
+  assert.equal(isChamberClearWave(3), false);
+  assert.equal(isChamberClearWave(4), true);
+  assert.equal(isChamberClearWave(5), true);
+  assert.equal(isNextWaveBoss(4), true);
+  assert.equal(isNextWaveBoss(2), false);
+
+  const regularDoors = rollChamberDoors(2, 'crypt', 'hall', 'south', makeSeededRng(7));
+  assert.equal(regularDoors.length, 2);
+  assert.notEqual(regularDoors[0].side, regularDoors[1].side);
+  assert.notEqual(regularDoors[0].targetBiome, regularDoors[1].targetBiome);
+  assert.ok(regularDoors.every((d) => !d.isBossDoor && d.side !== 'south'));
+
+  const bossDoors = rollChamberDoors(4, 'moss', 'cross', 'south', makeSeededRng(9), 'bone_lich');
+  assert.equal(bossDoors.length, 1);
+  assert.equal(bossDoors[0].isBossDoor, true);
+  assert.equal(bossDoors[0].targetBiome, biomeForBoss('bone_lich'));
+  assert.ok(bossDoors[0].targetShape === 'hall' || bossDoors[0].targetShape === 'corners');
+
+  const nextShape = pickNextRoomShape('island', false, makeSeededRng(3));
+  assert.notEqual(nextShape, 'island');
+});
+
+test('shifting blocks cycle retracted -> telegraph_rise -> solid -> telegraph_drop -> retracted safely', () => {
+  const initial = createInitialShiftBlocks('hall');
+  assert.ok(initial.every((b) => b.phase === 'retracted'));
+
+  const started = triggerRandomShift(initial, makeSeededRng(11), 2);
+  assert.equal(started.started.length, 2);
+  assert.ok(started.started.every((b) => b.phase === 'telegraph_rise'));
+
+  const mid = stepShiftBlocks(started.next, SHIFT_TELEGRAPH_SECONDS * 0.5);
+  assert.equal(mid.lockedSolid.length, 0);
+
+  const locked = stepShiftBlocks(mid.next, SHIFT_TELEGRAPH_SECONDS * 0.6);
+  assert.equal(locked.lockedSolid.length, 2);
+  assert.ok(locked.lockedSolid.every((b) => b.phase === 'solid'));
+
+  const dropping = triggerRandomShift(locked.next, makeSeededRng(15), 4);
+  assert.ok(dropping.started.some((b) => b.phase === 'telegraph_drop'));
+
+  const finished = stepShiftBlocks(dropping.next, SHIFT_TELEGRAPH_SECONDS + 0.1);
+  assert.ok(finished.finishedDrop.length >= 1);
 });
 
