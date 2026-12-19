@@ -1,22 +1,211 @@
 /**
  * Procedural Web Audio 8-bit synthesizer for Ember Crypt.
- * Zero external audio files. All SFX + chiptune bassline loop generated on demand.
+ * Zero external audio files. All SFX + 4 chiptune dungeon/boss themes generated on demand.
  */
 
-const BASS_PATTERN_HZ = [
-  110, 0, 110, 130.81, 146.83, 0, 130.81, 98,
-  87.31, 0, 87.31, 110, 130.81, 0, 110, 82.41,
-];
+export type MusicTrack =
+  | 'dungeon'
+  | 'boss_crypt_knight'
+  | 'boss_magma_golem'
+  | 'boss_bone_lich';
+
+type DrumStyle = 'standard' | 'march' | 'stomp' | 'toccata';
+
+interface TrackDef {
+  stepMs: number;
+  bass: readonly number[];
+  lead: readonly number[];
+  arpChords: readonly (readonly number[])[];
+  drumStyle: DrumStyle;
+  bassVol: number;
+  bassSawVol: number;
+  leadVol: number;
+  leadType: OscillatorType;
+  arpVol: number;
+  arpType: OscillatorType;
+  arpEveryStep: boolean;
+}
+
+const OPEN_MUSIC_GAIN = 0.85;
+const DUCKED_MUSIC_GAIN = 0.26;
+const OPEN_FILTER_HZ = 2600;
+const DUCKED_FILTER_HZ = 520;
+
+const TRACKS: Record<MusicTrack, TrackDef> = {
+  // 64-step (4-bar, 8th-note) A harmonic minor dungeon pulse: Am -> F -> Dm -> E
+  dungeon: {
+    stepMs: 180,
+    drumStyle: 'standard',
+    bassVol: 0.11,
+    bassSawVol: 0.032,
+    leadVol: 0.052,
+    leadType: 'square',
+    arpVol: 0.032,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      110.0, 0, 110.0, 130.81, 146.83, 0, 130.81, 110.0,
+      110.0, 0, 110.0, 164.81, 146.83, 0, 130.81, 98.0,
+      87.31, 0, 87.31, 110.0, 130.81, 0, 110.0, 87.31,
+      87.31, 0, 87.31, 130.81, 110.0, 0, 98.0, 87.31,
+      146.83, 0, 146.83, 174.61, 164.81, 0, 146.83, 110.0,
+      146.83, 0, 146.83, 174.61, 196.0, 0, 174.61, 146.83,
+      82.41, 0, 82.41, 103.83, 123.47, 0, 103.83, 82.41,
+      82.41, 0, 103.83, 123.47, 164.81, 0, 123.47, 98.0,
+    ],
+    lead: [
+      659.25, 0, 587.33, 523.25, 493.88, 0, 523.25, 440.0,
+      659.25, 0, 698.46, 659.25, 587.33, 0, 523.25, 0,
+      523.25, 0, 440.0, 523.25, 587.33, 0, 523.25, 440.0,
+      698.46, 0, 659.25, 587.33, 523.25, 0, 440.0, 0,
+      587.33, 0, 698.46, 659.25, 587.33, 0, 440.0, 587.33,
+      698.46, 0, 783.99, 698.46, 659.25, 0, 587.33, 0,
+      659.25, 0, 493.88, 659.25, 830.61, 0, 659.25, 587.33,
+      493.88, 0, 523.25, 587.33, 659.25, 0, 493.88, 0,
+    ],
+    arpChords: [
+      [220.0, 261.63, 329.63, 440.0], // Am
+      [174.61, 220.0, 261.63, 349.23], // F
+      [293.66, 349.23, 440.0, 523.25], // Dm7
+      [164.81, 207.65, 246.94, 329.63], // E
+    ],
+  },
+
+  // Crypt Knight: Regal Iron March (D minor, urgent 148ms/step): Dm -> Bb -> Gm -> A
+  boss_crypt_knight: {
+    stepMs: 148,
+    drumStyle: 'march',
+    bassVol: 0.115,
+    bassSawVol: 0.044,
+    leadVol: 0.056,
+    leadType: 'square',
+    arpVol: 0.03,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      146.83, 146.83, 0, 146.83, 174.61, 0, 146.83, 130.81,
+      146.83, 146.83, 0, 220.0, 196.0, 0, 174.61, 146.83,
+      116.54, 116.54, 0, 116.54, 146.83, 0, 116.54, 130.81,
+      116.54, 116.54, 0, 174.61, 164.81, 0, 146.83, 116.54,
+      98.0, 98.0, 0, 98.0, 116.54, 0, 146.83, 130.81,
+      98.0, 98.0, 0, 146.83, 174.61, 0, 146.83, 116.54,
+      110.0, 110.0, 0, 110.0, 138.59, 0, 164.81, 138.59,
+      110.0, 138.59, 164.81, 0, 220.0, 196.0, 164.81, 138.59,
+    ],
+    lead: [
+      587.33, 0, 587.33, 698.46, 880.0, 0, 698.46, 659.25,
+      587.33, 0, 554.37, 587.33, 659.25, 0, 440.0, 0,
+      466.16, 0, 587.33, 698.46, 932.33, 0, 880.0, 698.46,
+      587.33, 0, 523.25, 587.33, 698.46, 0, 466.16, 0,
+      783.99, 0, 698.46, 587.33, 466.16, 0, 587.33, 698.46,
+      783.99, 0, 932.33, 880.0, 783.99, 0, 698.46, 587.33,
+      659.25, 0, 880.0, 0, 830.61, 0, 659.25, 554.37,
+      440.0, 554.37, 659.25, 0, 880.0, 0, 659.25, 554.37,
+    ],
+    arpChords: [
+      [293.66, 349.23, 440.0, 587.33], // Dm
+      [233.08, 293.66, 349.23, 466.16], // Bb
+      [196.0, 233.08, 293.66, 392.0], // Gm
+      [220.0, 277.18, 329.63, 440.0], // A
+    ],
+  },
+
+  // Magma Golem: Molten Forge Stomp (E Phrygian, heavy 205ms/step): Em -> F -> Dm -> E
+  boss_magma_golem: {
+    stepMs: 205,
+    drumStyle: 'stomp',
+    bassVol: 0.125,
+    bassSawVol: 0.048,
+    leadVol: 0.052,
+    leadType: 'sawtooth',
+    arpVol: 0.028,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      82.41, 0, 0, 82.41, 87.31, 0, 82.41, 0,
+      82.41, 0, 98.0, 0, 87.31, 0, 73.42, 0,
+      87.31, 0, 0, 87.31, 98.0, 0, 87.31, 0,
+      87.31, 0, 110.0, 0, 98.0, 0, 87.31, 0,
+      73.42, 0, 0, 73.42, 82.41, 0, 87.31, 0,
+      73.42, 0, 98.0, 0, 87.31, 0, 82.41, 0,
+      82.41, 0, 87.31, 0, 82.41, 0, 123.47, 0,
+      110.0, 0, 98.0, 0, 87.31, 0, 82.41, 0,
+    ],
+    lead: [
+      329.63, 0, 349.23, 329.63, 0, 293.66, 329.63, 0,
+      392.0, 0, 349.23, 0, 329.63, 0, 246.94, 0,
+      349.23, 0, 440.0, 392.0, 0, 349.23, 329.63, 0,
+      440.0, 0, 493.88, 0, 392.0, 0, 349.23, 0,
+      293.66, 0, 329.63, 349.23, 0, 392.0, 349.23, 0,
+      493.88, 0, 440.0, 0, 349.23, 0, 329.63, 0,
+      493.88, 0, 523.25, 493.88, 0, 349.23, 329.63, 0,
+      392.0, 0, 349.23, 329.63, 293.66, 0, 246.94, 0,
+    ],
+    arpChords: [
+      [164.81, 196.0, 246.94, 329.63], // Em
+      [174.61, 220.0, 261.63, 349.23], // F
+      [146.83, 174.61, 220.0, 293.66], // Dm
+      [164.81, 174.61, 246.94, 329.63], // E Phrygian cluster
+    ],
+  },
+
+  // Bone Lich: Haunted Crypt Toccata (C# harmonic minor, brisk 155ms/step): C#m -> A -> F#m -> G#
+  boss_bone_lich: {
+    stepMs: 155,
+    drumStyle: 'toccata',
+    bassVol: 0.1,
+    bassSawVol: 0.036,
+    leadVol: 0.052,
+    leadType: 'square',
+    arpVol: 0.036,
+    arpType: 'triangle',
+    arpEveryStep: true,
+    bass: [
+      138.59, 0, 138.59, 0, 164.81, 0, 138.59, 0,
+      138.59, 0, 207.65, 0, 185.0, 0, 164.81, 0,
+      110.0, 0, 110.0, 0, 138.59, 0, 110.0, 0,
+      110.0, 0, 164.81, 0, 146.83, 0, 138.59, 0,
+      92.5, 0, 92.5, 0, 110.0, 0, 138.59, 0,
+      92.5, 0, 146.83, 0, 138.59, 0, 110.0, 0,
+      103.83, 0, 103.83, 0, 130.81, 0, 155.56, 0,
+      103.83, 0, 130.81, 0, 207.65, 0, 155.56, 0,
+    ],
+    lead: [
+      554.37, 0, 830.61, 0, 739.99, 659.25, 622.25, 554.37,
+      523.25, 0, 622.25, 0, 554.37, 0, 415.3, 0,
+      440.0, 0, 659.25, 0, 554.37, 0, 659.25, 739.99,
+      830.61, 0, 739.99, 659.25, 554.37, 0, 440.0, 0,
+      739.99, 0, 659.25, 554.37, 440.0, 0, 554.37, 739.99,
+      880.0, 0, 739.99, 659.25, 622.25, 0, 554.37, 0,
+      622.25, 0, 830.61, 0, 1046.5, 0, 830.61, 739.99,
+      622.25, 523.25, 415.3, 523.25, 622.25, 0, 415.3, 0,
+    ],
+    arpChords: [
+      [277.18, 329.63, 415.3, 554.37], // C#m
+      [220.0, 277.18, 329.63, 440.0], // A
+      [185.0, 220.0, 277.18, 369.99], // F#m
+      [207.65, 261.63, 311.13, 415.3], // G#
+    ],
+  },
+};
 
 export class RetroAudio {
   private ctx: AudioContext | null = null;
+  private musicGain: GainNode | null = null;
+  private musicFilter: BiquadFilterNode | null = null;
   private muted = false;
+  private musicMuted = false;
   private musicTimer: number | null = null;
+  private musicTimerStepMs = 0;
   private musicStep = 0;
   private musicActive = false;
+  private musicDucked = false;
+  private musicTrack: MusicTrack = 'dungeon';
+  private musicIntensityLevel = 1;
 
-  constructor(initialMuted = false) {
+  constructor(initialMuted = false, initialMusicMuted = false) {
     this.muted = initialMuted;
+    this.musicMuted = initialMusicMuted;
   }
 
   public isMuted(): boolean {
@@ -25,16 +214,37 @@ export class RetroAudio {
 
   public setMuted(m: boolean): void {
     this.muted = m;
-    if (m) {
-      this.stopMusic();
-    } else if (this.musicActive) {
-      this.startMusicLoop();
-    }
   }
 
   public toggleMute(): boolean {
     this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  public isMusicMuted(): boolean {
+    return this.musicMuted;
+  }
+
+  public setMusicMuted(m: boolean): void {
+    this.musicMuted = m;
+    if (m) {
+      this.stopMusic();
+    } else if (this.musicActive) {
+      this.applyDucking(true);
+      this.startMusicLoop();
+    }
+  }
+
+  public toggleMusicMute(): boolean {
+    this.setMusicMuted(!this.musicMuted);
+    return this.musicMuted;
+  }
+
+  private getEffectiveStepMs(track: MusicTrack = this.musicTrack): number {
+    const baseMs = TRACKS[track].stepMs;
+    const stepsAboveOne = Math.max(0, Math.floor(this.musicIntensityLevel) - 1);
+    const tempoMult = Math.min(1.42, 1 + stepsAboveOne * 0.035);
+    return Math.max(92, Math.round(baseMs / tempoMult));
   }
 
   public unlock(): void {
@@ -45,38 +255,186 @@ export class RetroAudio {
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         this.ctx = new AudioCtx();
+        this.musicFilter = this.ctx.createBiquadFilter();
+        this.musicFilter.type = 'lowpass';
+        this.musicFilter.frequency.value = this.musicDucked ? DUCKED_FILTER_HZ : OPEN_FILTER_HZ;
+        this.musicGain = this.ctx.createGain();
+        this.musicGain.gain.value = this.musicDucked ? DUCKED_MUSIC_GAIN : OPEN_MUSIC_GAIN;
+        this.musicFilter.connect(this.musicGain);
+        this.musicGain.connect(this.ctx.destination);
       }
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
+      this.applyDucking(true);
     } catch {
       // Ignore blocked audio contexts
     }
   }
 
-  public setMusicPlaying(active: boolean): void {
-    this.musicActive = active;
-    if (active && !this.muted) {
-      this.startMusicLoop();
+  private applyDucking(immediate = false): void {
+    if (!this.ctx || !this.musicGain || !this.musicFilter) return;
+    const targetGain = this.musicDucked ? DUCKED_MUSIC_GAIN : OPEN_MUSIC_GAIN;
+    const targetCutoff = this.musicDucked ? DUCKED_FILTER_HZ : OPEN_FILTER_HZ;
+    const now = this.ctx.currentTime;
+    if (immediate) {
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.musicFilter.frequency.cancelScheduledValues(now);
+      this.musicGain.gain.setValueAtTime(targetGain, now);
+      this.musicFilter.frequency.setValueAtTime(targetCutoff, now);
     } else {
+      // Smooth ~150ms sweep (3 * timeConstant) for click-free pause ducking
+      this.musicGain.gain.setTargetAtTime(targetGain, now, 0.05);
+      this.musicFilter.frequency.setTargetAtTime(targetCutoff, now, 0.05);
+    }
+  }
+
+  public setMusicPlaying(active: boolean): void {
+    this.setMusicState(active, this.musicTrack, this.musicDucked);
+  }
+
+  public setMusicTrack(track: MusicTrack): void {
+    this.setMusicState(this.musicActive, track, this.musicDucked);
+  }
+
+  public setMusicDucked(ducked: boolean): void {
+    this.setMusicState(this.musicActive, this.musicTrack, ducked);
+  }
+
+  public setMusicState(
+    active: boolean,
+    track: MusicTrack,
+    ducked: boolean,
+    intensityLevel = this.musicIntensityLevel
+  ): void {
+    const trackChanged = track !== this.musicTrack;
+    const duckChanged = ducked !== this.musicDucked;
+    const nextLevel = Math.max(1, Math.floor(intensityLevel));
+
+    this.musicActive = active;
+    this.musicTrack = track;
+    this.musicDucked = ducked;
+    this.musicIntensityLevel = nextLevel;
+
+    if (duckChanged) {
+      this.applyDucking(false);
+    }
+
+    if (!active || this.musicMuted) {
       this.stopMusic();
+      if (trackChanged || !active) {
+        this.musicStep = 0;
+      }
+      return;
+    }
+
+    const desiredStepMs = this.getEffectiveStepMs(track);
+    if (trackChanged) {
+      this.musicStep = 0;
+      this.stopMusic();
+      this.startMusicLoop();
+    } else if (this.musicTimer === null) {
+      this.startMusicLoop();
+    } else if (desiredStepMs !== this.musicTimerStepMs) {
+      // Seamlessly speed up/slow down without resetting phrase position
+      this.stopMusic();
+      this.startMusicLoop();
     }
   }
 
   private startMusicLoop(): void {
     if (this.musicTimer !== null) return;
+    const stepMs = this.getEffectiveStepMs(this.musicTrack);
+    this.musicTimerStepMs = stepMs;
     const tick = () => {
-      if (!this.musicActive || this.muted || !this.ctx || this.ctx.state !== 'running') return;
-      const freq = BASS_PATTERN_HZ[this.musicStep % BASS_PATTERN_HZ.length];
+      if (!this.musicActive || this.musicMuted || !this.ctx || this.ctx.state !== 'running') return;
+      const trackDef = TRACKS[this.musicTrack];
+      const step = this.musicStep % trackDef.bass.length;
+      const bar = Math.floor(step / 16);
+      const stepInBar = step % 16;
+      const beatSec = this.getEffectiveStepMs(this.musicTrack) / 1000;
       this.musicStep += 1;
-      if (freq > 0) {
-        this.playTone(freq, 'triangle', 0.14, 0.045, freq * 0.985);
-        if (this.musicStep % 4 === 1) {
-          this.playTone(freq * 2, 'square', 0.06, 0.015);
-        }
+
+      // Bass: sub triangle + filtered octave sawtooth so it translates on small speakers
+      const bassFreq = trackDef.bass[step];
+      if (bassFreq > 0) {
+        this.playMusicTone(bassFreq, 'triangle', beatSec * 1.1, trackDef.bassVol, bassFreq * 0.99);
+        this.playMusicTone(
+          bassFreq * 2,
+          'sawtooth',
+          beatSec * 0.72,
+          trackDef.bassSawVol,
+          bassFreq * 1.98
+        );
       }
+
+      // Lead melody with sustained hold
+      const leadFreq = trackDef.lead[step];
+      if (leadFreq > 0) {
+        const nextLead = trackDef.lead[(step + 1) % trackDef.lead.length];
+        const leadDur = nextLead === 0 ? beatSec * 1.65 : beatSec * 0.92;
+        this.playMusicTone(leadFreq, trackDef.leadType, leadDur, trackDef.leadVol);
+      }
+
+      // Midrange arpeggio / baroque pulse
+      const chord = trackDef.arpChords[bar];
+      const arpFreq = chord[stepInBar % chord.length];
+      if (trackDef.arpEveryStep || stepInBar % 2 === 1) {
+        this.playMusicTone(arpFreq, trackDef.arpType, beatSec * 0.65, trackDef.arpVol);
+      }
+
+      // Track-specific chiptune drum groove
+      this.playMusicDrums(trackDef.drumStyle, stepInBar, bar);
     };
-    this.musicTimer = window.setInterval(tick, 195);
+    this.musicTimer = window.setInterval(tick, stepMs);
+  }
+
+  private playMusicDrums(style: DrumStyle, stepInBar: number, bar: number): void {
+    if (style === 'standard') {
+      if (stepInBar % 8 === 0) {
+        this.playMusicTone(135, 'triangle', 0.09, 0.11, 42);
+      } else if (stepInBar % 8 === 4) {
+        this.playMusicNoise(0.065, 0.045, 1600);
+      } else if (stepInBar % 2 === 0) {
+        this.playMusicNoise(0.025, 0.022, 4200);
+      }
+      return;
+    }
+
+    if (style === 'march') {
+      // Regal double-kick march with snare fill on bar 4 turnaround
+      if (stepInBar === 0 || stepInBar === 2 || stepInBar === 8 || stepInBar === 10) {
+        this.playMusicTone(150, 'triangle', 0.085, 0.115, 46);
+      } else if (stepInBar === 4 || stepInBar === 12 || (bar === 3 && stepInBar >= 13)) {
+        this.playMusicNoise(0.06, 0.052, 1800);
+      } else if (stepInBar % 2 === 1) {
+        this.playMusicNoise(0.02, 0.02, 3600);
+      }
+      return;
+    }
+
+    if (style === 'stomp') {
+      // Heavy volcanic downbeat stomp + forge anvil clang on backbeats
+      if (stepInBar === 0 || stepInBar === 8 || stepInBar === 11) {
+        this.playMusicTone(115, 'triangle', 0.14, 0.14, 34);
+        this.playMusicNoise(0.06, 0.032, 700);
+      } else if (stepInBar === 4 || stepInBar === 12) {
+        this.playMusicTone(420, 'square', 0.05, 0.024, 210);
+        this.playMusicNoise(0.09, 0.052, 1300);
+      } else if (stepInBar % 4 === 2) {
+        this.playMusicNoise(0.04, 0.022, 3200);
+      }
+      return;
+    }
+
+    // toccata: crisp dry bone-rattle ticks & light rimshots
+    if (stepInBar === 0 || stepInBar === 6 || stepInBar === 8) {
+      this.playMusicTone(145, 'triangle', 0.07, 0.095, 50);
+    } else if (stepInBar === 4 || stepInBar === 12) {
+      this.playMusicNoise(0.035, 0.042, 2600);
+    } else {
+      this.playMusicNoise(0.018, 0.02, 4600);
+    }
   }
 
   private stopMusic(): void {
@@ -92,7 +450,64 @@ export class RetroAudio {
     if (this.ctx) {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;
+      this.musicGain = null;
+      this.musicFilter = null;
     }
+  }
+
+  private playMusicTone(
+    freq: number,
+    type: OscillatorType,
+    duration: number,
+    volume: number,
+    endFreq?: number
+  ): void {
+    if (this.musicMuted || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+    }
+    const attack = Math.min(0.012, duration * 0.15);
+    const holdEnd = Math.max(attack, duration * 0.65);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + attack);
+    gain.gain.linearRampToValueAtTime(volume * 0.72, now + holdEnd);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain);
+    gain.connect(this.musicFilter ?? this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  private playMusicNoise(duration: number, volume: number, cutoff: number): void {
+    if (this.musicMuted || !this.ctx || this.ctx.state !== 'running') return;
+    const sampleCount = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
+    const buffer = this.ctx.createBuffer(1, sampleCount, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = cutoff;
+
+    const gain = this.ctx.createGain();
+    const now = this.ctx.currentTime;
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicFilter ?? this.ctx.destination);
+    source.start(now);
+    source.stop(now + duration + 0.01);
   }
 
   private playTone(

@@ -1154,6 +1154,7 @@ export interface PersistedRecords {
   highScore: number;
   bestWave: number;
   muted: boolean;
+  musicMuted: boolean;
   crt: boolean;
   selectedClass: ClassId;
 }
@@ -1165,6 +1166,7 @@ export function loadRecords(): PersistedRecords {
     highScore: 0,
     bestWave: 0,
     muted: false,
+    musicMuted: false,
     crt: true,
     selectedClass: 'knight',
   };
@@ -1177,6 +1179,7 @@ export function loadRecords(): PersistedRecords {
       highScore: Number.isFinite(parsed.highScore) ? Math.max(0, Math.floor(parsed.highScore!)) : 0,
       bestWave: Number.isFinite(parsed.bestWave) ? Math.max(0, Math.floor(parsed.bestWave!)) : 0,
       muted: Boolean(parsed.muted),
+      musicMuted: Boolean(parsed.musicMuted),
       crt: parsed.crt === undefined ? true : Boolean(parsed.crt),
       selectedClass: sanitizeClassId(parsed.selectedClass),
     };

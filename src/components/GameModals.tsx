@@ -319,12 +319,20 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 );
 
 interface PauseModalProps {
+  muted: boolean;
+  musicMuted: boolean;
+  onToggleSfx: () => void;
+  onToggleMusic: () => void;
   onResume: () => void;
   onRestart: () => void;
   onTitle: () => void;
 }
 
 export const PauseModal: React.FC<PauseModalProps> = ({
+  muted,
+  musicMuted,
+  onToggleSfx,
+  onToggleMusic,
   onResume,
   onRestart,
   onTitle,
@@ -346,6 +354,28 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         >
           Resume
         </button>
+        <div className="grid grid-cols-2 gap-2.5 w-full">
+          <button
+            type="button"
+            onClick={onToggleMusic}
+            className="pixel-btn-secondary w-full py-2.5 text-[9px] flex items-center justify-center gap-1.5"
+            aria-pressed={!musicMuted}
+          >
+            <span className={musicMuted ? 'text-[#9ea2b8]' : 'text-[#f7cf4f]'}>
+              MUSIC {musicMuted ? 'OFF' : 'ON'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onToggleSfx}
+            className="pixel-btn-secondary w-full py-2.5 text-[9px] flex items-center justify-center gap-1.5"
+            aria-pressed={!muted}
+          >
+            <span className={muted ? 'text-[#9ea2b8]' : 'text-[#f7cf4f]'}>
+              SFX {muted ? 'OFF' : 'ON'}
+            </span>
+          </button>
+        </div>
         <button
           type="button"
           onClick={onRestart}
@@ -363,7 +393,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       </div>
 
       <p className="text-[8px] text-[#9ea2b8] text-center">
-        ESC / P TO RESUME · R TO RESTART
+        ESC / P RESUME · M SFX · N MUSIC
       </p>
     </div>
   </div>

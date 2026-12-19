@@ -1,4 +1,4 @@
-import { RetroAudio } from './audio';
+import { MusicTrack, RetroAudio } from './audio';
 import { PALETTE_HEX } from './palette';
 import {
   addXp,
@@ -122,6 +122,7 @@ export interface HudSnapshot {
   highScore: number;
   bestWave: number;
   muted: boolean;
+  musicMuted: boolean;
   crt: boolean;
   isBossWave: boolean;
   bossKind?: BossKind;
@@ -315,6 +316,7 @@ export class EmberCryptEngine {
   private sprites: SpriteBank;
   private roomBg: HTMLCanvasElement;
   private audio: RetroAudio;
+  private currentMusicTrack: MusicTrack = 'dungeon';
   private onHudUpdate: (snapshot: HudSnapshot) => void;
 
   private rafId: number | null = null;
@@ -459,7 +461,7 @@ export class EmberCryptEngine {
     this.crt = records.crt;
     this.selectedClass = records.selectedClass;
     this.stats = createInitialStats(this.selectedClass);
-    this.audio = new RetroAudio(records.muted);
+    this.audio = new RetroAudio(records.muted, records.musicMuted);
 
     this.roomBg = this.buildRoomBackground();
     this.initPools();
@@ -689,7 +691,7 @@ export class EmberCryptEngine {
         this.coopSlot = msg.slot;
         this.coopRoomCode = msg.roomCode;
         this.mode = 'playing';
-        this.audio.setMusicPlaying(true);
+        this.syncMusicState('dungeon');
         this.keysHeld.clear();
         this.syncBodyState();
         this.emitHud();
@@ -702,15 +704,14 @@ export class EmberCryptEngine {
           this.mode = 'gameover';
           this.endReason = 'defeat';
           this.endBeatTimer = 0.4;
-          this.audio.setMusicPlaying(false);
           this.syncBodyState();
         } else if (msg.snapshot.phase === 'playing' && this.mode === 'gameover') {
           this.mode = 'playing';
           this.endReason = null;
           this.upgradeChoices = [];
-          this.audio.setMusicPlaying(true);
           this.syncBodyState();
         }
+        this.syncMusicState();
         this.emitHud();
         return;
       }
@@ -734,7 +735,7 @@ export class EmberCryptEngine {
         this.coopError = 'DISCONNECTED FROM ROOM';
         this.mode = 'title';
         this.isCoop = false;
-        this.audio.setMusicPlaying(false);
+        this.syncMusicState();
         this.syncBodyState();
         this.emitHud();
       }
@@ -847,6 +848,7 @@ export class EmberCryptEngine {
           this.activeBossName = ev.name;
           this.spawnBurst(160, 48, 22, getBossDef(ev.bossKind).accent, 65);
           this.audio.sfxBossSlam();
+          this.syncMusicState(this.bossKindToMusicTrack(ev.bossKind));
           break;
         case 'wave':
           if (ev.wave > 1) this.audio.sfxWaveStart();
@@ -886,6 +888,7 @@ export class EmberCryptEngine {
           this.selectedUpgradeIndex = 0;
           this.mode = 'upgrade';
           this.audio.sfxLevelUp();
+          this.syncMusicState();
           this.syncBodyState();
           this.emitHud();
           break;
@@ -895,6 +898,7 @@ export class EmberCryptEngine {
             this.mode = 'playing';
             this.syncBodyState();
           }
+          this.syncMusicState();
           this.spawnFloatText(ev.name, 160, 76, ev.accent);
           this.audio.sfxWaveStart();
           this.emitHud();
@@ -903,7 +907,7 @@ export class EmberCryptEngine {
           this.mode = 'gameover';
           this.endReason = 'defeat';
           this.endBeatTimer = 0.4;
-          this.audio.setMusicPlaying(false);
+          this.syncMusicState();
           this.audio.sfxGameOver();
           this.syncBodyState();
           this.emitHud();
@@ -912,7 +916,7 @@ export class EmberCryptEngine {
           this.mode = 'playing';
           this.endReason = null;
           this.upgradeChoices = [];
-          this.audio.setMusicPlaying(true);
+          this.syncMusicState('dungeon');
           this.syncBodyState();
           this.emitHud();
           break;
@@ -946,9 +950,13 @@ export class EmberCryptEngine {
 
     if (e.repeat) return;
 
-    // Global mute toggle
+    // Global SFX / music mute toggles
     if (key === 'm') {
       this.toggleMute();
+      return;
+    }
+    if (key === 'n') {
+      this.toggleMusicMute();
       return;
     }
 
@@ -1096,7 +1104,6 @@ export class EmberCryptEngine {
 
     this.audio.unlock();
     this.audio.sfxMenuClick();
-    this.audio.setMusicPlaying(true);
 
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
@@ -1147,6 +1154,7 @@ export class EmberCryptEngine {
     this.clearPools();
 
     this.mode = 'playing';
+    this.syncMusicState('dungeon');
     this.beginWave(1);
     this.syncBodyState();
     this.emitHud();
@@ -1155,14 +1163,14 @@ export class EmberCryptEngine {
   public togglePause(): void {
     if (this.mode === 'playing') {
       this.mode = 'paused';
-      this.audio.setMusicPlaying(false);
+      this.syncMusicState();
       this.audio.sfxMenuClick();
       this.keysHeld.clear();
       this.syncBodyState();
       this.emitHud();
     } else if (this.mode === 'paused') {
       this.mode = 'playing';
-      this.audio.setMusicPlaying(true);
+      this.syncMusicState();
       this.audio.sfxMenuClick();
       this.syncBodyState();
       this.emitHud();
@@ -1179,7 +1187,7 @@ export class EmberCryptEngine {
     this.upgradeChoices = [];
     this.resetTitleLayout();
     this.mode = 'title';
-    this.audio.setMusicPlaying(false);
+    this.syncMusicState();
     this.audio.sfxMenuClick();
     this.keysHeld.clear();
     this.syncBodyState();
@@ -1193,6 +1201,14 @@ export class EmberCryptEngine {
     if (!muted) {
       this.audio.sfxMenuClick();
     }
+    this.emitHud();
+  }
+
+  public toggleMusicMute(): void {
+    this.audio.unlock();
+    this.audio.toggleMusicMute();
+    this.persistRecords();
+    this.audio.sfxMenuClick();
     this.emitHud();
   }
 
@@ -1226,7 +1242,7 @@ export class EmberCryptEngine {
     this.selectedUpgradeIndex = 0;
     this.mode = 'playing';
     this.invulnTimer = Math.max(this.invulnTimer, 0.7);
-    this.audio.setMusicPlaying(true);
+    this.syncMusicState();
     this.audio.sfxWaveStart();
     this.spawnFloatText(picked.name, this.px, this.py - 12, picked.accent);
     this.spawnBurst(this.px, this.py, 14, picked.accent, 60);
@@ -1262,6 +1278,7 @@ export class EmberCryptEngine {
       highScore: this.highScore,
       bestWave: this.bestWave,
       muted: this.audio.isMuted(),
+      musicMuted: this.audio.isMusicMuted(),
       crt: this.crt,
       selectedClass: this.selectedClass,
     });
@@ -1274,6 +1291,56 @@ export class EmberCryptEngine {
       this.lastBodyState = mapped;
       document.body.dataset.state = mapped;
     }
+  }
+
+  private bossKindToMusicTrack(kind?: BossKind): MusicTrack {
+    if (kind === 'magma_golem') return 'boss_magma_golem';
+    if (kind === 'bone_lich') return 'boss_bone_lich';
+    return 'boss_crypt_knight';
+  }
+
+  private resolveActiveMusicTrack(): MusicTrack {
+    if (this.isCoop) {
+      const liveBoss = this.netSnapshot?.enemies.find(
+        (e) => e.kind === 'boss' && !e.dying
+      );
+      return liveBoss ? this.bossKindToMusicTrack(liveBoss.bossKind) : 'dungeon';
+    }
+    const liveBoss = this.enemies.find(
+      (e) => e.kind === 'boss' && e.dyingTimer <= 0
+    );
+    return liveBoss ? this.bossKindToMusicTrack(liveBoss.bossKind) : 'dungeon';
+  }
+
+  private resolveIntensityLevel(): number {
+    if (this.isCoop && this.netSnapshot) {
+      return Math.max(1, this.netSnapshot.level, this.netSnapshot.wave);
+    }
+    return Math.max(1, this.stats.level, this.wave);
+  }
+
+  private syncMusicState(forceTrack?: MusicTrack): void {
+    if (this.mode === 'title') {
+      this.currentMusicTrack = 'dungeon';
+      this.audio.setMusicState(false, 'dungeon', false, 1);
+      return;
+    }
+
+    const ducked =
+      this.mode === 'paused' || this.mode === 'upgrade' || this.mode === 'gameover';
+
+    if (forceTrack) {
+      this.currentMusicTrack = forceTrack;
+    } else if (this.mode === 'playing') {
+      this.currentMusicTrack = this.resolveActiveMusicTrack();
+    }
+
+    this.audio.setMusicState(
+      true,
+      this.currentMusicTrack,
+      ducked,
+      this.resolveIntensityLevel()
+    );
   }
 
   private clearPools(): void {
@@ -1348,6 +1415,7 @@ export class EmberCryptEngine {
       this.activeBossKind = undefined;
       this.activeBossName = 'CRYPT KNIGHT';
     }
+    this.syncMusicState();
     this.pendingSpawns = [...plan.spawns];
     this.hpScale = plan.hpScale;
     this.speedScale = plan.speedScale;
@@ -1454,6 +1522,7 @@ export class EmberCryptEngine {
       this.waveBannerText = bossDef.name;
       this.waveBannerTimer = 2.0;
       this.audio.sfxBossSlam();
+      this.syncMusicState(this.bossKindToMusicTrack(bossKind));
     }
 
     this.spawnBurst(
@@ -2011,6 +2080,9 @@ export class EmberCryptEngine {
       e.dyingTimer = 0.24;
       this.audio.sfxEnemyPop();
       this.onEnemyKilled(e);
+      if (e.kind === 'boss') {
+        this.syncMusicState();
+      }
       return true;
     }
 
@@ -2112,7 +2184,7 @@ export class EmberCryptEngine {
       this.mode = 'gameover';
       this.endReason = 'defeat';
       this.endBeatTimer = 0.5;
-      this.audio.setMusicPlaying(false);
+      this.syncMusicState();
       this.audio.sfxGameOver();
       if (this.stats.score > this.highScore) {
         this.highScore = this.stats.score;
@@ -2857,7 +2929,7 @@ export class EmberCryptEngine {
     this.selectedUpgradeIndex = 0;
     this.mode = 'upgrade';
     this.keysHeld.clear();
-    this.audio.setMusicPlaying(false);
+    this.syncMusicState();
     this.audio.sfxLevelUp();
     this.syncBodyState();
     this.emitHud();
@@ -3831,6 +3903,7 @@ export class EmberCryptEngine {
         highScore: Math.max(this.highScore, snap.teamScore),
         bestWave: Math.max(this.bestWave, snap.wave),
         muted: this.audio.isMuted(),
+        musicMuted: this.audio.isMusicMuted(),
         crt: this.crt,
         isBossWave: snap.isBossWave,
         bossKind: bossDef.id,
@@ -3889,6 +3962,7 @@ export class EmberCryptEngine {
       highScore: this.highScore,
       bestWave: this.bestWave,
       muted: this.audio.isMuted(),
+      musicMuted: this.audio.isMusicMuted(),
       crt: this.crt,
       isBossWave: this.isBossWave,
       bossKind: bossDef.id,

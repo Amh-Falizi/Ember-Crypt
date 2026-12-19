@@ -10,6 +10,7 @@ import {
   PixelCoin,
   PixelCrtIcon,
   PixelHeart,
+  PixelMusicIcon,
   PixelPauseIcon,
   PixelSoundIcon,
 } from './components/PixelIcons';
@@ -34,6 +35,7 @@ const INITIAL_HUD: HudSnapshot = {
   highScore: INITIAL_RECORDS.highScore,
   bestWave: INITIAL_RECORDS.bestWave,
   muted: INITIAL_RECORDS.muted,
+  musicMuted: INITIAL_RECORDS.musicMuted,
   crt: INITIAL_RECORDS.crt,
   isBossWave: false,
   bossKind: 'crypt_knight',
@@ -241,8 +243,21 @@ export default function App() {
                   <button
                     type="button"
                     tabIndex={-1}
-                    aria-label={hud.muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-                    title="Mute [M]"
+                    aria-label={hud.musicMuted ? 'Unmute music (N)' : 'Mute music (N)'}
+                    title="Music [N]"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.toggleMusicMute();
+                    }}
+                    className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+                  >
+                    <PixelMusicIcon muted={hud.musicMuted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={hud.muted ? 'Unmute sound effects (M)' : 'Mute sound effects (M)'}
+                    title="SFX [M]"
                     onClick={(e) => {
                       e.currentTarget.blur();
                       engineRef.current?.toggleMute();
@@ -343,6 +358,10 @@ export default function App() {
 
           {hud.mode === 'paused' && (
             <PauseModal
+              muted={hud.muted}
+              musicMuted={hud.musicMuted}
+              onToggleSfx={() => engineRef.current?.toggleMute()}
+              onToggleMusic={() => engineRef.current?.toggleMusicMute()}
               onResume={() => engineRef.current?.togglePause()}
               onRestart={() => engineRef.current?.startNewRun()}
               onTitle={() => {
@@ -382,8 +401,21 @@ export default function App() {
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label={hud.muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
-                title="Mute [M]"
+                aria-label={hud.musicMuted ? 'Unmute music (N)' : 'Mute music (N)'}
+                title="Music [N]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  engineRef.current?.toggleMusicMute();
+                }}
+                className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+              >
+                <PixelMusicIcon muted={hud.musicMuted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={hud.muted ? 'Unmute sound effects (M)' : 'Mute sound effects (M)'}
+                title="SFX [M]"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   engineRef.current?.toggleMute();

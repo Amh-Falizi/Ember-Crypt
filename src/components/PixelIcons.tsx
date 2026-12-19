@@ -68,6 +68,26 @@ export const PixelSoundIcon: React.FC<{ muted: boolean; className?: string }> = 
   </svg>
 );
 
+export const PixelMusicIcon: React.FC<{ muted: boolean; className?: string }> = ({
+  muted,
+  className = 'w-4 h-4',
+}) => (
+  <svg viewBox="0 0 9 9" className={className} shapeRendering="crispEdges" aria-hidden="true">
+    <path
+      d="M3 1h5v2H4v4H3V1zm4 1h1v4H7V2z"
+      fill={muted ? '#6b5d7a' : '#f4eedc'}
+    />
+    <rect x="1" y="6" width="3" height="2" fill={muted ? '#6b5d7a' : '#f7cf4f'} />
+    <rect x="5" y="5" width="3" height="2" fill={muted ? '#6b5d7a' : '#e86a24'} />
+    {muted && (
+      <path
+        d="M1 1h1v1h1v1h1v1h1v1h1v1h1v1h1v1H7V7H6V6H5V5H4V4H3V3H2V2H1V1z"
+        fill="#c92a3e"
+      />
+    )}
+  </svg>
+);
+
 export const PixelPauseIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 8 8" className={className} shapeRendering="crispEdges" aria-hidden="true">
     <rect x="1" y="1" width="2" height="6" fill="#f4eedc" />
