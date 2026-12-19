@@ -10,6 +10,7 @@ import {
   BIOME_ORDER,
   biomeForBoss,
   BOSS_KINDS,
+  BOSS_ROOM_SHAPES,
   buildMeleeSlashSchedule,
   buildWavePlan,
   clampEntityToRoom,
@@ -22,26 +23,37 @@ import {
   findRandomLavaEruptionSpot,
   generateWaveLayout,
   getBossDef,
+  getDoorSpawnPoint,
   getDoorwayAprons,
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  getShapeBlockedRects,
+  getShapeChasmRects,
+  getShapeRockRects,
+  getShapeTile,
   isChamberClearWave,
   isNextWaveBoss,
   isPointInLavaPool,
   isPointInSlashArc,
+  isPointOnFloor,
+  isRectOnWalkableFloor,
   isSpikePhaseDangerous,
   LAVA_ACTIVE_SECONDS,
   LAVA_TELEGRAPH_SECONDS,
   MAX_LAVA_POOLS,
   MAX_PLAYER_PROJECTILES,
   normalizeVector,
+  oppositeDoorSide,
   pickNextRoomShape,
   pickRandomBossKind,
+  pickShapeEnemySpawnPoint,
   resolveCircleRect,
   resolveProjectileAngles,
   rollChamberDoors,
   rollUpgradeChoices,
+  ROOM_GRID_COLS,
+  ROOM_GRID_ROWS,
   ROOM_LEFT,
   ROOM_RIGHT,
   ROOM_SHAPE_DEFS,
@@ -458,29 +470,104 @@ test('buildWavePlan spawns elites on wave 2+, champions on milestone waves, and 
   assert.ok(elite.damage > base.damage && champ.damage > base.damage);
 });
 
-test('all 4 biomes and 6 room shapes keep doorway aprons clear and valid bounds', () => {
+test('all 4 biomes and 8 non-rectangular room shapes are fully connected with valid rock/chasm masks and safe doors', () => {
   assert.deepEqual([...BIOME_ORDER], ['crypt', 'magma', 'moss', 'frost']);
   for (const id of BIOME_ORDER) {
     assert.ok(BIOME_DEFS[id].name.length > 0);
     assert.equal(BIOME_DEFS[id].floorColors.length, 4);
   }
-  assert.equal(ROOM_SHAPE_ORDER.length, 6);
+  assert.equal(ROOM_SHAPE_ORDER.length, 8);
+  assert.deepEqual([...BOSS_ROOM_SHAPES], ['octagon', 'diamond', 'cross']);
+
   const aprons = getDoorwayAprons();
+  const sideToApron = {
+    north: aprons[0],
+    south: aprons[1],
+    west: aprons[2],
+    east: aprons[3],
+  };
+
   for (const shapeId of ROOM_SHAPE_ORDER) {
     const def = ROOM_SHAPE_DEFS[shapeId];
-    for (const wall of def.carvedWalls) {
-      assert.ok(wall.x >= ROOM_LEFT && wall.x + wall.w <= ROOM_RIGHT);
-      assert.ok(wall.y >= ROOM_TOP && wall.y + wall.h <= ROOM_BOTTOM);
-      for (const apron of aprons) {
-        const overlaps =
-          wall.x < apron.x + apron.w &&
-          wall.x + wall.w > apron.x &&
-          wall.y < apron.y + apron.h &&
-          wall.y + wall.h > apron.y;
-        assert.equal(overlaps, false, `Shape ${shapeId} wall overlapped doorway apron`);
+    assert.equal(def.grid.length, ROOM_GRID_ROWS, `${shapeId} row count`);
+    for (const line of def.grid) {
+      assert.equal(line.length, ROOM_GRID_COLS, `${shapeId} col count`);
+    }
+
+    if (shapeId !== 'hall') {
+      assert.ok(getShapeRockRects(shapeId).length > 0, `${shapeId} should include solid cavern rock`);
+      assert.ok(getShapeChasmRects(shapeId).length > 0, `${shapeId} should include open biome chasm`);
+      assert.ok(
+        getShapeBlockedRects(shapeId, 'ground').length > getShapeBlockedRects(shapeId, 'flying').length,
+        `${shapeId}: bats fly over chasm while ground foes stay blocked`
+      );
+      assert.equal(
+        getShapeBlockedRects(shapeId, 'projectile').length,
+        getShapeBlockedRects(shapeId, 'flying').length,
+        `${shapeId}: projectiles fly over open chasm and hit solid rock`
+      );
+    }
+
+    // Valid doorway spawn points and aprons must sit on walkable floor
+    for (const side of def.validDoorSides) {
+      const sp = getDoorSpawnPoint(side);
+      assert.equal(isPointOnFloor(shapeId, sp.x, sp.y), true, `${shapeId} door ${side} spawn not on floor`);
+      const apron = sideToApron[side];
+      assert.equal(
+        isPointOnFloor(shapeId, apron.x + apron.w / 2, apron.y + apron.h / 2),
+        true,
+        `${shapeId} door ${side} apron center not on floor`
+      );
+    }
+
+    // Every shifting block slot must sit strictly on walkable floor
+    assert.ok(def.shiftSlots.length >= 2);
+    for (const slot of def.shiftSlots) {
+      assert.equal(
+        isRectOnWalkableFloor(shapeId, slot),
+        true,
+        `${shapeId} shift slot (${slot.x},${slot.y}) is not on walkable floor`
+      );
+    }
+
+    // Every walkable floor tile must be connected to centerAnchor via BFS
+    const totalFloor: string[] = [];
+    for (let r = 0; r < ROOM_GRID_ROWS; r++) {
+      for (let c = 0; c < ROOM_GRID_COLS; c++) {
+        if (getShapeTile(shapeId, c, r) === 'floor') {
+          totalFloor.push(`${c},${r}`);
+        }
       }
     }
-    assert.ok(def.shiftSlots.length >= 2);
+    const startC = Math.floor((def.centerAnchor.x - ROOM_LEFT) / 16);
+    const startR = Math.floor((def.centerAnchor.y - ROOM_TOP) / 16);
+    assert.equal(getShapeTile(shapeId, startC, startR), 'floor', `${shapeId} centerAnchor not on floor`);
+    const visited = new Set<string>([`${startC},${startR}`]);
+    const queue: [number, number][] = [[startC, startR]];
+    while (queue.length > 0) {
+      const [c, r] = queue.shift()!;
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nc = c + dc;
+        const nr = r + dr;
+        const key = `${nc},${nr}`;
+        if (!visited.has(key) && getShapeTile(shapeId, nc, nr) === 'floor') {
+          visited.add(key);
+          queue.push([nc, nr]);
+        }
+      }
+    }
+    assert.equal(visited.size, totalFloor.length, `${shapeId} has unreachable floor tiles`);
+
+    // Ground enemies spawn strictly on floor; dynamic layout objects stay on floor
+    const groundPt = pickShapeEnemySpawnPoint(shapeId, 'slime', [def.centerAnchor], makeSeededRng(7));
+    assert.equal(isPointOnFloor(shapeId, groundPt.x, groundPt.y), true, `${shapeId} slime spawn not on floor`);
+    const layout = generateWaveLayout(3, [def.centerAnchor], makeSeededRng(17), [...def.shiftSlots, ...aprons], shapeId);
+    for (const pl of layout.pillars) {
+      assert.equal(isRectOnWalkableFloor(shapeId, pl), true, `${shapeId} pillar outside floor`);
+    }
+    for (const lv of layout.lava) {
+      assert.equal(isRectOnWalkableFloor(shapeId, { x: lv.x, y: lv.y, w: 16, h: 16 }), true, `${shapeId} lava outside floor`);
+    }
   }
 });
 
@@ -498,15 +585,23 @@ test('chamber cadence opens 2 biome doors on regular clears and 1 matching boss 
   assert.notEqual(regularDoors[0].side, regularDoors[1].side);
   assert.notEqual(regularDoors[0].targetBiome, regularDoors[1].targetBiome);
   assert.ok(regularDoors.every((d) => !d.isBossDoor && d.side !== 'south'));
+  for (const door of regularDoors) {
+    assert.ok(
+      ROOM_SHAPE_DEFS[door.targetShape].validDoorSides.includes(oppositeDoorSide(door.side)),
+      `Target shape ${door.targetShape} must accept entry from ${oppositeDoorSide(door.side)}`
+    );
+  }
 
   const bossDoors = rollChamberDoors(4, 'moss', 'cross', 'south', makeSeededRng(9), 'bone_lich');
   assert.equal(bossDoors.length, 1);
   assert.equal(bossDoors[0].isBossDoor, true);
   assert.equal(bossDoors[0].targetBiome, biomeForBoss('bone_lich'));
-  assert.ok(bossDoors[0].targetShape === 'hall' || bossDoors[0].targetShape === 'corners');
+  assert.ok(BOSS_ROOM_SHAPES.includes(bossDoors[0].targetShape));
 
-  const nextShape = pickNextRoomShape('island', false, makeSeededRng(3));
-  assert.notEqual(nextShape, 'island');
+  const nextShape = pickNextRoomShape('hourglass', false, makeSeededRng(3), 'west');
+  assert.notEqual(nextShape, 'hourglass');
+  assert.notEqual(nextShape, 'hall');
+  assert.ok(ROOM_SHAPE_DEFS[nextShape].validDoorSides.includes('west'));
 });
 
 test('shifting blocks cycle retracted -> telegraph_rise -> solid -> telegraph_drop -> retracted safely', () => {

@@ -348,7 +348,8 @@ export function generateWaveLayout(
   wave: number,
   playerPositions: readonly Vec2[],
   rng: () => number = Math.random,
-  extraBlockedRects: readonly Rect[] = []
+  extraBlockedRects: readonly Rect[] = [],
+  shapeId: RoomShapeId = 'hall'
 ): ArenaLayout {
   const safeWave = Math.max(1, Math.floor(wave));
   const isBossWave = safeWave % 5 === 0;
@@ -363,27 +364,36 @@ export function generateWaveLayout(
   const lavaMax = isBossWave ? 2 : safeWave <= 2 ? 3 : 4;
   const lavaTarget = randInt(1, lavaMax);
 
-  // Build candidate 16x16 interior tile positions avoiding perimeter wall lanes
-  // Playable floor is cols 1..18 (x: 16..288) and rows 2..9 (y: 32..144)
+  // Build candidate 16x16 interior tile positions on walkable floor tiles
+  // Playable floor grid is cols 0..17 (x: 16..288) and rows 0..7 (y: 32..144)
   const candidates: Vec2[] = [];
-  for (let row = 2; row <= 9; row++) {
-    for (let col = 1; col <= 18; col++) {
-      // Keep outer edge rows/cols mostly clear for smooth wall kiting & enemy spawns
-      if (col === 1 || col === 18) continue;
-      if (row === 2 || row === 9) continue;
-      candidates.push({ x: col * TILE, y: row * TILE });
+  for (let row = 1; row <= 6; row++) {
+    for (let col = 1; col <= 16; col++) {
+      if (getShapeTile(shapeId, col, row) !== 'floor') continue;
+      // Avoid pinching narrow 1-tile or 2-tile bridges by requiring walkable N/S or E/W clearance
+      const openLeftRight =
+        getShapeTile(shapeId, col - 1, row) === 'floor' &&
+        getShapeTile(shapeId, col + 1, row) === 'floor';
+      const openUpDown =
+        getShapeTile(shapeId, col, row - 1) === 'floor' &&
+        getShapeTile(shapeId, col, row + 1) === 'floor';
+      if (!openLeftRight && !openUpDown) continue;
+      candidates.push({ x: ROOM_LEFT + col * TILE, y: ROOM_TOP + row * TILE });
     }
   }
 
-  // Also allow a few side-wall alcoves for crates/pots only
+  // Also allow crates/pots along walkable perimeter edges
   const propCandidates: Vec2[] = [...candidates];
-  for (let row = 2; row <= 9; row++) {
-    propCandidates.push({ x: 1 * TILE + 2, y: row * TILE + 1 });
-    propCandidates.push({ x: 18 * TILE + 0, y: row * TILE + 1 });
-  }
-  for (let col = 2; col <= 17; col++) {
-    propCandidates.push({ x: col * TILE + 1, y: 2 * TILE + 2 });
-    propCandidates.push({ x: col * TILE + 1, y: 9 * TILE - 1 });
+  for (let row = 0; row < ROOM_GRID_ROWS; row++) {
+    for (let col = 0; col < ROOM_GRID_COLS; col++) {
+      if (getShapeTile(shapeId, col, row) !== 'floor') continue;
+      if (row === 0 || row === ROOM_GRID_ROWS - 1 || col === 0 || col === ROOM_GRID_COLS - 1) {
+        propCandidates.push({
+          x: ROOM_LEFT + col * TILE + 1,
+          y: ROOM_TOP + row * TILE + 1,
+        });
+      }
+    }
   }
 
   const shuffle = <T,>(arr: T[]): T[] => {
@@ -404,8 +414,9 @@ export function generateWaveLayout(
     return true;
   };
 
+  const centerAnchor = ROOM_SHAPE_DEFS[shapeId].centerAnchor;
   const isCenterRugZone = (cx: number, cy: number): boolean =>
-    cx >= 128 && cx <= 192 && cy >= 66 && cy <= 126;
+    Math.abs(cx - centerAnchor.x) <= 32 && Math.abs(cy - centerAnchor.y) <= 30;
 
   const pillars: PillarDef[] = [];
   const spikes: SpikeDef[] = [];
@@ -424,6 +435,10 @@ export function generateWaveLayout(
   ): boolean => {
     const cx = x + size / 2;
     const cy = y + size / 2;
+
+    if (!isRectOnWalkableFloor(shapeId, { x, y, w: size, h: size })) {
+      return true;
+    }
 
     // Never place dynamic cover/traps onto carved room walls, shifting blocks, or doorway aprons
     for (const rect of extraBlockedRects) {
@@ -517,6 +532,26 @@ export function generateWaveLayout(
       permanent: true,
       phaseOffset: rng() * Math.PI * 2,
     });
+  }
+
+  // Fallback pass for compact/non-rectangular rooms so wave-start lava always has a fair spot
+  if (lava.length === 0) {
+    for (const spot of shuffledLava) {
+      const cx = spot.x + 8;
+      const cy = spot.y + 8;
+      if (!isClearOfPlayers(cx, cy, 26)) continue;
+      if (overlapsExisting(spot.x, spot.y, 16, 20, true, true, true, true)) continue;
+      lava.push({
+        id: lava.length + 1,
+        x: spot.x,
+        y: spot.y,
+        phase: 'active',
+        timer: 0,
+        permanent: true,
+        phaseOffset: rng() * Math.PI * 2,
+      });
+      break;
+    }
   }
 
   return { pillars, spikes, props, lava };
@@ -1167,14 +1202,16 @@ export function findRandomLavaEruptionSpot(
   spikes: readonly Vec2[],
   props: readonly Rect[],
   existingLava: readonly LavaPoolDef[],
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  shapeId: RoomShapeId = 'hall'
 ): Vec2 | null {
   if (existingLava.length >= MAX_LAVA_POOLS) return null;
 
   const candidates: Vec2[] = [];
-  for (let row = 3; row <= 8; row++) {
-    for (let col = 2; col <= 17; col++) {
-      candidates.push({ x: col * TILE, y: row * TILE });
+  for (let row = 1; row <= ROOM_GRID_ROWS - 2; row++) {
+    for (let col = 1; col <= ROOM_GRID_COLS - 2; col++) {
+      if (getShapeTile(shapeId, col, row) !== 'floor') continue;
+      candidates.push({ x: ROOM_LEFT + col * TILE, y: ROOM_TOP + row * TILE });
     }
   }
 
@@ -1397,29 +1434,95 @@ export function sanitizeBiomeId(raw: unknown): BiomeId {
   return 'crypt';
 }
 
-export type RoomShapeId = 'hall' | 'corners' | 'colonnade' | 'cross' | 'island' | 'alcoves';
+export const ROOM_GRID_COLS = 18;
+export const ROOM_GRID_ROWS = 8;
+
+export type RoomTileKind = 'floor' | 'rock' | 'chasm';
+
+export type RoomShapeId =
+  | 'hall'
+  | 'octagon'
+  | 'diamond'
+  | 'cross'
+  | 'l_wing'
+  | 't_sanctuary'
+  | 'hourglass'
+  | 'twin_court';
 
 export const ROOM_SHAPE_ORDER: readonly RoomShapeId[] = [
   'hall',
-  'corners',
-  'colonnade',
+  'octagon',
+  'diamond',
   'cross',
-  'island',
-  'alcoves',
+  'l_wing',
+  't_sanctuary',
+  'hourglass',
+  'twin_court',
+];
+
+export const BOSS_ROOM_SHAPES: readonly RoomShapeId[] = [
+  'octagon',
+  'diamond',
+  'cross',
 ];
 
 export interface RoomShapeDef {
   id: RoomShapeId;
   name: string;
+  isBossArena: boolean;
+  /** 8 rows × 18 cols: '.' walkable floor, '#' solid cavern rock, '~' open biome chasm */
+  grid: readonly string[];
+  validDoorSides: readonly DoorSide[];
+  centerAnchor: Vec2;
   carvedWalls: readonly Rect[];
   shiftSlots: readonly Rect[];
 }
 
-export const ROOM_SHAPE_DEFS: Record<RoomShapeId, RoomShapeDef> = {
+function parseGridRects(grid: readonly string[], targetChar: '#' | '~'): Rect[] {
+  const rects: Rect[] = [];
+  for (let row = 0; row < ROOM_GRID_ROWS; row++) {
+    const line = grid[row] ?? '';
+    let col = 0;
+    while (col < ROOM_GRID_COLS) {
+      if (line[col] !== targetChar) {
+        col += 1;
+        continue;
+      }
+      const start = col;
+      while (col < ROOM_GRID_COLS && line[col] === targetChar) {
+        col += 1;
+      }
+      rects.push({
+        x: ROOM_LEFT + start * TILE,
+        y: ROOM_TOP + row * TILE,
+        w: (col - start) * TILE,
+        h: TILE,
+      });
+    }
+  }
+  return rects;
+}
+
+const RAW_ROOM_SHAPES: Record<
+  RoomShapeId,
+  Omit<RoomShapeDef, 'carvedWalls'>
+> = {
   hall: {
     id: 'hall',
     name: 'GRAND HALL',
-    carvedWalls: [],
+    isBossArena: false,
+    grid: [
+      '..................',
+      '..................',
+      '..................',
+      '..................',
+      '..................',
+      '..................',
+      '..................',
+      '..................',
+    ],
+    validDoorSides: ['north', 'south', 'east', 'west'],
+    centerAnchor: { x: 160, y: 96 },
     shiftSlots: [
       { x: 96, y: 64, w: 16, h: 16 },
       { x: 208, y: 64, w: 16, h: 16 },
@@ -1427,98 +1530,335 @@ export const ROOM_SHAPE_DEFS: Record<RoomShapeId, RoomShapeDef> = {
       { x: 208, y: 112, w: 16, h: 16 },
     ],
   },
-  corners: {
-    id: 'corners',
+  octagon: {
+    id: 'octagon',
     name: 'OCTAGON SANCTUM',
-    carvedWalls: [
-      { x: 16, y: 32, w: 32, h: 16 },
-      { x: 272, y: 32, w: 32, h: 16 },
-      { x: 16, y: 144, w: 32, h: 16 },
-      { x: 272, y: 144, w: 32, h: 16 },
-      { x: 16, y: 48, w: 16, h: 16 },
-      { x: 288, y: 48, w: 16, h: 16 },
-      { x: 16, y: 128, w: 16, h: 16 },
-      { x: 288, y: 128, w: 16, h: 16 },
+    isBossArena: true,
+    grid: [
+      '~###..........###~',
+      '~#..............#~',
+      '#................#',
+      '..................',
+      '..................',
+      '#................#',
+      '~#..............#~',
+      '~###..........###~',
     ],
+    validDoorSides: ['north', 'south', 'east', 'west'],
+    centerAnchor: { x: 160, y: 96 },
     shiftSlots: [
-      { x: 112, y: 80, w: 16, h: 16 },
-      { x: 192, y: 80, w: 16, h: 16 },
-      { x: 144, y: 48, w: 16, h: 16 },
-      { x: 144, y: 128, w: 16, h: 16 },
+      { x: 112, y: 64, w: 16, h: 16 },
+      { x: 192, y: 64, w: 16, h: 16 },
+      { x: 112, y: 112, w: 16, h: 16 },
+      { x: 192, y: 112, w: 16, h: 16 },
     ],
   },
-  colonnade: {
-    id: 'colonnade',
-    name: 'COLONNADE',
-    carvedWalls: [
-      { x: 64, y: 48, w: 16, h: 32 },
-      { x: 240, y: 48, w: 16, h: 32 },
-      { x: 64, y: 112, w: 16, h: 32 },
-      { x: 240, y: 112, w: 16, h: 32 },
+  diamond: {
+    id: 'diamond',
+    name: 'DIAMOND VAULT',
+    isBossArena: true,
+    grid: [
+      '~~~###......###~~~',
+      '~~#............#~~',
+      '~#..............#~',
+      '..................',
+      '..................',
+      '~#..............#~',
+      '~~#............#~~',
+      '~~~###......###~~~',
     ],
+    validDoorSides: ['north', 'south', 'east', 'west'],
+    centerAnchor: { x: 160, y: 96 },
     shiftSlots: [
-      { x: 128, y: 48, w: 16, h: 16 },
-      { x: 176, y: 48, w: 16, h: 16 },
-      { x: 128, y: 128, w: 16, h: 16 },
-      { x: 176, y: 128, w: 16, h: 16 },
+      { x: 112, y: 64, w: 16, h: 16 },
+      { x: 192, y: 64, w: 16, h: 16 },
+      { x: 112, y: 112, w: 16, h: 16 },
+      { x: 192, y: 112, w: 16, h: 16 },
     ],
   },
   cross: {
     id: 'cross',
     name: 'CROSS ARENA',
-    carvedWalls: [
-      { x: 32, y: 48, w: 32, h: 16 },
-      { x: 256, y: 48, w: 32, h: 16 },
-      { x: 32, y: 128, w: 32, h: 16 },
-      { x: 256, y: 128, w: 32, h: 16 },
+    isBossArena: true,
+    grid: [
+      '~~~##........##~~~',
+      '~~~##........##~~~',
+      '~##............##~',
+      '..................',
+      '..................',
+      '~##............##~',
+      '~~~##........##~~~',
+      '~~~##........##~~~',
     ],
+    validDoorSides: ['north', 'south', 'east', 'west'],
+    centerAnchor: { x: 160, y: 96 },
     shiftSlots: [
-      { x: 96, y: 48, w: 16, h: 16 },
-      { x: 208, y: 48, w: 16, h: 16 },
-      { x: 96, y: 128, w: 16, h: 16 },
-      { x: 208, y: 128, w: 16, h: 16 },
+      { x: 112, y: 64, w: 16, h: 16 },
+      { x: 192, y: 64, w: 16, h: 16 },
+      { x: 112, y: 112, w: 16, h: 16 },
+      { x: 192, y: 112, w: 16, h: 16 },
     ],
   },
-  island: {
-    id: 'island',
-    name: 'TWIN MONOLITHS',
-    carvedWalls: [
-      { x: 112, y: 80, w: 16, h: 32 },
-      { x: 192, y: 80, w: 16, h: 32 },
+  l_wing: {
+    id: 'l_wing',
+    name: 'L-WING GALLERY',
+    isBossArena: false,
+    grid: [
+      '~~~~~~~#..........',
+      '~~~~~~~#..........',
+      '~~~~~~~#..........',
+      '~~~~~~~#..........',
+      '~#######..........',
+      '..................',
+      '..................',
+      '..................',
     ],
+    validDoorSides: ['north', 'south', 'east'],
+    centerAnchor: { x: 208, y: 112 },
     shiftSlots: [
-      { x: 64, y: 64, w: 16, h: 16 },
+      { x: 176, y: 64, w: 16, h: 16 },
       { x: 240, y: 64, w: 16, h: 16 },
+      { x: 96, y: 128, w: 16, h: 16 },
+      { x: 192, y: 128, w: 16, h: 16 },
+    ],
+  },
+  t_sanctuary: {
+    id: 't_sanctuary',
+    name: 'T-SANCTUARY',
+    isBossArena: false,
+    grid: [
+      '..................',
+      '..................',
+      '..................',
+      '~###..........###~',
+      '~~~~#........#~~~~',
+      '~~~~#........#~~~~',
+      '~~~~#........#~~~~',
+      '~~~~#........#~~~~',
+    ],
+    validDoorSides: ['north', 'south'],
+    centerAnchor: { x: 160, y: 72 },
+    shiftSlots: [
+      { x: 64, y: 48, w: 16, h: 16 },
+      { x: 240, y: 48, w: 16, h: 16 },
+      { x: 112, y: 112, w: 16, h: 16 },
+      { x: 192, y: 112, w: 16, h: 16 },
+    ],
+  },
+  hourglass: {
+    id: 'hourglass',
+    name: 'HOURGLASS BRIDGE',
+    isBossArena: false,
+    grid: [
+      '.....##~~~~##.....',
+      '......#~~~~#......',
+      '.......~~~~.......',
+      '..................',
+      '..................',
+      '.......~~~~.......',
+      '......#~~~~#......',
+      '.....##~~~~##.....',
+    ],
+    validDoorSides: ['east', 'west'],
+    centerAnchor: { x: 160, y: 96 },
+    shiftSlots: [
+      { x: 48, y: 48, w: 16, h: 16 },
+      { x: 256, y: 48, w: 16, h: 16 },
+      { x: 48, y: 128, w: 16, h: 16 },
+      { x: 256, y: 128, w: 16, h: 16 },
+    ],
+  },
+  twin_court: {
+    id: 'twin_court',
+    name: 'TWIN COURTYARD',
+    isBossArena: false,
+    grid: [
+      '..................',
+      '..................',
+      '.......#~~#.......',
+      '.......~~~~.......',
+      '.......~~~~.......',
+      '.......#~~#.......',
+      '..................',
+      '..................',
+    ],
+    validDoorSides: ['north', 'south', 'east', 'west'],
+    centerAnchor: { x: 72, y: 96 },
+    shiftSlots: [
+      { x: 64, y: 80, w: 16, h: 16 },
+      { x: 240, y: 80, w: 16, h: 16 },
       { x: 64, y: 112, w: 16, h: 16 },
       { x: 240, y: 112, w: 16, h: 16 },
     ],
   },
-  alcoves: {
-    id: 'alcoves',
-    name: 'ALCOVE COURT',
-    carvedWalls: [
-      { x: 80, y: 32, w: 32, h: 16 },
-      { x: 208, y: 32, w: 32, h: 16 },
-      { x: 80, y: 144, w: 32, h: 16 },
-      { x: 208, y: 144, w: 32, h: 16 },
-    ],
-    shiftSlots: [
-      { x: 80, y: 80, w: 16, h: 16 },
-      { x: 224, y: 80, w: 16, h: 16 },
-      { x: 144, y: 64, w: 16, h: 16 },
-      { x: 144, y: 112, w: 16, h: 16 },
-    ],
-  },
 };
 
+const SHAPE_ROCK_RECTS: Record<RoomShapeId, Rect[]> = {} as Record<RoomShapeId, Rect[]>;
+const SHAPE_CHASM_RECTS: Record<RoomShapeId, Rect[]> = {} as Record<RoomShapeId, Rect[]>;
+const SHAPE_GROUND_BLOCKED: Record<RoomShapeId, Rect[]> = {} as Record<RoomShapeId, Rect[]>;
+
+export const ROOM_SHAPE_DEFS: Record<RoomShapeId, RoomShapeDef> = {} as Record<
+  RoomShapeId,
+  RoomShapeDef
+>;
+
+for (const id of ROOM_SHAPE_ORDER) {
+  const base = RAW_ROOM_SHAPES[id];
+  const rock = parseGridRects(base.grid, '#');
+  const chasm = parseGridRects(base.grid, '~');
+  SHAPE_ROCK_RECTS[id] = rock;
+  SHAPE_CHASM_RECTS[id] = chasm;
+  SHAPE_GROUND_BLOCKED[id] = [...rock, ...chasm];
+  ROOM_SHAPE_DEFS[id] = {
+    ...base,
+    carvedWalls: rock,
+  };
+}
+
+export function getShapeTile(shapeId: RoomShapeId, col: number, row: number): RoomTileKind {
+  if (col < 0 || col >= ROOM_GRID_COLS || row < 0 || row >= ROOM_GRID_ROWS) {
+    return 'rock';
+  }
+  const ch = ROOM_SHAPE_DEFS[shapeId].grid[row]?.[col];
+  if (ch === '#') return 'rock';
+  if (ch === '~') return 'chasm';
+  return 'floor';
+}
+
+export function getShapeRockRects(shapeId: RoomShapeId): readonly Rect[] {
+  return SHAPE_ROCK_RECTS[shapeId];
+}
+
+export function getShapeChasmRects(shapeId: RoomShapeId): readonly Rect[] {
+  return SHAPE_CHASM_RECTS[shapeId];
+}
+
+export function getShapeBlockedRects(
+  shapeId: RoomShapeId,
+  mode: 'ground' | 'flying' | 'projectile'
+): readonly Rect[] {
+  if (mode === 'ground') return SHAPE_GROUND_BLOCKED[shapeId];
+  return SHAPE_ROCK_RECTS[shapeId];
+}
+
+export function isPointOnFloor(
+  shapeId: RoomShapeId,
+  x: number,
+  y: number
+): boolean {
+  const col = Math.floor((x - ROOM_LEFT) / TILE);
+  const row = Math.floor((y - ROOM_TOP) / TILE);
+  return getShapeTile(shapeId, col, row) === 'floor';
+}
+
+export function isPointInSolidRock(
+  shapeId: RoomShapeId,
+  x: number,
+  y: number
+): boolean {
+  const col = Math.floor((x - ROOM_LEFT) / TILE);
+  const row = Math.floor((y - ROOM_TOP) / TILE);
+  return getShapeTile(shapeId, col, row) === 'rock';
+}
+
+export function isRectOnWalkableFloor(shapeId: RoomShapeId, rect: Rect): boolean {
+  const samples: Vec2[] = [
+    { x: rect.x + 1, y: rect.y + 1 },
+    { x: rect.x + rect.w - 1, y: rect.y + 1 },
+    { x: rect.x + 1, y: rect.y + rect.h - 1 },
+    { x: rect.x + rect.w - 1, y: rect.y + rect.h - 1 },
+    { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 },
+  ];
+  return samples.every((pt) => isPointOnFloor(shapeId, pt.x, pt.y));
+}
+
+export function isAreaWalkable(
+  shapeId: RoomShapeId,
+  cx: number,
+  cy: number,
+  radiusTiles = 1
+): boolean {
+  const cCol = Math.floor((cx - ROOM_LEFT) / TILE);
+  const cRow = Math.floor((cy - ROOM_TOP) / TILE);
+  for (let r = cRow - radiusTiles; r <= cRow + radiusTiles; r++) {
+    for (let c = cCol - radiusTiles; c <= cCol + radiusTiles; c++) {
+      if (getShapeTile(shapeId, c, r) !== 'floor') return false;
+    }
+  }
+  return true;
+}
+
+export function pickShapeEnemySpawnPoint(
+  shapeId: RoomShapeId,
+  kind: EnemyKind,
+  playerPositions: readonly Vec2[],
+  rng: () => number = Math.random
+): Vec2 {
+  const isFlying = kind === 'bat';
+  const candidates: Vec2[] = [];
+
+  for (let row = 0; row < ROOM_GRID_ROWS; row++) {
+    for (let col = 0; col < ROOM_GRID_COLS; col++) {
+      const tile = getShapeTile(shapeId, col, row);
+      if (tile === 'rock') continue;
+      if (!isFlying && tile !== 'floor') continue;
+
+      const isOuterEdge =
+        row === 0 || row === ROOM_GRID_ROWS - 1 || col === 0 || col === ROOM_GRID_COLS - 1;
+      const touchesBoundary =
+        isOuterEdge ||
+        getShapeTile(shapeId, col - 1, row) !== 'floor' ||
+        getShapeTile(shapeId, col + 1, row) !== 'floor' ||
+        getShapeTile(shapeId, col, row - 1) !== 'floor' ||
+        getShapeTile(shapeId, col, row + 1) !== 'floor';
+
+      if (touchesBoundary) {
+        candidates.push({
+          x: ROOM_LEFT + col * TILE + TILE / 2,
+          y: ROOM_TOP + row * TILE + TILE / 2,
+        });
+      }
+    }
+  }
+
+  if (candidates.length === 0) {
+    return { ...ROOM_SHAPE_DEFS[shapeId].centerAnchor };
+  }
+
+  let fallback = candidates[0];
+  let bestDist = -1;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * candidates.length);
+    const pt = candidates[idx];
+    let minPlayerDist = Infinity;
+    for (const p of playerPositions) {
+      minPlayerDist = Math.min(minPlayerDist, Math.hypot(pt.x - p.x, pt.y - p.y));
+    }
+    if (minPlayerDist > bestDist) {
+      bestDist = minPlayerDist;
+      fallback = pt;
+    }
+    if (minPlayerDist > 64) {
+      return pt;
+    }
+  }
+  return fallback;
+}
+
 export function sanitizeRoomShapeId(raw: unknown): RoomShapeId {
+  if (raw === 'corners') return 'octagon';
+  if (raw === 'colonnade') return 'twin_court';
+  if (raw === 'island') return 'hourglass';
+  if (raw === 'alcoves') return 't_sanctuary';
   if (
     raw === 'hall' ||
-    raw === 'corners' ||
-    raw === 'colonnade' ||
+    raw === 'octagon' ||
+    raw === 'diamond' ||
     raw === 'cross' ||
-    raw === 'island' ||
-    raw === 'alcoves'
+    raw === 'l_wing' ||
+    raw === 't_sanctuary' ||
+    raw === 'hourglass' ||
+    raw === 'twin_court'
   ) {
     return raw;
   }
@@ -1640,11 +1980,27 @@ export function getDoorwayAprons(): Rect[] {
 export function pickNextRoomShape(
   prevShape: RoomShapeId | undefined,
   isBoss: boolean,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  requiredEntrySide?: DoorSide
 ): RoomShapeId {
-  const pool: readonly RoomShapeId[] = isBoss
-    ? ['hall', 'corners']
-    : ROOM_SHAPE_ORDER.filter((s) => s !== prevShape);
+  let pool: readonly RoomShapeId[] = isBoss
+    ? BOSS_ROOM_SHAPES
+    : ROOM_SHAPE_ORDER.filter((s) => s !== prevShape && s !== 'hall');
+
+  if (requiredEntrySide) {
+    const compat = pool.filter((s) =>
+      ROOM_SHAPE_DEFS[s].validDoorSides.includes(requiredEntrySide)
+    );
+    if (compat.length > 0) {
+      pool = compat;
+    } else {
+      const anyCompat = ROOM_SHAPE_ORDER.filter((s) =>
+        ROOM_SHAPE_DEFS[s].validDoorSides.includes(requiredEntrySide)
+      );
+      if (anyCompat.length > 0) pool = anyCompat;
+    }
+  }
+
   const candidates = pool.length > 0 ? pool : ROOM_SHAPE_ORDER;
   const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * candidates.length);
   return candidates[idx];
@@ -1661,9 +2017,17 @@ export function rollChamberDoors(
   const randPick = <T,>(arr: readonly T[]): T =>
     arr[Math.floor(Math.min(0.999999, Math.max(0, rng())) * arr.length)];
 
+  const allowedCurrentSides = ROOM_SHAPE_DEFS[currentShape].validDoorSides;
+
   if (isNextWaveBoss(currentWave)) {
     const bossKind = forcedBossKind ?? pickRandomBossKind(rng);
-    const side: DoorSide = entrySide === 'north' ? 'east' : 'north';
+    const preferredSides: DoorSide[] = allowedCurrentSides.filter((s) => s !== entrySide);
+    const sidePool = preferredSides.length > 0 ? preferredSides : allowedCurrentSides;
+    const side: DoorSide = sidePool.includes('north')
+      ? 'north'
+      : sidePool.includes('east')
+        ? 'east'
+        : sidePool[0] ?? 'north';
     const geo = getDoorGeometry(side);
     return [
       {
@@ -1671,19 +2035,17 @@ export function rollChamberDoors(
         side,
         ...geo,
         targetBiome: biomeForBoss(bossKind),
-        targetShape: pickNextRoomShape(currentShape, true, rng),
+        targetShape: pickNextRoomShape(currentShape, true, rng, oppositeDoorSide(side)),
         isBossDoor: true,
         targetBossKind: bossKind,
       },
     ];
   }
 
-  // Pick 2 distinct doorway walls avoiding the wall the player just entered from
-  const availableSides: DoorSide[] = (['north', 'east', 'west', 'south'] as DoorSide[]).filter(
-    (s) => s !== entrySide
-  );
+  // Pick 2 distinct doorway walls from the current shape's valid anchor sides
+  const filteredSides: DoorSide[] = allowedCurrentSides.filter((s) => s !== entrySide);
+  const sidePool = filteredSides.length >= 2 ? [...filteredSides] : [...allowedCurrentSides];
   const chosenSides: DoorSide[] = [];
-  const sidePool = [...availableSides];
   for (let i = 0; i < 2 && sidePool.length > 0; i++) {
     const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * sidePool.length);
     chosenSides.push(sidePool.splice(idx, 1)[0]);
@@ -1695,15 +2057,16 @@ export function rollChamberDoors(
   const doors: ChamberDoorDef[] = [];
 
   for (let i = 0; i < chosenSides.length; i++) {
+    const side = chosenSides[i];
     const bIdx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * biomePool.length);
     const targetBiome = biomePool.splice(bIdx, 1)[0] ?? randPick(BIOME_ORDER);
-    const geo = getDoorGeometry(chosenSides[i]);
+    const geo = getDoorGeometry(side);
     doors.push({
       id: i + 1,
-      side: chosenSides[i],
+      side,
       ...geo,
       targetBiome,
-      targetShape: pickNextRoomShape(currentShape, false, rng),
+      targetShape: pickNextRoomShape(currentShape, false, rng, oppositeDoorSide(side)),
       isBossDoor: false,
     });
   }

@@ -13,7 +13,6 @@ import {
   buildWavePlan,
   CHAMBER_WIPE_SECONDS,
   ChamberDoorDef,
-  clampEntityToRoom,
   ClassId,
   computeDerivedCombat,
   computeEnemyHpScale,
@@ -34,8 +33,13 @@ import {
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  getShapeBlockedRects,
+  getShapeChasmRects,
+  getShapeTile,
+  isAreaWalkable,
   isChamberClearWave,
   isPointInLavaPool,
+  isPointInSolidRock,
   isPointInSlashArc,
   isSpikePhaseDangerous,
   LAVA_TELEGRAPH_SECONDS,
@@ -44,6 +48,7 @@ import {
   normalizeVector,
   oppositeDoorSide,
   pickRandomBossKind,
+  pickShapeEnemySpawnPoint,
   PillarDef,
   PlayerStats,
   ProjectileStyle,
@@ -53,6 +58,8 @@ import {
   rollChamberDoors,
   rollUpgradeChoices,
   ROOM_BOTTOM,
+  ROOM_GRID_COLS,
+  ROOM_GRID_ROWS,
   ROOM_LEFT,
   ROOM_RIGHT,
   ROOM_SHAPE_DEFS,
@@ -561,44 +568,264 @@ export class EmberCryptEngine {
     this.roomBg = this.buildRoomBackground(biomeId, shapeId);
   }
 
-  private drawCarvedWallRect(
+  private drawChasmTile(
     c: CanvasRenderingContext2D,
     biome: (typeof BIOME_DEFS)[BiomeId],
-    rect: Rect
+    tx: number,
+    ty: number,
+    col: number,
+    row: number,
+    shapeId: RoomShapeId
   ): void {
-    // Drop shadow along south floor edge
-    c.fillStyle = 'rgba(13, 8, 20, 0.44)';
-    c.fillRect(rect.x, rect.y + rect.h, rect.w, 4);
-    // Outer ink outline
-    c.fillStyle = biome.wallShadow;
-    c.fillRect(rect.x, rect.y, rect.w, rect.h);
-    // Top cap
-    c.fillStyle = biome.wallTop;
-    c.fillRect(rect.x + 1, rect.y + 1, rect.w - 2, Math.max(4, rect.h - 7));
-    // Crisp top bevel highlight
-    c.fillStyle = biome.wallHighlight;
-    c.fillRect(rect.x + 1, rect.y + 1, rect.w - 2, 1);
-    c.fillRect(rect.x + 1, rect.y + rect.h - 6, rect.w - 2, 1);
-    // Front stone brick face
-    c.fillStyle = biome.wallBrick;
-    c.fillRect(rect.x + 1, rect.y + rect.h - 5, rect.w - 2, 4);
-    // Brick seam lines
-    c.fillStyle = biome.wallShadow;
-    for (let bx = rect.x + 8; bx < rect.x + rect.w - 2; bx += 8) {
-      c.fillRect(bx, rect.y + rect.h - 5, 1, 4);
+    // Deep sunken void base
+    const baseColor =
+      biome.id === 'magma'
+        ? '#14090e'
+        : biome.id === 'moss'
+          ? '#081410'
+          : biome.id === 'frost'
+            ? '#08131d'
+            : '#09060e';
+    const bandColor =
+      biome.id === 'magma'
+        ? '#1f0c11'
+        : biome.id === 'moss'
+          ? '#0c1f18'
+          : biome.id === 'frost'
+            ? '#0e2030'
+            : '#100a18';
+
+    c.fillStyle = baseColor;
+    c.fillRect(tx, ty, TILE, TILE);
+
+    // Subtle stepped abyss depth bands
+    const hash = (row * 29 + col * 19) % 13;
+    c.fillStyle = bandColor;
+    c.fillRect(tx, ty + (hash % 3) * 4 + 2, TILE, 2);
+
+    // North cliff drop shadow when floor or rock sits directly above the chasm
+    const northTile = getShapeTile(shapeId, col, row - 1);
+    if (northTile !== 'chasm') {
+      c.fillStyle = northTile === 'floor' ? biome.wallBrick : biome.wallShadow;
+      c.fillRect(tx, ty, TILE, 5);
+      c.fillStyle = biome.wallShadow;
+      c.fillRect(tx, ty + 5, TILE, 3);
+      // Exposed cliff strata lines
+      c.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      c.fillRect(tx, ty + 4, TILE, 1);
+      for (let bx = tx + 5; bx < tx + TILE - 1; bx += 6) {
+        c.fillRect(bx, ty, 1, 4);
+      }
+      if (northTile === 'floor') {
+        c.fillStyle = biome.wallHighlight;
+        c.fillRect(tx, ty, TILE, 1);
+      }
     }
-    // Small moss/frost/magma accent detail
+
+    // Subtle side edge shade when rock or floor borders left/right
+    if (getShapeTile(shapeId, col - 1, row) !== 'chasm') {
+      c.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      c.fillRect(tx, ty, 2, TILE);
+    }
+    if (getShapeTile(shapeId, col + 1, row) !== 'chasm') {
+      c.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      c.fillRect(tx + TILE - 2, ty, 2, TILE);
+    }
+
+    // Biome-themed deep chasm atmosphere (magma fissures, moss mist, glacial rifts, crypt dust)
     if (biome.id === 'magma') {
-      c.fillStyle = 'rgba(232, 106, 36, 0.55)';
-      c.fillRect(rect.x + 3, rect.y + rect.h - 3, 2, 1);
+      if (hash < 5) {
+        c.fillStyle = 'rgba(201, 42, 62, 0.38)';
+        c.fillRect(tx + 2, ty + 10, 6, 1);
+        c.fillRect(tx + 7, ty + 11, 5, 1);
+        c.fillStyle = 'rgba(232, 106, 36, 0.58)';
+        c.fillRect(tx + 4, ty + 10, 3, 1);
+      } else if (hash === 7 || hash === 11) {
+        c.fillStyle = 'rgba(247, 207, 79, 0.25)';
+        c.fillRect(tx + 9, ty + 9, 2, 1);
+      }
     } else if (biome.id === 'moss') {
-      c.fillStyle = 'rgba(109, 224, 88, 0.52)';
-      c.fillRect(rect.x + 2, rect.y + 2, Math.min(4, rect.w - 4), 2);
-      c.fillRect(rect.x + rect.w - 5, rect.y + rect.h - 6, 3, 2);
+      if (hash < 5) {
+        c.fillStyle = 'rgba(44, 140, 79, 0.28)';
+        c.fillRect(tx + 2, ty + 10, 10, 2);
+        c.fillStyle = 'rgba(109, 224, 88, 0.22)';
+        c.fillRect(tx + 4, ty + 10, 5, 1);
+      }
     } else if (biome.id === 'frost') {
-      c.fillStyle = 'rgba(217, 244, 255, 0.52)';
-      c.fillRect(rect.x + 2, rect.y + 1, Math.min(6, rect.w - 4), 1);
-      c.fillRect(rect.x + rect.w - 6, rect.y + 3, 2, 2);
+      if (hash < 6) {
+        c.fillStyle = 'rgba(56, 182, 214, 0.24)';
+        c.fillRect(tx + 3, ty + 9, 7, 1);
+        c.fillRect(tx + 8, ty + 10, 2, 3);
+        c.fillStyle = 'rgba(217, 244, 255, 0.32)';
+        c.fillRect(tx + 5, ty + 9, 2, 1);
+      }
+    } else if (hash === 4 || hash === 9) {
+      c.fillStyle = 'rgba(70, 57, 89, 0.28)';
+      c.fillRect(tx + 6, ty + 11, 2, 1);
+    }
+  }
+
+  private drawRockTile(
+    c: CanvasRenderingContext2D,
+    biome: (typeof BIOME_DEFS)[BiomeId],
+    tx: number,
+    ty: number,
+    col: number,
+    row: number,
+    shapeId: RoomShapeId
+  ): void {
+    const northFloorOrChasm = getShapeTile(shapeId, col, row - 1) !== 'rock';
+    const southFloorOrChasm = getShapeTile(shapeId, col, row + 1) !== 'rock';
+    const westFloorOrChasm = getShapeTile(shapeId, col - 1, row) !== 'rock';
+    const eastFloorOrChasm = getShapeTile(shapeId, col + 1, row) !== 'rock';
+    const hash = (row * 23 + col * 13) % 11;
+
+    // Outer solid rock base
+    c.fillStyle = biome.wallShadow;
+    c.fillRect(tx, ty, TILE, TILE);
+
+    // Inner stone slab top face
+    const padL = westFloorOrChasm ? 1 : 0;
+    const padR = eastFloorOrChasm ? 1 : 0;
+    const padT = northFloorOrChasm ? 1 : 0;
+    const faceH = southFloorOrChasm ? 10 : TILE - padT;
+    c.fillStyle = biome.wallTop;
+    c.fillRect(tx + padL, ty + padT, TILE - padL - padR, Math.max(4, faceH));
+
+    // Crisp carved stone bevel highlights facing open space
+    c.fillStyle = biome.wallHighlight;
+    if (northFloorOrChasm) {
+      c.fillRect(tx + padL, ty + 1, TILE - padL - padR, 1);
+    }
+    if (westFloorOrChasm) {
+      c.fillRect(tx + 1, ty + padT, 1, Math.max(4, faceH));
+    }
+    if (eastFloorOrChasm) {
+      c.fillRect(tx + TILE - 2, ty + padT, 1, Math.max(4, faceH));
+    }
+    if (southFloorOrChasm) {
+      c.fillRect(tx + padL, ty + 10, TILE - padL - padR, 1);
+      // South-facing brick masonry cliff
+      c.fillStyle = biome.wallBrick;
+      c.fillRect(tx + padL, ty + 11, TILE - padL - padR, 4);
+      c.fillStyle = biome.wallShadow;
+      for (let bx = tx + 6; bx < tx + TILE - 2; bx += 6) {
+        c.fillRect(bx, ty + 11, 1, 4);
+      }
+      // Subtle floor drop shadow below south rock face
+      if (getShapeTile(shapeId, col, row + 1) === 'floor') {
+        c.fillStyle = 'rgba(13, 8, 20, 0.42)';
+        c.fillRect(tx, ty + TILE, TILE, 4);
+      }
+    }
+
+    // Subtle rock fracture / masonry texture on top cap
+    c.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    if (hash < 4) {
+      c.fillRect(tx + 4, ty + 4, 4, 1);
+      c.fillRect(tx + 7, ty + 5, 1, 3);
+    } else if (hash > 7) {
+      c.fillRect(tx + 10, ty + 6, 3, 1);
+    }
+
+    // Biome accents clinging to rock rims
+    if (biome.id === 'magma' && southFloorOrChasm) {
+      c.fillStyle = 'rgba(232, 106, 36, 0.52)';
+      c.fillRect(tx + 4, ty + 12, 2, 1);
+    } else if (biome.id === 'moss' && (northFloorOrChasm || southFloorOrChasm)) {
+      c.fillStyle = 'rgba(109, 224, 88, 0.48)';
+      c.fillRect(tx + 2, ty + 2, 4, 2);
+      c.fillRect(tx + 10, ty + 8, 3, 2);
+    } else if (biome.id === 'frost' && northFloorOrChasm) {
+      c.fillStyle = 'rgba(217, 244, 255, 0.54)';
+      c.fillRect(tx + 2, ty + 1, 6, 1);
+      c.fillRect(tx + 10, ty + 3, 2, 2);
+    }
+  }
+
+  private drawFloorTile(
+    c: CanvasRenderingContext2D,
+    biomeId: BiomeId,
+    biome: (typeof BIOME_DEFS)[BiomeId],
+    tx: number,
+    ty: number,
+    col: number,
+    row: number,
+    shapeId: RoomShapeId
+  ): void {
+    const hash = (row * 31 + col * 17) % 19;
+    let tileIdx = 0;
+    if (hash === 3 || hash === 11) tileIdx = 1;
+    else if (hash === 7) tileIdx = 2;
+    else if (hash === 15) tileIdx = 3;
+
+    if (biomeId === 'crypt') {
+      c.drawImage(this.sprites.floors[tileIdx], tx, ty);
+    } else {
+      c.fillStyle = biome.floorMortar;
+      c.fillRect(tx, ty, TILE, TILE);
+      c.fillStyle = biome.floorColors[tileIdx];
+      c.fillRect(tx + 1, ty + 1, TILE - 2, TILE - 2);
+      c.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      c.fillRect(tx + 1, ty + 1, TILE - 3, 1);
+      c.fillRect(tx + 1, ty + 1, 1, TILE - 3);
+
+      if (biomeId === 'magma' && (tileIdx === 3 || hash === 5)) {
+        c.fillStyle = 'rgba(232, 106, 36, 0.42)';
+        c.fillRect(tx + 4, ty + 7, 5, 1);
+        c.fillRect(tx + 8, ty + 8, 3, 1);
+      } else if (biomeId === 'moss' && (tileIdx === 2 || tileIdx === 3)) {
+        c.fillStyle = 'rgba(109, 224, 88, 0.28)';
+        c.fillRect(tx + 2, ty + 2, 3, 2);
+        c.fillRect(tx + 10, ty + 11, 4, 2);
+      } else if (biomeId === 'frost' && (tileIdx === 1 || tileIdx === 3)) {
+        c.fillStyle = 'rgba(217, 244, 255, 0.22)';
+        c.fillRect(tx + 3, ty + 4, 4, 1);
+        c.fillRect(tx + 6, ty + 5, 1, 3);
+        c.fillRect(tx + 11, ty + 10, 2, 1);
+      }
+    }
+
+    // Crisp raised stone coping along edges bordering open chasm
+    if (getShapeTile(shapeId, col, row - 1) === 'chasm') {
+      c.fillStyle = biome.wallHighlight;
+      c.fillRect(tx, ty, TILE, 1);
+      c.fillStyle = biome.wallShadow;
+      c.fillRect(tx, ty + 1, TILE, 1);
+    }
+    if (getShapeTile(shapeId, col, row + 1) === 'chasm') {
+      c.fillStyle = biome.wallHighlight;
+      c.fillRect(tx, ty + TILE - 2, TILE, 1);
+      c.fillStyle = biome.wallShadow;
+      c.fillRect(tx, ty + TILE - 1, TILE, 1);
+    }
+    if (getShapeTile(shapeId, col - 1, row) === 'chasm') {
+      c.fillStyle = biome.wallHighlight;
+      c.fillRect(tx, ty, 1, TILE);
+      c.fillStyle = biome.wallShadow;
+      c.fillRect(tx + 1, ty, 1, TILE);
+    }
+    if (getShapeTile(shapeId, col + 1, row) === 'chasm') {
+      c.fillStyle = biome.wallHighlight;
+      c.fillRect(tx + TILE - 2, ty, 1, TILE);
+      c.fillStyle = biome.wallShadow;
+      c.fillRect(tx + TILE - 1, ty, 1, TILE);
+    }
+
+    // Crisp ambient occlusion shadows next to solid rock walls
+    if (getShapeTile(shapeId, col, row - 1) === 'rock') {
+      c.fillStyle = 'rgba(13, 8, 20, 0.44)';
+      c.fillRect(tx, ty, TILE, 4);
+      c.fillStyle = 'rgba(13, 8, 20, 0.22)';
+      c.fillRect(tx, ty + 4, TILE, 2);
+    }
+    if (getShapeTile(shapeId, col - 1, row) === 'rock') {
+      c.fillStyle = 'rgba(13, 8, 20, 0.28)';
+      c.fillRect(tx, ty, 2, TILE);
+    }
+    if (getShapeTile(shapeId, col + 1, row) === 'rock') {
+      c.fillStyle = 'rgba(13, 8, 20, 0.28)';
+      c.fillRect(tx + TILE - 2, ty, 2, TILE);
     }
   }
 
@@ -613,52 +840,11 @@ export class EmberCryptEngine {
     c.imageSmoothingEnabled = false;
 
     const biome = BIOME_DEFS[biomeId];
+    const shape = ROOM_SHAPE_DEFS[shapeId];
     c.fillStyle = biome.wallShadow;
     c.fillRect(0, 0, GAME_W, GAME_H);
 
-    // Draw floor across 18x8 playable interior
-    for (let row = 0; row < 8; row++) {
-      for (let col = 0; col < 18; col++) {
-        const tx = ROOM_LEFT + col * TILE;
-        const ty = ROOM_TOP + row * TILE;
-        const hash = (row * 31 + col * 17) % 19;
-        let tileIdx = 0;
-        if (hash === 3 || hash === 11) tileIdx = 1;
-        else if (hash === 7) tileIdx = 2;
-        else if (hash === 15) tileIdx = 3;
-
-        if (biomeId === 'crypt') {
-          c.drawImage(this.sprites.floors[tileIdx], tx, ty);
-        } else {
-          // Crisp procedural biome flagstones with mortar & subtle surface detail
-          c.fillStyle = biome.floorMortar;
-          c.fillRect(tx, ty, TILE, TILE);
-          c.fillStyle = biome.floorColors[tileIdx];
-          c.fillRect(tx + 1, ty + 1, TILE - 2, TILE - 2);
-          // Subtle inner stone bevel highlight
-          c.fillStyle = 'rgba(255, 255, 255, 0.05)';
-          c.fillRect(tx + 1, ty + 1, TILE - 3, 1);
-          c.fillRect(tx + 1, ty + 1, 1, TILE - 3);
-
-          if (biomeId === 'magma' && (tileIdx === 3 || hash === 5)) {
-            c.fillStyle = 'rgba(232, 106, 36, 0.42)';
-            c.fillRect(tx + 4, ty + 7, 5, 1);
-            c.fillRect(tx + 8, ty + 8, 3, 1);
-          } else if (biomeId === 'moss' && (tileIdx === 2 || tileIdx === 3)) {
-            c.fillStyle = 'rgba(109, 224, 88, 0.28)';
-            c.fillRect(tx + 2, ty + 2, 3, 2);
-            c.fillRect(tx + 10, ty + 11, 4, 2);
-          } else if (biomeId === 'frost' && (tileIdx === 1 || tileIdx === 3)) {
-            c.fillStyle = 'rgba(217, 244, 255, 0.22)';
-            c.fillRect(tx + 3, ty + 4, 4, 1);
-            c.fillRect(tx + 6, ty + 5, 1, 3);
-            c.fillRect(tx + 11, ty + 10, 2, 1);
-          }
-        }
-      }
-    }
-
-    // Top, bottom, and side perimeter stone walls
+    // 1. Top, bottom, and side perimeter stone frame
     if (biomeId === 'crypt') {
       for (let col = 0; col < 20; col++) {
         c.drawImage(this.sprites.wallTop, col * TILE, 0);
@@ -673,7 +859,6 @@ export class EmberCryptEngine {
         c.drawImage(this.sprites.wallBrick, ROOM_RIGHT, row * TILE);
       }
     } else {
-      // Biome-themed perimeter stone walls
       c.fillStyle = biome.wallTop;
       c.fillRect(0, 0, GAME_W, TILE);
       c.fillStyle = biome.wallFront;
@@ -690,7 +875,6 @@ export class EmberCryptEngine {
         c.fillRect(bx + 2, TILE + 3, TILE - 4, 5);
         c.fillRect(bx + 1, TILE + 10, TILE - 3, 4);
       }
-      // Side & bottom walls
       c.fillStyle = biome.wallBrick;
       c.fillRect(0, ROOM_TOP, ROOM_LEFT, ROOM_BOTTOM - ROOM_TOP);
       c.fillRect(ROOM_RIGHT, ROOM_TOP, TILE, ROOM_BOTTOM - ROOM_TOP);
@@ -703,37 +887,51 @@ export class EmberCryptEngine {
       c.fillRect(ROOM_RIGHT, ROOM_TOP, 1, ROOM_BOTTOM - ROOM_TOP);
     }
 
-    // Centerpiece biome floor motif
-    c.fillStyle = biome.wallTop;
-    c.fillRect(136, 72, 48, 48);
-    c.fillStyle = biome.rugPrimary;
-    c.fillRect(138, 74, 44, 44);
-    c.fillStyle = biome.rugSecondary;
-    c.fillRect(142, 78, 36, 36);
-    c.fillStyle = biome.rugPrimary;
-    c.fillRect(144, 80, 32, 32);
-    // Corner studs & woven rune cross
-    c.fillStyle = biome.rugAccent;
-    c.fillRect(139, 75, 2, 2);
-    c.fillRect(179, 75, 2, 2);
-    c.fillRect(139, 115, 2, 2);
-    c.fillRect(179, 115, 2, 2);
-    c.fillRect(158, 88, 4, 16);
-    c.fillRect(152, 94, 16, 4);
-    c.fillStyle = biome.accent;
-    c.fillRect(158, 94, 4, 4);
-
-    // Carved interior walls for the active room shape archetype
-    const shapeWalls = ROOM_SHAPE_DEFS[shapeId].carvedWalls;
-    for (const wall of shapeWalls) {
-      this.drawCarvedWallRect(c, biome, wall);
+    // 2. Auto-tiled 18x8 silhouette grid: chasm first, then walkable floor, then carved rock cliffs
+    for (let row = 0; row < ROOM_GRID_ROWS; row++) {
+      for (let col = 0; col < ROOM_GRID_COLS; col++) {
+        const tx = ROOM_LEFT + col * TILE;
+        const ty = ROOM_TOP + row * TILE;
+        const tile = getShapeTile(shapeId, col, row);
+        if (tile === 'chasm') {
+          this.drawChasmTile(c, biome, tx, ty, col, row, shapeId);
+        } else if (tile === 'floor') {
+          this.drawFloorTile(c, biomeId, biome, tx, ty, col, row, shapeId);
+        }
+      }
     }
 
-    // Crisp inner wall drop shadow along north edge
-    c.fillStyle = 'rgba(13, 8, 20, 0.45)';
-    c.fillRect(ROOM_LEFT, ROOM_TOP, ROOM_RIGHT - ROOM_LEFT, 4);
-    c.fillStyle = 'rgba(13, 8, 20, 0.25)';
-    c.fillRect(ROOM_LEFT, ROOM_TOP + 4, ROOM_RIGHT - ROOM_LEFT, 3);
+    for (let row = 0; row < ROOM_GRID_ROWS; row++) {
+      for (let col = 0; col < ROOM_GRID_COLS; col++) {
+        if (getShapeTile(shapeId, col, row) === 'rock') {
+          this.drawRockTile(c, biome, ROOM_LEFT + col * TILE, ROOM_TOP + row * TILE, col, row, shapeId);
+        }
+      }
+    }
+
+    // 3. Centerpiece biome floor motif (only where full 3x3 anchor area is walkable floor)
+    const ca = shape.centerAnchor;
+    if (isAreaWalkable(shapeId, ca.x, ca.y, 1)) {
+      const rx = Math.round(ca.x - 24);
+      const ry = Math.round(ca.y - 24);
+      c.fillStyle = biome.wallTop;
+      c.fillRect(rx, ry, 48, 48);
+      c.fillStyle = biome.rugPrimary;
+      c.fillRect(rx + 2, ry + 2, 44, 44);
+      c.fillStyle = biome.rugSecondary;
+      c.fillRect(rx + 6, ry + 6, 36, 36);
+      c.fillStyle = biome.rugPrimary;
+      c.fillRect(rx + 8, ry + 8, 32, 32);
+      c.fillStyle = biome.rugAccent;
+      c.fillRect(rx + 3, ry + 3, 2, 2);
+      c.fillRect(rx + 43, ry + 3, 2, 2);
+      c.fillRect(rx + 3, ry + 43, 2, 2);
+      c.fillRect(rx + 43, ry + 43, 2, 2);
+      c.fillRect(rx + 22, ry + 16, 4, 16);
+      c.fillRect(rx + 16, ry + 22, 16, 4);
+      c.fillStyle = biome.accent;
+      c.fillRect(rx + 22, ry + 22, 4, 4);
+    }
 
     return off;
   }
@@ -1603,7 +1801,8 @@ export class EmberCryptEngine {
       waveNum,
       [{ x: this.px, y: this.py }],
       Math.random,
-      this.getExtraBlockedLayoutRects()
+      this.getExtraBlockedLayoutRects(),
+      this.roomShape
     );
     this.pillars = layout.pillars;
     this.spikes = layout.spikes;
@@ -1680,7 +1879,20 @@ export class EmberCryptEngine {
   }
 
   private getSolidObstacles(): Rect[] {
-    const obs: Rect[] = [...this.carvedWalls, ...this.pillars];
+    const obs: Rect[] = [...getShapeBlockedRects(this.roomShape, 'ground'), ...this.pillars];
+    for (const sb of this.shiftBlocks) {
+      if (sb.phase === 'solid') {
+        obs.push({ x: sb.x, y: sb.y, w: sb.w, h: sb.h });
+      }
+    }
+    for (const prop of this.props) {
+      obs.push({ x: prop.x, y: prop.y, w: prop.w, h: prop.h });
+    }
+    return obs;
+  }
+
+  private getFlyingObstacles(): Rect[] {
+    const obs: Rect[] = [...getShapeBlockedRects(this.roomShape, 'flying'), ...this.pillars];
     for (const sb of this.shiftBlocks) {
       if (sb.phase === 'solid') {
         obs.push({ x: sb.x, y: sb.y, w: sb.w, h: sb.h });
@@ -1720,31 +1932,19 @@ export class EmberCryptEngine {
     let sy = customY ?? 0;
 
     if (customX === undefined || customY === undefined) {
-      // Spawn along room perimeter away from player
-      for (let attempt = 0; attempt < 16; attempt++) {
-        const edge = Math.floor(Math.random() * 4);
-        if (edge === 0) {
-          sx = ROOM_LEFT + 22 + Math.random() * (ROOM_RIGHT - ROOM_LEFT - 44);
-          sy = ROOM_TOP + 12;
-        } else if (edge === 1) {
-          sx = ROOM_LEFT + 22 + Math.random() * (ROOM_RIGHT - ROOM_LEFT - 44);
-          sy = ROOM_BOTTOM - 14;
-        } else if (edge === 2) {
-          sx = ROOM_LEFT + 14;
-          sy = ROOM_TOP + 20 + Math.random() * (ROOM_BOTTOM - ROOM_TOP - 40);
-        } else {
-          sx = ROOM_RIGHT - 14;
-          sy = ROOM_TOP + 20 + Math.random() * (ROOM_BOTTOM - ROOM_TOP - 40);
-        }
-        if (Math.hypot(sx - this.px, sy - this.py) > 64) break;
-      }
       if (kind === 'boss') {
-        sx = 160;
-        sy = 48;
+        const ca = ROOM_SHAPE_DEFS[this.roomShape].centerAnchor;
+        sx = ca.x;
+        sy = Math.max(ROOM_TOP + 18, ca.y - 36);
+      } else {
+        const pt = pickShapeEnemySpawnPoint(this.roomShape, kind, [{ x: this.px, y: this.py }]);
+        sx = pt.x;
+        sy = pt.y;
       }
     }
 
-    const pos = resolveWorldObstacles(sx, sy, stats.radius, this.getSolidObstacles());
+    const spawnObstacles = kind === 'bat' ? this.getFlyingObstacles() : this.getSolidObstacles();
+    const pos = resolveWorldObstacles(sx, sy, stats.radius, spawnObstacles);
     this.enemies.push({
       id: this.nextId++,
       kind,
@@ -2651,7 +2851,9 @@ export class EmberCryptEngine {
         this.pillars,
         this.spikes,
         this.props,
-        this.lava
+        this.lava,
+        Math.random,
+        this.roomShape
       );
       if (spot) {
         this.lava.push({
@@ -2751,6 +2953,7 @@ export class EmberCryptEngine {
 
   private updateEnemies(dt: number): void {
     const obstacles = this.getSolidObstacles();
+    const flyingObstacles = this.getFlyingObstacles();
     this.attackTokenCount = this.enemies.filter(
       (e) => e.dyingTimer <= 0 && (e.state === 'telegraph' || e.state === 'attack')
     ).length;
@@ -2940,7 +3143,9 @@ export class EmberCryptEngine {
                   this.pillars,
                   this.spikes,
                   this.props,
-                  this.lava
+                  this.lava,
+                  Math.random,
+                  this.roomShape
                 );
                 if (spot) {
                   this.lava.push({
@@ -3133,7 +3338,7 @@ export class EmberCryptEngine {
         e.x + moveX * dt,
         e.y + moveY * dt,
         e.radius,
-        obstacles
+        e.kind === 'bat' ? flyingObstacles : obstacles
       );
       e.x = resolved.x;
       e.y = resolved.y;
@@ -3198,6 +3403,13 @@ export class EmberCryptEngine {
           pr.style === 'bolt' ? PALETTE_HEX.cyan : PALETTE_HEX.bone,
           arrowLanded ? 18 : 28
         );
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      // Check solid cavern rock walls (projectiles fly freely over open chasms!)
+      if (isPointInSolidRock(this.roomShape, pr.x, pr.y)) {
+        this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.steel, 30);
         this.projectiles.splice(i, 1);
         continue;
       }
@@ -3331,7 +3543,12 @@ export class EmberCryptEngine {
       pk.vx *= Math.pow(0.03, dt);
       pk.vy *= Math.pow(0.03, dt);
 
-      const clamped = clampEntityToRoom(pk.x + pk.vx * dt, pk.y + pk.vy * dt, 4);
+      const clamped = resolveWorldObstacles(
+        pk.x + pk.vx * dt,
+        pk.y + pk.vy * dt,
+        4,
+        getShapeBlockedRects(this.roomShape, 'ground')
+      );
       pk.x = clamped.x;
       pk.y = clamped.y;
 
@@ -3879,6 +4096,30 @@ export class EmberCryptEngine {
 
   private drawAmbientBiomeParticles(ctx: CanvasRenderingContext2D, biomeId: BiomeId): void {
     const biome = BIOME_DEFS[biomeId];
+    // Animated shimmer flecks rising inside open biome chasm pockets
+    const activeShape = this.isCoop && this.netSnapshot ? this.netSnapshot.roomShape : this.roomShape;
+    const chasms = getShapeChasmRects(activeShape ?? 'hall');
+    for (let i = 0; i < chasms.length; i++) {
+      const ch = chasms[i];
+      const pulse = Math.sin(this.elapsedTime * 2.2 + ch.x * 0.08 + ch.y * 0.13);
+      if (pulse < 0.25) continue;
+      const sx = Math.round(ch.x + ((ch.x * 7 + ch.y * 13 + Math.floor(this.elapsedTime * 4) * 5) % Math.max(8, ch.w - 4)) + 2);
+      const sy = Math.round(ch.y + 4 + ((1 - pulse) * 8));
+      if (biome.id === 'magma') {
+        ctx.fillStyle = pulse > 0.7 ? 'rgba(247, 207, 79, 0.75)' : 'rgba(232, 106, 36, 0.55)';
+        ctx.fillRect(sx, sy, 1, 2);
+      } else if (biome.id === 'moss') {
+        ctx.fillStyle = 'rgba(109, 224, 88, 0.45)';
+        ctx.fillRect(sx, sy, 2, 1);
+      } else if (biome.id === 'frost') {
+        ctx.fillStyle = 'rgba(217, 244, 255, 0.58)';
+        ctx.fillRect(sx, sy, 1, 1);
+      } else {
+        ctx.fillStyle = 'rgba(141, 72, 196, 0.35)';
+        ctx.fillRect(sx, sy, 1, 1);
+      }
+    }
+
     for (const emb of this.ambientEmbers) {
       const bright = Math.sin(this.elapsedTime * 8 + emb.x) > 0;
       if (biome.particleStyle === 'snow') {

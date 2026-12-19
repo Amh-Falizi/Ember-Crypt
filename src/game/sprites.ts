@@ -788,6 +788,44 @@ const ROGUE_DOWN_1 = [
   '................',
 ];
 
+const ROGUE_DOWN_W1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krrddppddrrk..',
+  '..krdwwwwwwdrk..',
+  '..kdwkwkkwkwdk..',
+  '..kddwaaaawddk..',
+  '.krrokppppkrrk..',
+  '.krka.pllpkorwk.',
+  'kawk..kppk..kak.',
+  '.kk..kbkkbk..k..',
+  '....kbbk.kpk....',
+  '....kpk..kkk....',
+  '....kkk.........',
+  '................',
+];
+
+const ROGUE_DOWN_W3 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krrddppddrrk..',
+  '..krdwwwwwwdrk..',
+  '..kdwkwkkwkwdk..',
+  '..kddwaaaawddk..',
+  '..krrkppppkorrk.',
+  '.kwrokpllp.akrk.',
+  '.kak..kppk..kwak',
+  '..k..kbkkbk..kk.',
+  '....kpk.kbbk....',
+  '....kkk..kpk....',
+  '.........kkk....',
+  '................',
+];
+
 const ROGUE_UP_0 = [
   '.....kkkkkk.....',
   '....krrrrrrk....',
@@ -807,7 +845,84 @@ const ROGUE_UP_0 = [
   '................',
 ];
 
+const ROGUE_UP_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krroooooorrk..',
+  '..krrrrrrrrrrk..',
+  '..krrddrrddrrk..',
+  '..krrkppppkrrk..',
+  '.krrrrrrrrrrrrk.',
+  '.krroorrrroorrk.',
+  'kawkrrrrrrrrkwak',
+  '.kk..krrrrk..kk.',
+  '.....kbkkbk.....',
+  '.....kpk.kpk....',
+  '.....kkk.kkk....',
+  '................',
+];
+
+const ROGUE_UP_W1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krroooooorrk..',
+  '..krrrrrrrrrrk..',
+  '..krrddrrddrrk..',
+  '..krrkppppkrrk..',
+  '.krrrrrrrrrrrrk.',
+  'kawkoorrrroorrk.',
+  '.kk.krrrrrrrkawk',
+  '....krrrrrrk.kk.',
+  '....kbbkkpk.....',
+  '....kpk..kkk....',
+  '....kkk.........',
+  '................',
+];
+
+const ROGUE_UP_W3 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krroooooorrk..',
+  '..krrrrrrrrrrk..',
+  '..krrddrrddrrk..',
+  '..krrkppppkrrk..',
+  '.krrrrrrrrrrrrk.',
+  '.krroorrrrookwak',
+  'kwakrrrrrrrk.kk.',
+  '.kk.krrrrrrk....',
+  '.....kpk.kbbk...',
+  '....kkk..kpk....',
+  '.........kkk....',
+  '................',
+];
+
 const ROGUE_SIDE_0 = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krrddppwwwk...',
+  '..krrddpwwkwwk..',
+  '..krrddpaaaaak..',
+  '..krrkppppkllk..',
+  '.krrokpllpkaawk.',
+  '.krrkpppppkkwkk.',
+  '.krrkbbbbkk..k..',
+  '..k..kbbbbk.....',
+  '.....kbkkbk.....',
+  '.....kbkkbk.....',
+  '.....kpk.kpk....',
+  '.....kkk.kkk....',
+  '................',
+];
+
+const ROGUE_SIDE_1 = [
+  '................',
   '.....kkkkkk.....',
   '....krrrrrrk....',
   '...krrrrrrrrk...',
@@ -819,10 +934,47 @@ const ROGUE_SIDE_0 = [
   '.krrkpppppkkwkk.',
   '..k..kbbbbk..k..',
   '.....kbkkbk.....',
-  '.....kbkkpk.....',
+  '.....kbkkbk.....',
+  '.....kpk.kpk....',
+  '.....kkk.kkk....',
+  '................',
+];
+
+const ROGUE_SIDE_W1 = [
+  '................',
   '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krrddppwwwk...',
+  '..krrddpwwkwwk..',
+  '..krrddpaaaaak..',
+  '.krrkppppkllkk..',
+  'krrokpllpkaawk..',
+  'krrkppppppkwk...',
+  '.k..kbbbbk..k...',
+  '...kbbk.kbbk....',
+  '..kbbk...kbbk...',
+  '..kpk.....kpk...',
+  '..kkk.....kkk...',
   '................',
+];
+
+const ROGUE_SIDE_W3 = [
   '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrrrrrrrk...',
+  '..krrddppwwwk...',
+  '..krrddpwwkwwk..',
+  '..krrddpaaaaak..',
+  '..krrkppppkkwk..',
+  '.krrokpllpkawk..',
+  '.krrkppppkkak...',
+  '..k..kbbbbk.....',
+  '....kbbkkbk.....',
+  '....kpk.kbbk....',
+  '....kkk..kpk....',
+  '.........kkk....',
   '................',
 ];
 
@@ -864,6 +1016,44 @@ const MAGE_DOWN_1 = [
   '................',
 ];
 
+const MAGE_DOWN_W1 = [
+  '................',
+  '.......kkkk.....',
+  '......krrrkk....',
+  '.....krroorrk...',
+  '....krrrrrrrrk..',
+  '..kkkyyyyyykkk..',
+  '.krrrrwwwwrrrrk.',
+  '..kkkwkwwkwkkkck',
+  '....kwaaaawk.cwc',
+  '...krrkppkrrkckk',
+  '..krrkpoopkrkbk.',
+  '..krkrrrrrrkkbk.',
+  '....krrrrrk.kbk.',
+  '...krrokkrk.kkk.',
+  '...kkk.kkkk.....',
+  '................',
+];
+
+const MAGE_DOWN_W3 = [
+  '................',
+  '.....kkkk.......',
+  '....kkrrrk......',
+  '...krroorrk.....',
+  '..krrrrrrrrk....',
+  '..kkkyyyyyykkk..',
+  '.krrrrwwwwrrrrk.',
+  '..kkkwkwwkwkkk..',
+  '....kwaaaawk.kck',
+  '...krrkppkrrkcwc',
+  '..krrkpoopkrkckk',
+  '..krkrrrrrrkrkbk',
+  '....krrrrrrk.kbk',
+  '....krkkorrk.kbk',
+  '....kkkk.kkk.kkk',
+  '................',
+];
+
 const MAGE_UP_0 = [
   '......kkkk......',
   '.....krrrkk.....',
@@ -883,6 +1073,63 @@ const MAGE_UP_0 = [
   '................',
 ];
 
+const MAGE_UP_1 = [
+  '................',
+  '......kkkk......',
+  '.....krrrkk.....',
+  '....krroorrk....',
+  '...krrrrrrrrk...',
+  '..kkkyyyyyykkk..',
+  '.krrrrrrrrrrrrk.',
+  '..kkrrrrrrrrkk..',
+  '...krrrrrrrrkkck',
+  '..krrrrrrrrrkcwc',
+  '..krroooooorrckk',
+  '..krrrrrrrrrrkbk',
+  '.....krrrrk..kbk',
+  '....krrkkrrk.kkk',
+  '....kkkkkkkk....',
+  '................',
+];
+
+const MAGE_UP_W1 = [
+  '................',
+  '.......kkkk.....',
+  '......krrrkk....',
+  '.....krroorrk...',
+  '....krrrrrrrrk..',
+  '..kkkyyyyyykkk..',
+  '.krrrrrrrrrrrrk.',
+  '..kkrrrrrrrrkck.',
+  '...krrrrrrrrkcwc',
+  '..krrrrrrrrrkckk',
+  '..krroooooorrkbk',
+  '..krrrrrrrrrrkbk',
+  '....krrrrrk..kbk',
+  '...krrkrrrk..kkk',
+  '...kkk.kkkk.....',
+  '................',
+];
+
+const MAGE_UP_W3 = [
+  '................',
+  '.....kkkk.......',
+  '....kkrrrk......',
+  '...krroorrk.....',
+  '..krrrrrrrrk....',
+  '..kkkyyyyyykkk..',
+  '.krrrrrrrrrrrrk.',
+  '..kkrrrrrrrrkk..',
+  '...krrrrrrrrkkck',
+  '..krrrrrrrrrkcwc',
+  '..krroooooorrckk',
+  '..krrrrrrrrrrkbk',
+  '....krrrrrrk.kbk',
+  '....krkkorrk.kbk',
+  '....kkkk.kkk.kkk',
+  '................',
+];
+
 const MAGE_SIDE_0 = [
   '......kkkk......',
   '.....krrrkk.....',
@@ -896,9 +1143,66 @@ const MAGE_SIDE_0 = [
   '..krkrrrrrrkrkbk',
   '..kk.krrrrk..kbk',
   '.....krrrrk..kbk',
+  '....krrrrrrk.kbk',
   '....krrkkrrk.kkk',
   '....kkkkkkkk....',
   '................',
+];
+
+const MAGE_SIDE_1 = [
+  '................',
+  '......kkkk......',
+  '.....krrrkk.....',
+  '....krroorrk....',
+  '...krrrrrrrrk...',
+  '..kkkyyyyyykkk..',
+  '.krrrkwwwwwkk...',
+  '..kkkpwwkwwk.kck',
+  '...krrwaaaak.cwc',
+  '..krrkpoopkrkckk',
+  '..krkrrrrrrkrkbk',
+  '.....krrrrk..kbk',
+  '....krrrrrrk.kbk',
+  '....krrkkrrk.kkk',
+  '....kkkkkkkk....',
+  '................',
+];
+
+const MAGE_SIDE_W1 = [
+  '................',
+  '.....kkkk.......',
+  '....kkrrrk......',
+  '...krroorrk.....',
+  '...krrrrrrrrk...',
+  '..kkkyyyyyykkk..',
+  '.krrrkwwwwwkkkck',
+  '..kkkpwwkwwk.cwc',
+  '...krrwaaaak.ckk',
+  '..krrkpoopkrkbk.',
+  '.krkkrrrrrrkkbk.',
+  '.kk.krrrrrrkkbk.',
+  '...krrrkrrrk.kk.',
+  '..kbbk..kbbk....',
+  '..kkk...kkkk....',
+  '................',
+];
+
+const MAGE_SIDE_W3 = [
+  '................',
+  '......kkkk......',
+  '.....krrrkk.....',
+  '....krroorrk....',
+  '...krrrrrrrrk...',
+  '..kkkyyyyyykkk..',
+  '.krrrkwwwwwkk...',
+  '..kkkpwwkwwk.kck',
+  '...krrwaaaak.cwc',
+  '..krrkpoopkrkckk',
+  '..krkrrrrrrkrkbk',
+  '....krrrrrrk.kbk',
+  '....krrrrrrk.kbk',
+  '....krrkkbbk.kkk',
+  '....kkkk.kkk....',
   '................',
 ];
 
@@ -940,6 +1244,44 @@ const ARCHER_DOWN_1 = [
   '................',
 ];
 
+const ARCHER_DOWN_W1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrawwwwarrk..',
+  '..krrwkwkkwkrk..',
+  '..kkrwaaaawrkk..',
+  '..krrkbyybkrkk..',
+  '.krrokbnnbbkbkk.',
+  '.krkkbnnnnbbknk.',
+  '..k..kbbbbk.kbnk',
+  '....kbbk.kbk.kbk',
+  '...kbbk...kpk.k.',
+  '...kpk....kkk...',
+  '...kkk..........',
+  '................',
+];
+
+const ARCHER_DOWN_W3 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrawwwwarrk..',
+  '..krrwkwkkwkrk..',
+  '..kkrwaaaawrkk..',
+  '...kbbkrrkbbkk..',
+  '..krrkbyybkrrkk.',
+  '.krrokbnnbbkbnk.',
+  '.krkkbnnnnbbkbnk',
+  '.....kbbbbk.kbk.',
+  '....kbk.kbbk.k..',
+  '....kkk..kpk....',
+  '.........kkk....',
+  '................',
+];
+
 const ARCHER_UP_0 = [
   '.....kkkkkk.....',
   '....krrrrrrk....',
@@ -959,6 +1301,63 @@ const ARCHER_UP_0 = [
   '................',
 ];
 
+const ARCHER_UP_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrrrrrrrrk..',
+  '..krrwrrrrwrrk..',
+  '..kkrbbkkbbrkk..',
+  '..kbnnkrrknnbbk.',
+  '.krrbnnyynnbkrrk',
+  '.krrkbbnnbbkkrrk',
+  '..k..krrrrk..knk',
+  '.....kbkkbk..kbk',
+  '....kbk..kbk.kk.',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const ARCHER_UP_W1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrrrrrrrrk..',
+  '..krrwrrrrwrrk..',
+  '..kkrbbkkbbrkk..',
+  '..kbnnkrrknnbbkk',
+  '.krrbnnyynnbkrrk',
+  '.krrkbbnnbbkknk.',
+  '..k..krrrrk.kbk.',
+  '....kbbk.kbk.kk.',
+  '...kbbk...kpk...',
+  '...kpk....kkk...',
+  '...kkk..........',
+  '................',
+];
+
+const ARCHER_UP_W3 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrrrrrrrrk..',
+  '..krrwrrrrwrrk..',
+  '..kkrbbkkbbrkk..',
+  '..kbnnkrrknnbbk.',
+  '.krrbnnyynnbkrrk',
+  '.krrkbbnnbbkkrrk',
+  '..k..krrrrk..knk',
+  '.....kbk.kbbkkbk',
+  '....kpk...kbbkk.',
+  '....kkk...kpk...',
+  '..........kkk...',
+  '................',
+];
+
 const ARCHER_SIDE_0 = [
   '.....kkkkkk.....',
   '....krrrrrrk....',
@@ -970,11 +1369,68 @@ const ARCHER_SIDE_0 = [
   '.knnkrkbyybkwnk.',
   '.kbbkrrkbbk.kwnk',
   '..k..kbbbbk.kbnk',
+  '.....kbbbbk..kbk',
   '.....kbkkbk..kk.',
   '....kbk..kbk....',
   '....kpk..kpk....',
   '....kkk..kkk....',
   '................',
+];
+
+const ARCHER_SIDE_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrawwwwkk...',
+  '..krrrawwkwwk...',
+  '.kbbkrwaaaaak...',
+  '.knnkbbkrrkkbkk.',
+  '.knnkrkbyybkwnk.',
+  '.kbbkrrkbbk.kwnk',
+  '..k..kbbbbk.kbnk',
+  '.....kbkkbk..kbk',
+  '....kbk..kbk.kk.',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const ARCHER_SIDE_W1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrawwwwkk...',
+  '..krrrawwkwwk...',
+  '.kbbkrwaaaaakbkk',
+  '.knnkbbkrrkkwnk.',
+  '.knnkrkbyybkwnk.',
+  '.kbbkrrkbbk.kbnk',
+  '..k..kbbbbk..kk.',
+  '....kbbk.kbbk...',
+  '...kbbk...kbbk..',
+  '...kpk.....kpk..',
+  '...kkk.....kkk..',
+  '................',
+];
+
+const ARCHER_SIDE_W3 = [
+  '................',
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrawwwwkk...',
+  '..krrrawwkwwk...',
+  '.kbbkrwaaaaak...',
+  '.knnkbbkrrkkbkk.',
+  '.knnkrkbyybkwnk.',
+  '.kbbkrrkbbk.kwnk',
+  '..k..kbbbbk.kbnk',
+  '.....kbbkbk..kbk',
+  '....kpk.kbbk.kk.',
+  '....kkk..kpk....',
+  '.........kkk....',
   '................',
 ];
 
@@ -1658,52 +2114,85 @@ function buildClassHeroSet(
   if (classId === 'rogue') {
     const d0 = buildVariant(ROGUE_DOWN_0, false, ov);
     const d1 = buildVariant(ROGUE_DOWN_1, false, ov);
+    const dw1 = buildVariant(ROGUE_DOWN_W1, false, ov);
+    const dw3 = buildVariant(ROGUE_DOWN_W3, false, ov);
     const u0 = buildVariant(ROGUE_UP_0, false, ov);
+    const u1 = buildVariant(ROGUE_UP_1, false, ov);
+    const uw1 = buildVariant(ROGUE_UP_W1, false, ov);
+    const uw3 = buildVariant(ROGUE_UP_W3, false, ov);
     const s0 = buildVariant(ROGUE_SIDE_0, false, ov);
+    const s1 = buildVariant(ROGUE_SIDE_1, false, ov);
+    const sw1 = buildVariant(ROGUE_SIDE_W1, false, ov);
+    const sw3 = buildVariant(ROGUE_SIDE_W3, false, ov);
     const s0f = buildVariant(ROGUE_SIDE_0, true, ov);
+    const s1f = buildVariant(ROGUE_SIDE_1, true, ov);
+    const sw1f = buildVariant(ROGUE_SIDE_W1, true, ov);
+    const sw3f = buildVariant(ROGUE_SIDE_W3, true, ov);
     return {
-      down: [d0, d1, d0, d1],
-      up: [u0, u0, u0, u0],
-      side: [s0, s0, s0, s0],
-      sideFlip: [s0f, s0f, s0f, s0f],
+      down: [d0, dw1, d0, dw3],
+      up: [u0, uw1, u0, uw3],
+      side: [s0, sw1, s0, sw3],
+      sideFlip: [s0f, sw1f, s0f, sw3f],
       downIdle: [d0, d1],
-      upIdle: [u0, u0],
-      sideIdle: [s0, s0],
-      sideIdleFlip: [s0f, s0f],
+      upIdle: [u0, u1],
+      sideIdle: [s0, s1],
+      sideIdleFlip: [s0f, s1f],
     };
   }
   if (classId === 'mage') {
     const d0 = buildVariant(MAGE_DOWN_0, false, ov);
     const d1 = buildVariant(MAGE_DOWN_1, false, ov);
+    const dw1 = buildVariant(MAGE_DOWN_W1, false, ov);
+    const dw3 = buildVariant(MAGE_DOWN_W3, false, ov);
     const u0 = buildVariant(MAGE_UP_0, false, ov);
+    const u1 = buildVariant(MAGE_UP_1, false, ov);
+    const uw1 = buildVariant(MAGE_UP_W1, false, ov);
+    const uw3 = buildVariant(MAGE_UP_W3, false, ov);
     const s0 = buildVariant(MAGE_SIDE_0, false, ov);
+    const s1 = buildVariant(MAGE_SIDE_1, false, ov);
+    const sw1 = buildVariant(MAGE_SIDE_W1, false, ov);
+    const sw3 = buildVariant(MAGE_SIDE_W3, false, ov);
     const s0f = buildVariant(MAGE_SIDE_0, true, ov);
+    const s1f = buildVariant(MAGE_SIDE_1, true, ov);
+    const sw1f = buildVariant(MAGE_SIDE_W1, true, ov);
+    const sw3f = buildVariant(MAGE_SIDE_W3, true, ov);
     return {
-      down: [d0, d1, d0, d1],
-      up: [u0, u0, u0, u0],
-      side: [s0, s0, s0, s0],
-      sideFlip: [s0f, s0f, s0f, s0f],
+      down: [d0, dw1, d0, dw3],
+      up: [u0, uw1, u0, uw3],
+      side: [s0, sw1, s0, sw3],
+      sideFlip: [s0f, sw1f, s0f, sw3f],
       downIdle: [d0, d1],
-      upIdle: [u0, u0],
-      sideIdle: [s0, s0],
-      sideIdleFlip: [s0f, s0f],
+      upIdle: [u0, u1],
+      sideIdle: [s0, s1],
+      sideIdleFlip: [s0f, s1f],
     };
   }
   if (classId === 'archer') {
     const d0 = buildVariant(ARCHER_DOWN_0, false, ov);
     const d1 = buildVariant(ARCHER_DOWN_1, false, ov);
+    const dw1 = buildVariant(ARCHER_DOWN_W1, false, ov);
+    const dw3 = buildVariant(ARCHER_DOWN_W3, false, ov);
     const u0 = buildVariant(ARCHER_UP_0, false, ov);
+    const u1 = buildVariant(ARCHER_UP_1, false, ov);
+    const uw1 = buildVariant(ARCHER_UP_W1, false, ov);
+    const uw3 = buildVariant(ARCHER_UP_W3, false, ov);
     const s0 = buildVariant(ARCHER_SIDE_0, false, ov);
+    const s1 = buildVariant(ARCHER_SIDE_1, false, ov);
+    const sw1 = buildVariant(ARCHER_SIDE_W1, false, ov);
+    const sw3 = buildVariant(ARCHER_SIDE_W3, false, ov);
     const s0f = buildVariant(ARCHER_SIDE_0, true, ov);
+    const s1f = buildVariant(ARCHER_SIDE_1, true, ov);
+    const sw1f = buildVariant(ARCHER_SIDE_W1, true, ov);
+    const sw3f = buildVariant(ARCHER_SIDE_W3, true, ov);
     return {
-      down: [d0, d1, d0, d1],
-      up: [u0, u0, u0, u0],
-      side: [s0, s0, s0, s0],
-      sideFlip: [s0f, s0f, s0f, s0f],
+      down: [d0, dw1, d0, dw3],
+      up: [u0, uw1, u0, uw3],
+      side: [s0, sw1, s0, sw3],
+      sideFlip: [s0f, sw1f, s0f, sw3f],
       downIdle: [d0, d1],
-      upIdle: [u0, u0],
-      sideIdle: [s0, s0],
-      sideIdleFlip: [s0f, s0f],
+      upIdle: [u0, u1],
+      sideIdle: [s0, s1],
+      sideIdleFlip: [s0f, s1f],
     };
   }
 

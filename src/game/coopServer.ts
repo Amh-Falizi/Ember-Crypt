@@ -16,7 +16,6 @@ import {
   buildMeleeSlashSchedule,
   buildWavePlan,
   ChamberDoorDef,
-  clampEntityToRoom,
   CLASS_DEFS,
   ClassId,
   computeDerivedCombat,
@@ -35,8 +34,10 @@ import {
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  getShapeBlockedRects,
   isChamberClearWave,
   isPointInLavaPool,
+  isPointInSolidRock,
   isPointInSlashArc,
   isSpikePhaseDangerous,
   LAVA_TELEGRAPH_SECONDS,
@@ -44,6 +45,7 @@ import {
   normalizeVector,
   oppositeDoorSide,
   pickRandomBossKind,
+  pickShapeEnemySpawnPoint,
   PillarDef,
   PlayerStats,
   ProjectileStyle,
@@ -474,7 +476,8 @@ export class CoopRoom {
       waveNum,
       playerPositions.length > 0 ? playerPositions : SPAWN_OFFSETS.slice(0, 2),
       Math.random,
-      this.getExtraBlockedLayoutRects()
+      this.getExtraBlockedLayoutRects(),
+      this.roomShape
     );
 
     this.pillars = layout.pillars;
@@ -557,7 +560,20 @@ export class CoopRoom {
   }
 
   private getSolidObstacles(): Rect[] {
-    const obs: Rect[] = [...this.carvedWalls, ...this.pillars];
+    const obs: Rect[] = [...getShapeBlockedRects(this.roomShape, 'ground'), ...this.pillars];
+    for (const sb of this.shiftBlocks) {
+      if (sb.phase === 'solid') {
+        obs.push({ x: sb.x, y: sb.y, w: sb.w, h: sb.h });
+      }
+    }
+    for (const prop of this.props) {
+      obs.push({ x: prop.x, y: prop.y, w: prop.w, h: prop.h });
+    }
+    return obs;
+  }
+
+  private getFlyingObstacles(): Rect[] {
+    const obs: Rect[] = [...getShapeBlockedRects(this.roomShape, 'flying'), ...this.pillars];
     for (const sb of this.shiftBlocks) {
       if (sb.phase === 'solid') {
         obs.push({ x: sb.x, y: sb.y, w: sb.w, h: sb.h });
@@ -816,31 +832,24 @@ export class CoopRoom {
     let sy = customY ?? 48;
 
     if (customX === undefined || customY === undefined) {
-      for (let attempt = 0; attempt < 16; attempt++) {
-        const edge = Math.floor(Math.random() * 4);
-        if (edge === 0) {
-          sx = ROOM_LEFT + 22 + Math.random() * (ROOM_RIGHT - ROOM_LEFT - 44);
-          sy = ROOM_TOP + 12;
-        } else if (edge === 1) {
-          sx = ROOM_LEFT + 22 + Math.random() * (ROOM_RIGHT - ROOM_LEFT - 44);
-          sy = ROOM_BOTTOM - 14;
-        } else if (edge === 2) {
-          sx = ROOM_LEFT + 14;
-          sy = ROOM_TOP + 20 + Math.random() * (ROOM_BOTTOM - ROOM_TOP - 40);
-        } else {
-          sx = ROOM_RIGHT - 14;
-          sy = ROOM_TOP + 20 + Math.random() * (ROOM_BOTTOM - ROOM_TOP - 40);
-        }
-        const near = this.getNearestLivingPlayer(sx, sy);
-        if (!near || Math.hypot(sx - near.x, sy - near.y) > 64) break;
-      }
       if (kind === 'boss') {
-        sx = 160;
-        sy = 48;
+        const ca = ROOM_SHAPE_DEFS[this.roomShape].centerAnchor;
+        sx = ca.x;
+        sy = Math.max(ROOM_TOP + 18, ca.y - 36);
+      } else {
+        const livingPos = this.getLivingPlayers().map((lp) => ({ x: lp.x, y: lp.y }));
+        const pt = pickShapeEnemySpawnPoint(
+          this.roomShape,
+          kind,
+          livingPos.length > 0 ? livingPos : SPAWN_OFFSETS.slice(0, 2)
+        );
+        sx = pt.x;
+        sy = pt.y;
       }
     }
 
-    const pos = resolveWorldObstacles(sx, sy, stats.radius, this.getSolidObstacles());
+    const spawnObstacles = kind === 'bat' ? this.getFlyingObstacles() : this.getSolidObstacles();
+    const pos = resolveWorldObstacles(sx, sy, stats.radius, spawnObstacles);
     this.enemies.push({
       id: this.nextId++,
       kind,
@@ -1317,7 +1326,9 @@ export class CoopRoom {
         this.pillars,
         this.spikes,
         this.props,
-        this.lava
+        this.lava,
+        Math.random,
+        this.roomShape
       );
       if (spot) {
         this.lava.push({
@@ -1403,6 +1414,7 @@ export class CoopRoom {
 
   private updateEnemies(dt: number): void {
     const obstacles = this.getSolidObstacles();
+    const flyingObstacles = this.getFlyingObstacles();
     let attackTokens = this.enemies.filter(
       (e) => e.dyingTimer <= 0 && (e.state === 'telegraph' || e.state === 'attack')
     ).length;
@@ -1590,7 +1602,9 @@ export class CoopRoom {
                   this.pillars,
                   this.spikes,
                   this.props,
-                  this.lava
+                  this.lava,
+                  Math.random,
+                  this.roomShape
                 );
                 if (spot) {
                   this.lava.push({
@@ -1770,7 +1784,12 @@ export class CoopRoom {
       e.knockX *= Math.pow(0.002, dt);
       e.knockY *= Math.pow(0.002, dt);
 
-      const resolved = resolveWorldObstacles(e.x + moveX * dt, e.y + moveY * dt, e.radius, obstacles);
+      const resolved = resolveWorldObstacles(
+        e.x + moveX * dt,
+        e.y + moveY * dt,
+        e.radius,
+        e.kind === 'bat' ? flyingObstacles : obstacles
+      );
       e.x = resolved.x;
       e.y = resolved.y;
 
@@ -1826,6 +1845,11 @@ export class CoopRoom {
         pr.y < ROOM_TOP ||
         pr.y > ROOM_BOTTOM
       ) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      if (isPointInSolidRock(this.roomShape, pr.x, pr.y)) {
         this.projectiles.splice(i, 1);
         continue;
       }
@@ -1980,7 +2004,12 @@ export class CoopRoom {
 
       pk.vx *= Math.pow(0.03, dt);
       pk.vy *= Math.pow(0.03, dt);
-      const clamped = clampEntityToRoom(pk.x + pk.vx * dt, pk.y + pk.vy * dt, 4);
+      const clamped = resolveWorldObstacles(
+        pk.x + pk.vx * dt,
+        pk.y + pk.vy * dt,
+        4,
+        getShapeBlockedRects(this.roomShape, 'ground')
+      );
       pk.x = clamped.x;
       pk.y = clamped.y;
     }
