@@ -1,0 +1,341 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  GameOverModal,
+  PauseModal,
+  TitleOverlay,
+  UpgradeModal,
+} from './components/GameModals';
+import {
+  PixelCoin,
+  PixelCrtIcon,
+  PixelHeart,
+  PixelPauseIcon,
+  PixelSoundIcon,
+} from './components/PixelIcons';
+import { TouchControls } from './components/TouchControls';
+import { EmberCryptEngine, HudSnapshot } from './game/engine';
+import { loadRecords } from './game/rules';
+
+const INITIAL_RECORDS = loadRecords();
+
+const INITIAL_HUD: HudSnapshot = {
+  mode: 'title',
+  hp: 8,
+  maxHp: 8,
+  xp: 0,
+  xpToNext: 45,
+  level: 1,
+  wave: 1,
+  enemiesRemaining: 0,
+  coins: 0,
+  kills: 0,
+  score: 0,
+  highScore: INITIAL_RECORDS.highScore,
+  bestWave: INITIAL_RECORDS.bestWave,
+  muted: INITIAL_RECORDS.muted,
+  crt: INITIAL_RECORDS.crt,
+  isBossWave: false,
+  bossName: 'CRYPT KNIGHT',
+  bossHp: 0,
+  bossMaxHp: 0,
+  dashReadyRatio: 1,
+  upgradeChoices: [],
+  selectedUpgradeIndex: 0,
+  activeUpgrades: {},
+  endReason: null,
+};
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<EmberCryptEngine | null>(null);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const engine = new EmberCryptEngine(canvas, (snapshot) => {
+      setHud(snapshot);
+    });
+    engineRef.current = engine;
+    engine.start();
+
+    // Support ?autostart=1 to jump directly into active gameplay
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      engine.startNewRun();
+    }
+
+    return () => {
+      engine.destroy();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const totalHearts = Math.ceil(hud.maxHp / 2);
+  const xpPercent =
+    hud.xpToNext > 0 ? Math.min(100, Math.round((hud.xp / hud.xpToNext) * 100)) : 0;
+  const bossPercent =
+    hud.bossMaxHp > 0
+      ? Math.max(0, Math.min(100, Math.round((hud.bossHp / hud.bossMaxHp) * 100)))
+      : 0;
+
+  return (
+    <main className="relative w-screen h-screen overflow-hidden bg-[#0d0814] flex items-center justify-center font-pixel">
+      {/* Crisp 16:9 scaled pixel viewport */}
+      <div className="relative w-full h-full flex items-center justify-center">
+        <div
+          className="relative aspect-video w-full max-w-[min(100vw,calc(100vh*16/9))] max-h-[min(100vh,calc(100vw*9/16))] shadow-[0_0_0_3px_#1c1428,0_0_60px_rgba(13,8,20,0.95)]"
+          data-testid="game-viewport"
+        >
+          {/* Isolated 320x180 internal pixel-art canvas */}
+          <canvas
+            ref={canvasRef}
+            width={320}
+            height={180}
+            data-testid="game-canvas"
+            className="pixel-canvas block w-full h-full bg-[#0d0814]"
+            aria-label="Ember Crypt game arena"
+          />
+
+          {/* Optional CRT scanline overlay */}
+          {hud.crt && (
+            <div
+              className="crt-scanlines pointer-events-none absolute inset-0"
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Active Gameplay Perimeter HUD (leaves central playfield >=85% clear) */}
+          {hud.mode === 'playing' && (
+            <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-2 sm:p-3.5">
+              {/* Top Perimeter Strip */}
+              <div className="flex items-start justify-between gap-2">
+                {/* Top-Left: Hearts + XP Bar */}
+                <div className="flex flex-col gap-1.5 bg-[#0d0814]/88 px-2 py-1.5 shadow-[0_0_0_2px_#2e223d]">
+                  <div
+                    className="flex items-center gap-0.5 sm:gap-1"
+                    aria-label={`Health ${hud.hp} of ${hud.maxHp}`}
+                  >
+                    {Array.from({ length: totalHearts }).map((_, idx) => {
+                      const val = hud.hp - idx * 2;
+                      const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
+                      return (
+                        <PixelHeart
+                          key={idx}
+                          state={state}
+                          className="w-3.5 h-3.5 sm:w-5 sm:h-5"
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Segmented XP Bar */}
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[7px] sm:text-[9px] text-[#38b6d6] pixel-text-shadow tabular-nums">
+                      LV{hud.level}
+                    </span>
+                    <div className="w-20 sm:w-28 h-2 bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]">
+                      <div
+                        className="h-full bg-[#38b6d6] transition-[width] duration-150"
+                        style={{ width: `${xpPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Top-Center: Wave & Coins */}
+                <div className="flex items-center gap-3 sm:gap-5 bg-[#0d0814]/88 px-2.5 py-1.5 shadow-[0_0_0_2px_#2e223d] tabular-nums">
+                  <div className="flex flex-col items-center">
+                    <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">WAVE</span>
+                    <span
+                      className="text-[10px] sm:text-xs text-[#f7cf4f] pixel-text-shadow"
+                      data-testid="hud-wave"
+                    >
+                      {hud.wave}
+                    </span>
+                  </div>
+                  <div className="w-px h-5 bg-[#2e223d]" aria-hidden="true" />
+                  <div className="flex items-center gap-1">
+                    <PixelCoin className="w-3 h-3 sm:w-4 sm:h-4" />
+                    <span
+                      className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
+                      data-testid="hud-coins"
+                    >
+                      {hud.coins}
+                    </span>
+                  </div>
+                  <div className="hidden sm:flex flex-col items-center pl-1 border-l border-[#2e223d]">
+                    <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">SCORE</span>
+                    <span
+                      className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
+                      data-testid="hud-score"
+                    >
+                      {hud.score}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Top-Right: Square Utility Buttons */}
+                <div className="flex items-center gap-1.5 pointer-events-auto">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={hud.crt ? 'Disable CRT scanlines' : 'Enable CRT scanlines'}
+                    title="CRT Scanlines"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.toggleCrt();
+                    }}
+                    className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+                  >
+                    <PixelCrtIcon active={hud.crt} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={hud.muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+                    title="Mute [M]"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.toggleMute();
+                    }}
+                    className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+                  >
+                    <PixelSoundIcon muted={hud.muted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label="Pause game (P or Escape)"
+                    title="Pause [P / Esc]"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.togglePause();
+                    }}
+                    className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+                  >
+                    <PixelPauseIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Bottom Perimeter: Boss Health Bar (only when Boss is alive) + Dash readiness */}
+              <div className="flex items-end justify-between gap-3">
+                <div className="hidden sm:flex items-center gap-1.5 bg-[#0d0814]/65 px-2 py-1 shadow-[0_0_0_1px_#2e223d]">
+                  <span className="text-[7px] text-[#9ea2b8]">DASH</span>
+                  <div className="w-14 h-1.5 bg-[#1c1428]">
+                    <div
+                      className="h-full transition-[width] duration-75"
+                      style={{
+                        width: `${Math.round(hud.dashReadyRatio * 100)}%`,
+                        backgroundColor: hud.dashReadyRatio >= 0.99 ? '#f7cf4f' : '#8d48c4',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {hud.bossMaxHp > 0 && hud.bossHp > 0 && (
+                  <div
+                    className="flex-1 max-w-md mx-auto bg-[#0d0814]/82 px-3 py-1.5 shadow-[0_0_0_2px_#f7cf4f]"
+                    data-testid="boss-bar"
+                  >
+                    <div className="flex items-center justify-between text-[7px] sm:text-[8px] mb-1">
+                      <span className="text-[#f7cf4f]">{hud.bossName}</span>
+                      <span className="text-[#f4eedc] tabular-nums">
+                        {hud.bossHp}/{hud.bossMaxHp}
+                      </span>
+                    </div>
+                    <div className="w-full h-2.5 bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]">
+                      <div
+                        className="h-full bg-[#c92a3e] transition-[width] duration-100"
+                        style={{ width: `${bossPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="hidden sm:flex items-center gap-2 text-[7px] text-[#9ea2b8] pixel-text-shadow tabular-nums">
+                  <span>FOES {hud.enemiesRemaining}</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Screens & Modals */}
+          {hud.mode === 'title' && (
+            <TitleOverlay
+              hud={hud}
+              onStart={() => engineRef.current?.startNewRun()}
+            />
+          )}
+
+          {hud.mode === 'upgrade' && (
+            <UpgradeModal
+              hud={hud}
+              onSelect={(idx) => engineRef.current?.chooseUpgrade(idx)}
+              onHover={(idx) => engineRef.current?.selectUpgradeIndex(idx)}
+            />
+          )}
+
+          {hud.mode === 'paused' && (
+            <PauseModal
+              onResume={() => engineRef.current?.togglePause()}
+              onRestart={() => engineRef.current?.startNewRun()}
+              onTitle={() => engineRef.current?.returnToTitle()}
+            />
+          )}
+
+          {hud.mode === 'gameover' && (
+            <GameOverModal
+              hud={hud}
+              onRestart={() => engineRef.current?.startNewRun()}
+              onTitle={() => engineRef.current?.returnToTitle()}
+            />
+          )}
+
+          {/* Subtle top-right CRT/Mute buttons on Title screen too */}
+          {hud.mode === 'title' && (
+            <div className="absolute top-2 right-2 sm:top-3.5 sm:right-3.5 flex items-center gap-1.5 pointer-events-auto z-20">
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={hud.crt ? 'Disable CRT scanlines' : 'Enable CRT scanlines'}
+                title="CRT Scanlines"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  engineRef.current?.toggleCrt();
+                }}
+                className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+              >
+                <PixelCrtIcon active={hud.crt} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={hud.muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
+                title="Mute [M]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  engineRef.current?.toggleMute();
+                }}
+                className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+              >
+                <PixelSoundIcon muted={hud.muted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile-only on-screen touch controls during active play */}
+      {hud.mode === 'playing' && (
+        <TouchControls
+          onMove={(dx, dy) => engineRef.current?.setVirtualMove(dx, dy)}
+          onAttack={() => engineRef.current?.triggerVirtualAttack()}
+          onDash={() => engineRef.current?.triggerVirtualDash()}
+        />
+      )}
+    </main>
+  );
+}

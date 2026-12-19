@@ -1,0 +1,2492 @@
+import { RetroAudio } from './audio';
+import { PALETTE_HEX } from './palette';
+import {
+  addXp,
+  applyUpgrade,
+  ARENA_PILLARS,
+  ARENA_SPIKES,
+  buildWavePlan,
+  clampEntityToRoom,
+  computeDerivedCombat,
+  createInitialStats,
+  EnemyKind,
+  GAME_H,
+  GAME_W,
+  GameMode,
+  getEnemyBaseStats,
+  isPointInSlashArc,
+  isSpikePhaseDangerous,
+  loadRecords,
+  normalizeVector,
+  PlayerStats,
+  Rect,
+  resolveWorldObstacles,
+  rollUpgradeChoices,
+  ROOM_BOTTOM,
+  ROOM_LEFT,
+  ROOM_RIGHT,
+  ROOM_TOP,
+  saveRecords,
+  shouldSlimeSplit,
+  TILE,
+  UpgradeDef,
+  UpgradeId,
+} from './rules';
+import { getSpriteBank, SpriteBank, SpriteVariant } from './sprites';
+
+// Crisp 3x5 bitmap glyphs rendered directly onto the 320x180 pixel canvas
+const MINI_FONT: Record<string, string[]> = {
+  '0': ['111', '101', '101', '101', '111'],
+  '1': ['010', '110', '010', '010', '111'],
+  '2': ['111', '001', '111', '100', '111'],
+  '3': ['111', '001', '111', '001', '111'],
+  '4': ['101', '101', '111', '001', '001'],
+  '5': ['111', '100', '111', '001', '111'],
+  '6': ['111', '100', '111', '101', '111'],
+  '7': ['111', '001', '010', '010', '010'],
+  '8': ['111', '101', '111', '101', '111'],
+  '9': ['111', '101', '111', '001', '111'],
+  '+': ['000', '010', '111', '010', '000'],
+  '-': ['000', '000', '111', '000', '000'],
+  '!': ['010', '010', '010', '000', '010'],
+  ' ': ['000', '000', '000', '000', '000'],
+  A: ['010', '101', '111', '101', '101'],
+  B: ['110', '101', '110', '101', '110'],
+  C: ['111', '100', '100', '100', '111'],
+  D: ['110', '101', '101', '101', '110'],
+  E: ['111', '100', '110', '100', '111'],
+  F: ['111', '100', '110', '100', '100'],
+  G: ['111', '100', '101', '101', '111'],
+  H: ['101', '101', '111', '101', '101'],
+  I: ['111', '010', '010', '010', '111'],
+  K: ['101', '101', '110', '101', '101'],
+  L: ['100', '100', '100', '100', '111'],
+  M: ['101', '111', '111', '101', '101'],
+  N: ['111', '101', '101', '101', '101'],
+  O: ['111', '101', '101', '101', '111'],
+  P: ['111', '101', '111', '100', '100'],
+  R: ['110', '101', '110', '101', '101'],
+  S: ['111', '100', '111', '001', '111'],
+  T: ['111', '010', '010', '010', '010'],
+  U: ['101', '101', '101', '101', '111'],
+  V: ['101', '101', '101', '101', '010'],
+  W: ['101', '101', '111', '111', '101'],
+  X: ['101', '101', '010', '101', '101'],
+  Y: ['101', '101', '010', '010', '010'],
+};
+
+export interface HudSnapshot {
+  mode: GameMode;
+  hp: number;
+  maxHp: number;
+  xp: number;
+  xpToNext: number;
+  level: number;
+  wave: number;
+  enemiesRemaining: number;
+  coins: number;
+  kills: number;
+  score: number;
+  highScore: number;
+  bestWave: number;
+  muted: boolean;
+  crt: boolean;
+  isBossWave: boolean;
+  bossName: string;
+  bossHp: number;
+  bossMaxHp: number;
+  dashReadyRatio: number;
+  upgradeChoices: UpgradeDef[];
+  selectedUpgradeIndex: number;
+  activeUpgrades: Partial<Record<UpgradeId, number>>;
+  endReason: 'defeat' | null;
+}
+
+interface EnemyEntity {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  xp: number;
+  coins: number;
+  score: number;
+  damage: number;
+  flashTimer: number;
+  knockX: number;
+  knockY: number;
+  state: 'idle' | 'telegraph' | 'attack' | 'recover';
+  stateTimer: number;
+  cooldown: number;
+  hopPhase: number;
+  aimX: number;
+  aimY: number;
+  facingLeft: boolean;
+  dyingTimer: number;
+  slashHitIds: number;
+}
+
+interface PropEntity {
+  id: number;
+  kind: 'crate' | 'pot';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hp: number;
+  flashTimer: number;
+}
+
+interface ProjectileEntity {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  damage: number;
+  angle: number;
+}
+
+interface PickupEntity {
+  kind: 'coin' | 'xp' | 'heart';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  value: number;
+  life: number;
+  phase: number;
+}
+
+interface SlashArcEffect {
+  id: number;
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  timer: number;
+  duration: number;
+  color: string;
+}
+
+interface ShockwaveEffect {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  duration: number;
+  hitPlayer: boolean;
+}
+
+interface Afterimage {
+  x: number;
+  y: number;
+  facing: 'down' | 'up' | 'left' | 'right';
+  life: number;
+  maxLife: number;
+}
+
+interface FlamePatch {
+  x: number;
+  y: number;
+  life: number;
+  tickTimer: number;
+  damage: number;
+}
+
+interface LightningBolt {
+  points: { x: number; y: number }[];
+  life: number;
+}
+
+interface Particle {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+  gravity: number;
+}
+
+interface FloatingText {
+  active: boolean;
+  text: string;
+  x: number;
+  y: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+const TORCH_POSITIONS = [
+  { x: 46, y: 12 },
+  { x: 102, y: 12 },
+  { x: 218, y: 12 },
+  { x: 274, y: 12 },
+  { x: 16, y: 80 },
+  { x: 304, y: 80 },
+];
+
+const PARTICLE_POOL_SIZE = 180;
+const FLOAT_TEXT_POOL_SIZE = 32;
+
+const CRATE_SLOTS: readonly { x: number; y: number; kind: 'crate' | 'pot' }[] = [
+  { x: 24, y: 38, kind: 'crate' },
+  { x: 280, y: 38, kind: 'pot' },
+  { x: 24, y: 138, kind: 'pot' },
+  { x: 280, y: 138, kind: 'crate' },
+  { x: 152, y: 36, kind: 'pot' },
+  { x: 152, y: 140, kind: 'crate' },
+];
+
+export class EmberCryptEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private sprites: SpriteBank;
+  private roomBg: HTMLCanvasElement;
+  private audio: RetroAudio;
+  private onHudUpdate: (snapshot: HudSnapshot) => void;
+
+  private rafId: number | null = null;
+  private lastTimestamp = 0;
+  private elapsedTime = 0;
+  private hudEmitTimer = 0;
+
+  private mode: GameMode = 'title';
+  private stats: PlayerStats = createInitialStats();
+  private highScore = 0;
+  private bestWave = 0;
+  private crt = true;
+
+  private wave = 1;
+  private waveBannerTimer = 0;
+  private waveBannerText = '';
+  private waveClearDelay = 0;
+  private pendingSpawns: EnemyKind[] = [];
+  private spawnTimer = 0;
+  private hpScale = 1;
+  private speedScale = 1;
+  private isBossWave = false;
+
+  private hitstopTimer = 0;
+  private shakeTrauma = 0;
+  private endBeatTimer = 0;
+  private endReason: 'defeat' | null = null;
+
+  private nextId = 1;
+  private attackTokenCount = 0;
+
+  // Player state
+  private px = 160;
+  private py = 96;
+  private pRadius = 5;
+  private facing: 'down' | 'up' | 'left' | 'right' = 'down';
+  private facingAngle = Math.PI / 2;
+  private walkDist = 0;
+  private pFlashTimer = 0;
+  private invulnTimer = 0;
+  private knockX = 0;
+  private knockY = 0;
+  private slashCooldown = 0;
+  private slashBuffer = 0;
+  private dashCooldown = 0;
+  private dashBuffer = 0;
+  private dashTimer = 0;
+  private dashDirX = 0;
+  private dashDirY = 0;
+  private dashTrailTimer = 0;
+  private flameDropTimer = 0;
+  private vampKillCounter = 0;
+  private squashX = 1;
+  private squashY = 1;
+
+  // Entities
+  private enemies: EnemyEntity[] = [];
+  private props: PropEntity[] = [];
+  private projectiles: ProjectileEntity[] = [];
+  private pickups: PickupEntity[] = [];
+  private slashes: SlashArcEffect[] = [];
+  private shockwaves: ShockwaveEffect[] = [];
+  private afterimages: Afterimage[] = [];
+  private flames: FlamePatch[] = [];
+  private bolts: LightningBolt[] = [];
+  private particles: Particle[] = [];
+  private floatTexts: FloatingText[] = [];
+  private ambientEmbers: { x: number; y: number; vx: number; vy: number; life: number }[] = [];
+
+  // Traps
+  private spikeOffsets = [0, 1.05, 2.1, 3.15];
+  private trapSoundTriggered = [false, false, false, false];
+
+  // Upgrade modal state
+  private upgradeChoices: UpgradeDef[] = [];
+  private selectedUpgradeIndex = 0;
+
+  // Input state
+  private keysHeld = new Set<string>();
+  private virtualMoveX = 0;
+  private virtualMoveY = 0;
+
+  // Title attract-mode decorative slimes
+  private titleSlimes = [
+    { x: 96, y: 104, phase: 0 },
+    { x: 224, y: 98, phase: 2.1 },
+    { x: 196, y: 132, phase: 4.0 },
+  ];
+
+  // Cached DOM body dataset mirror
+  private lastBodyState = '';
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    onHudUpdate: (snapshot: HudSnapshot) => void
+  ) {
+    this.canvas = canvas;
+    this.canvas.width = GAME_W;
+    this.canvas.height = GAME_H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not initialize 2D canvas context');
+    }
+    this.ctx = ctx;
+    this.ctx.imageSmoothingEnabled = false;
+
+    this.onHudUpdate = onHudUpdate;
+    this.sprites = getSpriteBank();
+
+    const records = loadRecords();
+    this.highScore = records.highScore;
+    this.bestWave = records.bestWave;
+    this.crt = records.crt;
+    this.audio = new RetroAudio(records.muted);
+
+    this.roomBg = this.buildRoomBackground();
+    this.initPools();
+    this.initAmbientEmbers();
+    this.spawnProps();
+
+    this.syncBodyState();
+    this.attachEvents();
+    this.emitHud();
+  }
+
+  private initPools(): void {
+    this.particles = Array.from({ length: PARTICLE_POOL_SIZE }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      life: 0,
+      maxLife: 0.3,
+      size: 1,
+      color: PALETTE_HEX.bone,
+      gravity: 0,
+    }));
+
+    this.floatTexts = Array.from({ length: FLOAT_TEXT_POOL_SIZE }, () => ({
+      active: false,
+      text: '',
+      x: 0,
+      y: 0,
+      vy: -22,
+      life: 0,
+      maxLife: 0.5,
+      color: PALETTE_HEX.bone,
+    }));
+  }
+
+  private initAmbientEmbers(): void {
+    this.ambientEmbers = [];
+    for (let i = 0; i < 18; i++) {
+      this.ambientEmbers.push({
+        x: Math.random() * GAME_W,
+        y: Math.random() * GAME_H,
+        vx: (Math.random() - 0.5) * 6,
+        vy: -5 - Math.random() * 8,
+        life: Math.random() * 4,
+      });
+    }
+  }
+
+  private buildRoomBackground(): HTMLCanvasElement {
+    const off = document.createElement('canvas');
+    off.width = GAME_W;
+    off.height = GAME_H;
+    const c = off.getContext('2d')!;
+    c.imageSmoothingEnabled = false;
+
+    c.fillStyle = PALETTE_HEX.ink;
+    c.fillRect(0, 0, GAME_W, GAME_H);
+
+    // Draw floor across 18x8 playable interior
+    for (let row = 0; row < 8; row++) {
+      for (let col = 0; col < 18; col++) {
+        const tx = ROOM_LEFT + col * TILE;
+        const ty = ROOM_TOP + row * TILE;
+        const hash = (row * 31 + col * 17) % 19;
+        let tileIdx = 0;
+        if (hash === 3 || hash === 11) tileIdx = 1;
+        else if (hash === 7) tileIdx = 2;
+        else if (hash === 15) tileIdx = 3;
+        c.drawImage(this.sprites.floors[tileIdx], tx, ty);
+      }
+    }
+
+    // Top stone walls (2 rows: y=0 and y=16)
+    for (let col = 0; col < 20; col++) {
+      c.drawImage(this.sprites.wallTop, col * TILE, 0);
+      c.drawImage(this.sprites.wallFront, col * TILE, TILE);
+    }
+
+    // Bottom wall strip (y=160..180)
+    for (let col = 0; col < 20; col++) {
+      c.drawImage(this.sprites.wallBrick, col * TILE, ROOM_BOTTOM);
+      c.drawImage(this.sprites.wallTop, col * TILE, ROOM_BOTTOM + 4);
+    }
+
+    // Side walls
+    for (let row = 2; row < 10; row++) {
+      c.drawImage(this.sprites.wallBrick, 0, row * TILE);
+      c.drawImage(this.sprites.wallBrick, ROOM_RIGHT, row * TILE);
+    }
+
+    // Ornate pixel-art crimson crypt rug in center of floor
+    c.fillStyle = PALETTE_HEX.cryptDark;
+    c.fillRect(136, 72, 48, 48);
+    c.fillStyle = 'rgba(201, 42, 62, 0.24)';
+    c.fillRect(138, 74, 44, 44);
+    c.fillStyle = 'rgba(13, 8, 20, 0.35)';
+    c.fillRect(142, 78, 36, 36);
+    c.fillStyle = 'rgba(201, 42, 62, 0.28)';
+    c.fillRect(144, 80, 32, 32);
+    // Gold woven rune diamond + corner studs
+    c.fillStyle = 'rgba(247, 207, 79, 0.26)';
+    c.fillRect(139, 75, 2, 2);
+    c.fillRect(179, 75, 2, 2);
+    c.fillRect(139, 115, 2, 2);
+    c.fillRect(179, 115, 2, 2);
+    c.fillRect(158, 88, 4, 16);
+    c.fillRect(152, 94, 16, 4);
+    c.fillStyle = 'rgba(232, 106, 36, 0.38)';
+    c.fillRect(158, 94, 4, 4);
+
+    // Pillars shadow ground contact
+    for (const pillar of ARENA_PILLARS) {
+      c.fillStyle = 'rgba(13, 8, 20, 0.48)';
+      c.fillRect(pillar.x - 1, pillar.y + pillar.h - 2, pillar.w + 2, 5);
+    }
+
+    // Crisp inner wall drop shadow along north edge
+    c.fillStyle = 'rgba(13, 8, 20, 0.45)';
+    c.fillRect(ROOM_LEFT, ROOM_TOP, ROOM_RIGHT - ROOM_LEFT, 4);
+    c.fillStyle = 'rgba(13, 8, 20, 0.25)';
+    c.fillRect(ROOM_LEFT, ROOM_TOP + 4, ROOM_RIGHT - ROOM_LEFT, 3);
+
+    return off;
+  }
+
+  public start(): void {
+    if (this.rafId !== null) return;
+    this.lastTimestamp = performance.now();
+    const loop = (now: number) => {
+      const rawDt = (now - this.lastTimestamp) / 1000;
+      this.lastTimestamp = now;
+      const dt = Math.min(Math.max(rawDt, 0), 0.05);
+
+      this.update(dt);
+      this.render();
+
+      this.rafId = window.requestAnimationFrame(loop);
+    };
+    this.rafId = window.requestAnimationFrame(loop);
+  }
+
+  public destroy(): void {
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.detachEvents();
+    this.audio.dispose();
+  }
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    const code = e.code;
+    const key = e.key.toLowerCase();
+
+    if (
+      [
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowLeft',
+        'ArrowRight',
+        'Space',
+      ].includes(code)
+    ) {
+      e.preventDefault();
+    }
+
+    if (e.repeat) return;
+
+    // Global mute toggle
+    if (key === 'm') {
+      this.toggleMute();
+      return;
+    }
+
+    if (this.mode === 'title') {
+      if (code === 'Enter' || code === 'Space') {
+        this.startNewRun();
+      }
+      return;
+    }
+
+    if (this.mode === 'gameover') {
+      if (this.endBeatTimer <= 0 && (code === 'Enter' || code === 'Space')) {
+        this.startNewRun();
+      }
+      return;
+    }
+
+    if (this.mode === 'upgrade') {
+      if (key === '1') {
+        this.chooseUpgrade(0);
+        return;
+      }
+      if (key === '2') {
+        this.chooseUpgrade(1);
+        return;
+      }
+      if (key === '3') {
+        this.chooseUpgrade(2);
+        return;
+      }
+      if (code === 'ArrowLeft' || key === 'a') {
+        this.selectedUpgradeIndex =
+          (this.selectedUpgradeIndex + this.upgradeChoices.length - 1) %
+          Math.max(1, this.upgradeChoices.length);
+        this.audio.sfxMenuClick();
+        this.emitHud();
+        return;
+      }
+      if (code === 'ArrowRight' || key === 'd') {
+        this.selectedUpgradeIndex =
+          (this.selectedUpgradeIndex + 1) % Math.max(1, this.upgradeChoices.length);
+        this.audio.sfxMenuClick();
+        this.emitHud();
+        return;
+      }
+      if (code === 'Enter' || code === 'Space') {
+        this.chooseUpgrade(this.selectedUpgradeIndex);
+        return;
+      }
+      return;
+    }
+
+    if (this.mode === 'paused') {
+      if (code === 'Escape' || key === 'p' || code === 'Enter' || code === 'Space') {
+        this.togglePause();
+      } else if (key === 'r') {
+        this.startNewRun();
+      }
+      return;
+    }
+
+    // Active play controls
+    if (code === 'Escape' || key === 'p') {
+      this.togglePause();
+      return;
+    }
+
+    if (key === 'r') {
+      this.startNewRun();
+      return;
+    }
+
+    this.keysHeld.add(code);
+
+    if (code === 'Space' || key === 'z' || key === 'j') {
+      this.audio.unlock();
+      this.slashBuffer = 0.14;
+    }
+
+    if (
+      code === 'ShiftLeft' ||
+      code === 'ShiftRight' ||
+      key === 'x' ||
+      key === 'k'
+    ) {
+      this.audio.unlock();
+      this.dashBuffer = 0.14;
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keysHeld.delete(e.code);
+  };
+
+  private handleBlur = (): void => {
+    this.keysHeld.clear();
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.keysHeld.clear();
+      this.virtualMoveX = 0;
+      this.virtualMoveY = 0;
+    }
+  };
+
+  private attachEvents(): void {
+    window.addEventListener('keydown', this.handleKeyDown, { passive: false });
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  private detachEvents(): void {
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  // Public UI / Touch controls API
+  public startNewRun(): void {
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.audio.setMusicPlaying(true);
+
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+
+    this.keysHeld.clear();
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+
+    this.stats = createInitialStats();
+    this.wave = 1;
+    this.endReason = null;
+    this.endBeatTimer = 0;
+    this.hitstopTimer = 0;
+    this.shakeTrauma = 0;
+    this.vampKillCounter = 0;
+    this.upgradeChoices = [];
+    this.selectedUpgradeIndex = 0;
+
+    this.px = 160;
+    this.py = 96;
+    this.facing = 'down';
+    this.facingAngle = Math.PI / 2;
+    this.walkDist = 0;
+    this.pFlashTimer = 0;
+    this.invulnTimer = 0.7;
+    this.knockX = 0;
+    this.knockY = 0;
+    this.slashCooldown = 0;
+    this.slashBuffer = 0;
+    this.dashCooldown = 0;
+    this.dashBuffer = 0;
+    this.dashTimer = 0;
+    this.squashX = 1;
+    this.squashY = 1;
+
+    this.enemies = [];
+    this.projectiles = [];
+    this.pickups = [];
+    this.slashes = [];
+    this.shockwaves = [];
+    this.afterimages = [];
+    this.flames = [];
+    this.bolts = [];
+    this.clearPools();
+    this.spawnProps();
+
+    this.mode = 'playing';
+    this.beginWave(1);
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  public togglePause(): void {
+    if (this.mode === 'playing') {
+      this.mode = 'paused';
+      this.audio.setMusicPlaying(false);
+      this.audio.sfxMenuClick();
+      this.keysHeld.clear();
+      this.syncBodyState();
+      this.emitHud();
+    } else if (this.mode === 'paused') {
+      this.mode = 'playing';
+      this.audio.setMusicPlaying(true);
+      this.audio.sfxMenuClick();
+      this.syncBodyState();
+      this.emitHud();
+    }
+  }
+
+  public returnToTitle(): void {
+    this.mode = 'title';
+    this.audio.setMusicPlaying(false);
+    this.audio.sfxMenuClick();
+    this.keysHeld.clear();
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  public toggleMute(): void {
+    this.audio.unlock();
+    const muted = this.audio.toggleMute();
+    this.persistRecords();
+    if (!muted) {
+      this.audio.sfxMenuClick();
+    }
+    this.emitHud();
+  }
+
+  public toggleCrt(): void {
+    this.crt = !this.crt;
+    this.persistRecords();
+    this.emitHud();
+  }
+
+  public chooseUpgrade(index: number): void {
+    if (this.mode !== 'upgrade') return;
+    const picked = this.upgradeChoices[index];
+    if (!picked) return;
+    this.stats = applyUpgrade(this.stats, picked.id);
+    this.upgradeChoices = [];
+    this.selectedUpgradeIndex = 0;
+    this.mode = 'playing';
+    this.invulnTimer = Math.max(this.invulnTimer, 0.7);
+    this.audio.setMusicPlaying(true);
+    this.audio.sfxWaveStart();
+    this.spawnFloatText(picked.name, this.px, this.py - 12, picked.accent);
+    this.spawnBurst(this.px, this.py, 14, picked.accent, 60);
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  public selectUpgradeIndex(index: number): void {
+    if (this.mode !== 'upgrade') return;
+    this.selectedUpgradeIndex = Math.max(0, Math.min(this.upgradeChoices.length - 1, index));
+    this.emitHud();
+  }
+
+  public setVirtualMove(dx: number, dy: number): void {
+    this.virtualMoveX = dx;
+    this.virtualMoveY = dy;
+  }
+
+  public triggerVirtualAttack(): void {
+    if (this.mode !== 'playing') return;
+    this.audio.unlock();
+    this.slashBuffer = 0.14;
+  }
+
+  public triggerVirtualDash(): void {
+    if (this.mode !== 'playing') return;
+    this.audio.unlock();
+    this.dashBuffer = 0.14;
+  }
+
+  private persistRecords(): void {
+    saveRecords({
+      highScore: this.highScore,
+      bestWave: this.bestWave,
+      muted: this.audio.isMuted(),
+      crt: this.crt,
+    });
+  }
+
+  private syncBodyState(): void {
+    const mapped =
+      this.mode === 'upgrade' ? 'paused' : this.mode;
+    if (this.lastBodyState !== mapped) {
+      this.lastBodyState = mapped;
+      document.body.dataset.state = mapped;
+    }
+  }
+
+  private clearPools(): void {
+    for (const p of this.particles) p.active = false;
+    for (const f of this.floatTexts) f.active = false;
+  }
+
+  private spawnProps(): void {
+    this.props = CRATE_SLOTS.map((slot) => ({
+      id: this.nextId++,
+      kind: slot.kind,
+      x: slot.x,
+      y: slot.y,
+      w: 14,
+      h: 14,
+      hp: 2,
+      flashTimer: 0,
+    }));
+  }
+
+  private refreshSomeProps(): void {
+    for (const slot of CRATE_SLOTS) {
+      const occupied = this.props.some(
+        (p) => Math.abs(p.x - slot.x) < 10 && Math.abs(p.y - slot.y) < 10
+      );
+      if (!occupied && Math.random() < 0.55) {
+        const distPlayer = Math.hypot(this.px - slot.x, this.py - slot.y);
+        if (distPlayer > 28) {
+          this.props.push({
+            id: this.nextId++,
+            kind: slot.kind,
+            x: slot.x,
+            y: slot.y,
+            w: 14,
+            h: 14,
+            hp: 2,
+            flashTimer: 0,
+          });
+        }
+      }
+    }
+  }
+
+  private beginWave(waveNum: number): void {
+    const plan = buildWavePlan(waveNum);
+    this.wave = plan.wave;
+    this.isBossWave = plan.isBossWave;
+    this.pendingSpawns = [...plan.spawns];
+    this.hpScale = plan.hpScale;
+    this.speedScale = plan.speedScale;
+    this.spawnTimer = waveNum === 1 ? 0.85 : 0.3;
+    this.waveClearDelay = 0;
+
+    this.waveBannerText = plan.isBossWave ? 'BOSS WAVE' : `WAVE ${plan.wave}`;
+    this.waveBannerTimer = 1.6;
+    if (waveNum > 1) {
+      this.audio.sfxWaveStart();
+      this.refreshSomeProps();
+    }
+
+    if (this.wave > this.bestWave) {
+      this.bestWave = this.wave;
+      this.persistRecords();
+    }
+
+    this.emitHud();
+  }
+
+  private getSolidObstacles(): Rect[] {
+    const obs: Rect[] = [...ARENA_PILLARS];
+    for (const prop of this.props) {
+      obs.push({ x: prop.x, y: prop.y, w: prop.w, h: prop.h });
+    }
+    return obs;
+  }
+
+  private spawnEnemy(kind: EnemyKind, customX?: number, customY?: number): void {
+    const stats = getEnemyBaseStats(kind, this.hpScale, this.speedScale);
+    let sx = customX ?? 0;
+    let sy = customY ?? 0;
+
+    if (customX === undefined || customY === undefined) {
+      // Spawn along room perimeter away from player
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const edge = Math.floor(Math.random() * 4);
+        if (edge === 0) {
+          sx = ROOM_LEFT + 22 + Math.random() * (ROOM_RIGHT - ROOM_LEFT - 44);
+          sy = ROOM_TOP + 12;
+        } else if (edge === 1) {
+          sx = ROOM_LEFT + 22 + Math.random() * (ROOM_RIGHT - ROOM_LEFT - 44);
+          sy = ROOM_BOTTOM - 14;
+        } else if (edge === 2) {
+          sx = ROOM_LEFT + 14;
+          sy = ROOM_TOP + 20 + Math.random() * (ROOM_BOTTOM - ROOM_TOP - 40);
+        } else {
+          sx = ROOM_RIGHT - 14;
+          sy = ROOM_TOP + 20 + Math.random() * (ROOM_BOTTOM - ROOM_TOP - 40);
+        }
+        if (Math.hypot(sx - this.px, sy - this.py) > 64) break;
+      }
+      if (kind === 'boss') {
+        sx = 160;
+        sy = 48;
+      }
+    }
+
+    const pos = resolveWorldObstacles(sx, sy, stats.radius, this.getSolidObstacles());
+    this.enemies.push({
+      id: this.nextId++,
+      kind,
+      x: pos.x,
+      y: pos.y,
+      vx: 0,
+      vy: 0,
+      radius: stats.radius,
+      hp: stats.hp,
+      maxHp: stats.hp,
+      speed: stats.speed,
+      xp: stats.xp,
+      coins: stats.coins,
+      score: stats.score,
+      damage: stats.damage,
+      flashTimer: 0,
+      knockX: 0,
+      knockY: 0,
+      state: 'idle',
+      stateTimer: 0,
+      cooldown: 0.6 + Math.random() * 0.9,
+      hopPhase: Math.random() * Math.PI * 2,
+      aimX: this.px,
+      aimY: this.py,
+      facingLeft: false,
+      dyingTimer: 0,
+      slashHitIds: -1,
+    });
+
+    this.spawnBurst(
+      pos.x,
+      pos.y,
+      kind === 'boss' ? 20 : 8,
+      kind === 'boss' ? PALETTE_HEX.ember : PALETTE_HEX.violet,
+      42
+    );
+  }
+
+  private spawnBurst(
+    x: number,
+    y: number,
+    count: number,
+    color: string,
+    speed: number,
+    size = 1
+  ): void {
+    let spawned = 0;
+    for (let i = 0; i < this.particles.length && spawned < count; i++) {
+      const p = this.particles[i];
+      if (p.active) continue;
+      const angle = Math.random() * Math.PI * 2;
+      const mag = (0.35 + Math.random() * 0.75) * speed;
+      p.active = true;
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(angle) * mag;
+      p.vy = Math.sin(angle) * mag - 8;
+      p.maxLife = 0.22 + Math.random() * 0.24;
+      p.life = p.maxLife;
+      p.size = Math.random() < 0.35 ? size + 1 : size;
+      p.color = color;
+      p.gravity = 90;
+      spawned += 1;
+    }
+  }
+
+  private spawnDirectionalSparks(
+    x: number,
+    y: number,
+    dirAngle: number,
+    count: number,
+    color: string
+  ): void {
+    let spawned = 0;
+    for (let i = 0; i < this.particles.length && spawned < count; i++) {
+      const p = this.particles[i];
+      if (p.active) continue;
+      const spread = (Math.random() - 0.5) * 1.1;
+      const mag = 35 + Math.random() * 55;
+      p.active = true;
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(dirAngle + spread) * mag;
+      p.vy = Math.sin(dirAngle + spread) * mag;
+      p.maxLife = 0.16 + Math.random() * 0.18;
+      p.life = p.maxLife;
+      p.size = Math.random() < 0.3 ? 2 : 1;
+      p.color = color;
+      p.gravity = 45;
+      spawned += 1;
+    }
+  }
+
+  private spawnFloatText(text: string, x: number, y: number, color: string): void {
+    for (let i = 0; i < this.floatTexts.length; i++) {
+      const f = this.floatTexts[i];
+      if (f.active) continue;
+      f.active = true;
+      f.text = text.toUpperCase();
+      f.x = Math.round(x);
+      f.y = Math.round(y);
+      f.vy = -22;
+      f.maxLife = 0.55;
+      f.life = 0.55;
+      f.color = color;
+      return;
+    }
+  }
+
+  private update(dt: number): void {
+    this.elapsedTime += dt;
+
+    // Ambient embers always drift even on title/paused screens
+    for (const e of this.ambientEmbers) {
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+      e.life -= dt;
+      if (e.life <= 0 || e.y < 0) {
+        e.x = ROOM_LEFT + Math.random() * (ROOM_RIGHT - ROOM_LEFT);
+        e.y = ROOM_BOTTOM - Math.random() * 30;
+        e.vx = (Math.random() - 0.5) * 6;
+        e.vy = -6 - Math.random() * 9;
+        e.life = 2 + Math.random() * 3;
+      }
+    }
+
+    // Decay camera shake in real time
+    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.8);
+
+    if (this.mode === 'title') {
+      for (const s of this.titleSlimes) {
+        s.phase += dt * 3.2;
+      }
+      return;
+    }
+
+    if (this.mode === 'paused' || this.mode === 'upgrade') {
+      return;
+    }
+
+    if (this.mode === 'gameover') {
+      this.endBeatTimer = Math.max(0, this.endBeatTimer - dt);
+      this.updateParticles(dt);
+      return;
+    }
+
+    // Real-time flash timers continue during hit-stop
+    if (this.pFlashTimer > 0) this.pFlashTimer = Math.max(0, this.pFlashTimer - dt);
+    for (const e of this.enemies) {
+      if (e.flashTimer > 0) e.flashTimer = Math.max(0, e.flashTimer - dt);
+    }
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      return;
+    }
+
+    if (this.waveBannerTimer > 0) {
+      this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
+    }
+
+    this.updateWaveSpawns(dt);
+    this.updatePlayer(dt);
+    this.updateTraps(dt);
+    this.updateFlames(dt);
+    this.updateEnemies(dt);
+    this.updateProjectiles(dt);
+    this.updateShockwaves(dt);
+    this.updatePickups(dt);
+    this.updateEffects(dt);
+    this.updateParticles(dt);
+
+    // Emit throttled HUD snapshots (~10Hz) for smooth XP/boss/dash readouts
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= 0.09) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+  }
+
+  private updateWaveSpawns(dt: number): void {
+    if (this.pendingSpawns.length > 0) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0 && this.enemies.length < 10) {
+        const nextKind = this.pendingSpawns.shift()!;
+        this.spawnEnemy(nextKind);
+        this.spawnTimer = nextKind === 'boss' ? 1.1 : Math.max(0.45, 0.9 - this.wave * 0.04);
+      }
+      return;
+    }
+
+    const living = this.enemies.filter((e) => e.dyingTimer <= 0).length;
+    if (living === 0) {
+      this.waveClearDelay += dt;
+      if (this.waveClearDelay >= 1.15) {
+        this.beginWave(this.wave + 1);
+      }
+    }
+  }
+
+  private getInputVector(): { x: number; y: number } {
+    let dx = this.virtualMoveX;
+    let dy = this.virtualMoveY;
+    if (this.keysHeld.has('ArrowLeft') || this.keysHeld.has('KeyA')) dx -= 1;
+    if (this.keysHeld.has('ArrowRight') || this.keysHeld.has('KeyD')) dx += 1;
+    if (this.keysHeld.has('ArrowUp') || this.keysHeld.has('KeyW')) dy -= 1;
+    if (this.keysHeld.has('ArrowDown') || this.keysHeld.has('KeyS')) dy += 1;
+    return normalizeVector(dx, dy);
+  }
+
+  private updatePlayer(dt: number): void {
+    const derived = computeDerivedCombat(this.stats.upgrades);
+
+    this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    this.slashCooldown = Math.max(0, this.slashCooldown - dt);
+    this.slashBuffer = Math.max(0, this.slashBuffer - dt);
+    this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    this.dashBuffer = Math.max(0, this.dashBuffer - dt);
+
+    // Relax squash-and-stretch back to 1
+    this.squashX += (1 - this.squashX) * Math.min(1, dt * 16);
+    this.squashY += (1 - this.squashY) * Math.min(1, dt * 16);
+
+    const input = this.getInputVector();
+    if (Math.abs(input.x) > 0.01 || Math.abs(input.y) > 0.01) {
+      this.facingAngle = Math.atan2(input.y, input.x);
+      if (Math.abs(input.x) >= Math.abs(input.y)) {
+        this.facing = input.x < 0 ? 'left' : 'right';
+      } else {
+        this.facing = input.y < 0 ? 'up' : 'down';
+      }
+    }
+
+    // Dash trigger
+    if (this.dashBuffer > 0 && this.dashCooldown <= 0 && this.dashTimer <= 0) {
+      this.dashBuffer = 0;
+      this.dashCooldown = derived.dashCooldown;
+      this.dashTimer = 0.14;
+      this.invulnTimer = Math.max(this.invulnTimer, derived.dashInvuln);
+      if (Math.abs(input.x) > 0.01 || Math.abs(input.y) > 0.01) {
+        this.dashDirX = input.x;
+        this.dashDirY = input.y;
+      } else {
+        this.dashDirX = Math.cos(this.facingAngle);
+        this.dashDirY = Math.sin(this.facingAngle);
+      }
+      this.squashX = 1.24;
+      this.squashY = 0.8;
+      this.audio.sfxDash();
+      this.spawnBurst(this.px, this.py + 3, 6, PALETTE_HEX.bone, 38);
+    }
+
+    // Attack trigger
+    if (this.slashBuffer > 0 && this.slashCooldown <= 0) {
+      this.slashBuffer = 0;
+      this.slashCooldown = derived.slashCooldown;
+      this.performSlash(derived);
+    }
+
+    let vx = 0;
+    let vy = 0;
+    if (this.dashTimer > 0) {
+      this.dashTimer = Math.max(0, this.dashTimer - dt);
+      const dashSpeed = 195;
+      vx = this.dashDirX * dashSpeed;
+      vy = this.dashDirY * dashSpeed;
+      this.dashTrailTimer -= dt;
+      if (this.dashTrailTimer <= 0) {
+        this.dashTrailTimer = 0.025;
+        this.afterimages.push({
+          x: this.px,
+          y: this.py,
+          facing: this.facing,
+          life: 0.18,
+          maxLife: 0.18,
+        });
+      }
+      if (derived.flameTrailLevel > 0) {
+        this.flameDropTimer -= dt;
+        if (this.flameDropTimer <= 0) {
+          this.flameDropTimer = 0.04;
+          this.flames.push({
+            x: this.px,
+            y: this.py + 2,
+            life: 1.6 + derived.flameTrailLevel * 0.4,
+            tickTimer: 0.05,
+            damage: 6 + derived.flameTrailLevel * 4,
+          });
+        }
+      }
+    } else {
+      vx = input.x * derived.moveSpeed;
+      vy = input.y * derived.moveSpeed;
+    }
+
+    // Apply decaying knockback
+    vx += this.knockX;
+    vy += this.knockY;
+    this.knockX *= Math.pow(0.001, dt);
+    this.knockY *= Math.pow(0.001, dt);
+
+    const moved = Math.hypot(vx * dt, vy * dt);
+    if (Math.hypot(input.x, input.y) > 0.1 && this.dashTimer <= 0) {
+      this.walkDist += moved;
+    }
+
+    const next = resolveWorldObstacles(
+      this.px + vx * dt,
+      this.py + vy * dt,
+      this.pRadius,
+      this.getSolidObstacles()
+    );
+    this.px = next.x;
+    this.py = next.y;
+  }
+
+  private performSlash(derived: ReturnType<typeof computeDerivedCombat>): void {
+    const slashId = this.nextId++;
+    this.audio.sfxSwing();
+    this.squashX = 1.15;
+    this.squashY = 0.88;
+
+    const angles = [this.facingAngle];
+    if (derived.twinSlashLevel > 0) {
+      angles.push(this.facingAngle + Math.PI);
+    }
+
+    let hitSomething = false;
+    let heavyKill = false;
+
+    for (const angle of angles) {
+      this.slashes.push({
+        id: slashId,
+        x: this.px,
+        y: this.py,
+        angle,
+        radius: derived.slashRadius,
+        timer: 0.15,
+        duration: 0.15,
+        color: derived.twinSlashLevel > 0 ? PALETTE_HEX.gold : PALETTE_HEX.bone,
+      });
+
+      // Check destructible props
+      for (let i = this.props.length - 1; i >= 0; i--) {
+        const prop = this.props[i];
+        const cx = prop.x + prop.w / 2;
+        const cy = prop.y + prop.h / 2;
+        if (
+          isPointInSlashArc(
+            this.px,
+            this.py,
+            angle,
+            cx,
+            cy,
+            8,
+            derived.slashRadius,
+            Math.PI * 0.46
+          )
+        ) {
+          prop.hp -= derived.slashDamage >= 30 ? 2 : 1;
+          prop.flashTimer = 0.08;
+          hitSomething = true;
+          this.spawnDirectionalSparks(cx, cy, angle, 5, PALETTE_HEX.wood);
+          if (prop.hp <= 0) {
+            this.breakProp(prop, i);
+          } else {
+            this.audio.sfxHit();
+          }
+        }
+      }
+
+      // Check enemies
+      for (const e of this.enemies) {
+        if (e.dyingTimer > 0 || e.slashHitIds === slashId) continue;
+        if (
+          isPointInSlashArc(
+            this.px,
+            this.py,
+            angle,
+            e.x,
+            e.y,
+            e.radius,
+            derived.slashRadius,
+            Math.PI * 0.48
+          )
+        ) {
+          e.slashHitIds = slashId;
+          hitSomething = true;
+          const killed = this.damageEnemy(
+            e,
+            derived.slashDamage,
+            Math.cos(angle) * (e.kind === 'boss' ? 45 : 135),
+            Math.sin(angle) * (e.kind === 'boss' ? 45 : 135),
+            PALETTE_HEX.bone
+          );
+          if (killed) heavyKill = true;
+
+          // Chain lightning arc
+          if (derived.lightningLevel > 0) {
+            this.triggerChainLightning(e, derived.lightningDamage);
+          }
+        }
+      }
+    }
+
+    if (hitSomething) {
+      this.hitstopTimer = Math.max(this.hitstopTimer, heavyKill ? 0.042 : 0.028);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + (heavyKill ? 0.34 : 0.2));
+    }
+  }
+
+  private triggerChainLightning(source: EnemyEntity, damage: number): void {
+    let best: EnemyEntity | null = null;
+    let bestDist = 72;
+    for (const other of this.enemies) {
+      if (other.id === source.id || other.dyingTimer > 0) continue;
+      const d = Math.hypot(other.x - source.x, other.y - source.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = other;
+      }
+    }
+    if (!best) return;
+
+    const midX = (source.x + best.x) / 2 + (Math.random() - 0.5) * 10;
+    const midY = (source.y + best.y) / 2 + (Math.random() - 0.5) * 10;
+    this.bolts.push({
+      points: [
+        { x: source.x, y: source.y },
+        { x: midX, y: midY },
+        { x: best.x, y: best.y },
+      ],
+      life: 0.16,
+    });
+    this.audio.sfxLightning();
+    this.damageEnemy(best, damage, 0, 0, PALETTE_HEX.cyan);
+  }
+
+  private breakProp(prop: PropEntity, index: number): void {
+    const cx = prop.x + prop.w / 2;
+    const cy = prop.y + prop.h / 2;
+    this.props.splice(index, 1);
+    this.audio.sfxCrateBreak();
+    this.spawnBurst(
+      cx,
+      cy,
+      10,
+      prop.kind === 'crate' ? PALETTE_HEX.wood : PALETTE_HEX.ember,
+      58
+    );
+
+    const roll = Math.random();
+    if (roll < 0.28 && this.stats.hp < this.stats.maxHp) {
+      this.spawnPickup('heart', cx, cy, 2);
+    } else if (roll < 0.72) {
+      this.spawnPickup('coin', cx, cy, 2);
+    }
+  }
+
+  private damageEnemy(
+    e: EnemyEntity,
+    amount: number,
+    kx: number,
+    ky: number,
+    textColor: string
+  ): boolean {
+    e.hp -= amount;
+    e.flashTimer = 0.08;
+    e.knockX += kx;
+    e.knockY += ky;
+
+    this.spawnFloatText(`${amount}`, e.x, e.y - 8, textColor);
+    const hitAngle = Math.atan2(e.y - this.py, e.x - this.px);
+    this.spawnDirectionalSparks(
+      e.x,
+      e.y,
+      hitAngle,
+      7,
+      e.kind === 'slime' || e.kind === 'miniSlime'
+        ? PALETTE_HEX.slime
+        : e.kind === 'bat'
+          ? PALETTE_HEX.violet
+          : PALETTE_HEX.gold
+    );
+
+    if (e.hp <= 0) {
+      e.hp = 0;
+      e.dyingTimer = 0.24;
+      this.audio.sfxEnemyPop();
+      this.onEnemyKilled(e);
+      return true;
+    }
+
+    this.audio.sfxHit();
+    return false;
+  }
+
+  private onEnemyKilled(e: EnemyEntity): void {
+    this.stats.kills += 1;
+    this.stats.score += e.score;
+    if (this.stats.score > this.highScore) {
+      this.highScore = this.stats.score;
+      this.persistRecords();
+    }
+
+    // Vampiric Blade healing check
+    const derived = computeDerivedCombat(this.stats.upgrades);
+    if (derived.vampEveryKills > 0) {
+      this.vampKillCounter += 1;
+      if (this.vampKillCounter >= derived.vampEveryKills) {
+        this.vampKillCounter = 0;
+        if (this.stats.hp < this.stats.maxHp) {
+          this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 1);
+          this.spawnFloatText('+1HP', this.px, this.py - 12, PALETTE_HEX.slime);
+        }
+      }
+    }
+
+    const burstColor =
+      e.kind === 'slime' || e.kind === 'miniSlime'
+        ? PALETTE_HEX.slime
+        : e.kind === 'skeleton'
+          ? PALETTE_HEX.bone
+          : e.kind === 'bat'
+            ? PALETTE_HEX.violet
+            : PALETTE_HEX.ember;
+
+    this.spawnBurst(e.x, e.y, e.kind === 'boss' ? 28 : 14, burstColor, e.kind === 'boss' ? 95 : 65);
+
+    // Slime split mechanic in Wave 2+
+    if (shouldSlimeSplit(e.kind, this.wave)) {
+      this.spawnEnemy('miniSlime', e.x - 6, e.y);
+      this.spawnEnemy('miniSlime', e.x + 6, e.y);
+    }
+
+    // Drop XP gems & coins
+    const gemCount = e.kind === 'boss' ? 6 : 1;
+    const gemVal = Math.max(1, Math.round(e.xp / gemCount));
+    for (let i = 0; i < gemCount; i++) {
+      this.spawnPickup('xp', e.x, e.y, gemVal);
+    }
+
+    const coinCount = e.kind === 'boss' ? 6 : Math.random() < 0.7 ? 1 : 0;
+    const coinVal = Math.max(1, Math.round(e.coins / Math.max(1, coinCount)));
+    for (let i = 0; i < coinCount; i++) {
+      this.spawnPickup('coin', e.x, e.y, coinVal);
+    }
+
+    if (e.kind === 'boss' || (Math.random() < 0.14 && this.stats.hp < this.stats.maxHp)) {
+      this.spawnPickup('heart', e.x, e.y, 2);
+    }
+
+    this.emitHud();
+  }
+
+  private spawnPickup(kind: 'coin' | 'xp' | 'heart', x: number, y: number, value: number): void {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 26 + Math.random() * 28;
+    this.pickups.push({
+      kind,
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      value,
+      life: 16,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private damagePlayer(amount: number, fromX: number, fromY: number): void {
+    if (this.invulnTimer > 0 || this.mode !== 'playing') return;
+
+    this.stats.hp = Math.max(0, this.stats.hp - amount);
+    this.pFlashTimer = 0.18;
+    this.invulnTimer = 0.85;
+    this.hitstopTimer = 0.045;
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
+
+    const dir = normalizeVector(this.px - fromX, this.py - fromY);
+    this.knockX = dir.x * 135;
+    this.knockY = dir.y * 135;
+
+    this.audio.sfxHurt();
+    this.spawnBurst(this.px, this.py, 12, PALETTE_HEX.crimson, 65);
+    this.spawnFloatText(`-${amount}`, this.px, this.py - 10, PALETTE_HEX.crimson);
+
+    if (this.stats.hp <= 0) {
+      this.mode = 'gameover';
+      this.endReason = 'defeat';
+      this.endBeatTimer = 0.5;
+      this.audio.setMusicPlaying(false);
+      this.audio.sfxGameOver();
+      if (this.stats.score > this.highScore) {
+        this.highScore = this.stats.score;
+      }
+      if (this.wave > this.bestWave) {
+        this.bestWave = this.wave;
+      }
+      this.persistRecords();
+      this.syncBodyState();
+    }
+
+    this.emitHud();
+  }
+
+  private updateTraps(dt: number): void {
+    for (let i = 0; i < ARENA_SPIKES.length; i++) {
+      const trap = ARENA_SPIKES[i];
+      const state = isSpikePhaseDangerous(this.elapsedTime + this.spikeOffsets[i]);
+      if (state === 'on') {
+        if (!this.trapSoundTriggered[i]) {
+          this.trapSoundTriggered[i] = true;
+          this.spawnBurst(trap.x + 8, trap.y + 8, 3, PALETTE_HEX.steel, 24);
+        }
+        if (
+          this.px > trap.x + 1 &&
+          this.px < trap.x + 15 &&
+          this.py > trap.y + 1 &&
+          this.py < trap.y + 15
+        ) {
+          this.damagePlayer(1, trap.x + 8, trap.y + 8);
+        }
+      } else {
+        this.trapSoundTriggered[i] = false;
+      }
+      void dt;
+    }
+  }
+
+  private updateFlames(dt: number): void {
+    for (let i = this.flames.length - 1; i >= 0; i--) {
+      const f = this.flames[i];
+      f.life -= dt;
+      f.tickTimer -= dt;
+      if (f.life <= 0) {
+        this.flames.splice(i, 1);
+        continue;
+      }
+      if (f.tickTimer <= 0) {
+        f.tickTimer = 0.25;
+        for (const e of this.enemies) {
+          if (e.dyingTimer > 0) continue;
+          if (Math.hypot(e.x - f.x, e.y - f.y) < e.radius + 9) {
+            this.damageEnemy(e, f.damage, 0, 0, PALETTE_HEX.ember);
+          }
+        }
+      }
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    const obstacles = this.getSolidObstacles();
+    this.attackTokenCount = this.enemies.filter(
+      (e) => e.dyingTimer <= 0 && (e.state === 'telegraph' || e.state === 'attack')
+    ).length;
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (e.dyingTimer > 0) {
+        e.dyingTimer -= dt;
+        e.x += e.knockX * dt;
+        e.y += e.knockY * dt;
+        e.knockX *= Math.pow(0.004, dt);
+        e.knockY *= Math.pow(0.004, dt);
+        if (e.dyingTimer <= 0) {
+          this.enemies.splice(i, 1);
+        }
+        continue;
+      }
+
+      const toP = normalizeVector(this.px - e.x, this.py - e.y);
+      const distP = Math.hypot(this.px - e.x, this.py - e.y);
+      e.facingLeft = this.px < e.x;
+      e.cooldown = Math.max(0, e.cooldown - dt);
+
+      let moveX = 0;
+      let moveY = 0;
+
+      if (e.kind === 'slime' || e.kind === 'miniSlime') {
+        e.hopPhase += dt * (e.kind === 'miniSlime' ? 8.5 : 6.0);
+        const hopBurst = Math.sin(e.hopPhase) > 0.15 ? 1.45 : 0.45;
+        moveX = toP.x * e.speed * hopBurst;
+        moveY = toP.y * e.speed * hopBurst;
+      } else if (e.kind === 'bat') {
+        if (e.state === 'idle') {
+          // Orbit / weave diagonally
+          const perpX = -toP.y;
+          const perpY = toP.x;
+          moveX = (toP.x * 0.45 + perpX * 0.85) * e.speed;
+          moveY = (toP.y * 0.45 + perpY * 0.85) * e.speed;
+          if (e.cooldown <= 0 && distP < 120 && this.attackTokenCount < 3) {
+            e.state = 'telegraph';
+            e.stateTimer = 0.36;
+            e.aimX = toP.x;
+            e.aimY = toP.y;
+            e.flashTimer = 0.12;
+            this.attackTokenCount += 1;
+          }
+        } else if (e.state === 'telegraph') {
+          e.stateTimer -= dt;
+          moveX = -e.aimX * 14;
+          moveY = -e.aimY * 14;
+          if (e.stateTimer <= 0) {
+            e.state = 'attack';
+            e.stateTimer = 0.42;
+            e.aimX = toP.x;
+            e.aimY = toP.y;
+          }
+        } else if (e.state === 'attack') {
+          e.stateTimer -= dt;
+          moveX = e.aimX * e.speed * 2.15;
+          moveY = e.aimY * e.speed * 2.15;
+          if (e.stateTimer <= 0) {
+            e.state = 'idle';
+            e.cooldown = 1.2 + Math.random() * 0.6;
+          }
+        }
+      } else if (e.kind === 'skeleton') {
+        if (e.state === 'idle') {
+          if (distP < 64) {
+            // Kite away
+            moveX = -toP.x * e.speed;
+            moveY = -toP.y * e.speed;
+          } else if (distP > 118) {
+            moveX = toP.x * e.speed;
+            moveY = toP.y * e.speed;
+          } else {
+            // Strafe laterally
+            moveX = -toP.y * e.speed * 0.6;
+            moveY = toP.x * e.speed * 0.6;
+          }
+
+          if (e.cooldown <= 0 && distP < 155 && this.attackTokenCount < 3) {
+            e.state = 'telegraph';
+            e.stateTimer = 0.56;
+            e.aimX = this.px;
+            e.aimY = this.py;
+            e.flashTimer = 0.16;
+            this.attackTokenCount += 1;
+          }
+        } else if (e.state === 'telegraph') {
+          e.stateTimer -= dt;
+          // Track gently during first half of windup
+          if (e.stateTimer > 0.24) {
+            e.aimX = this.px;
+            e.aimY = this.py;
+          }
+          if (e.stateTimer <= 0) {
+            const shotDir = normalizeVector(e.aimX - e.x, e.aimY - e.y);
+            this.projectiles.push({
+              x: e.x + shotDir.x * 6,
+              y: e.y + shotDir.y * 6,
+              vx: shotDir.x * 104,
+              vy: shotDir.y * 104,
+              life: 2.6,
+              damage: 1,
+              angle: Math.atan2(shotDir.y, shotDir.x),
+            });
+            this.audio.sfxArrow();
+            e.state = 'recover';
+            e.stateTimer = 0.35;
+            e.cooldown = 1.65 + Math.random() * 0.7;
+          }
+        } else if (e.state === 'recover') {
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) e.state = 'idle';
+        }
+      } else if (e.kind === 'boss') {
+        if (e.state === 'idle') {
+          moveX = toP.x * e.speed;
+          moveY = toP.y * e.speed;
+          if (e.cooldown <= 0) {
+            if (distP < 58 && Math.random() < 0.65) {
+              e.state = 'telegraph';
+              e.stateTimer = 0.68;
+              e.aimX = 0; // 0 = ground slam
+              e.aimY = 0;
+            } else {
+              e.state = 'telegraph';
+              e.stateTimer = 0.55;
+              e.aimX = toP.x;
+              e.aimY = toP.y;
+            }
+            e.flashTimer = 0.14;
+          }
+        } else if (e.state === 'telegraph') {
+          e.stateTimer -= dt;
+          if (e.aimX !== 0 || e.aimY !== 0) {
+            e.aimX = toP.x;
+            e.aimY = toP.y;
+          }
+          if (e.stateTimer <= 0) {
+            if (e.aimX === 0 && e.aimY === 0) {
+              // Ground-slam shockwave!
+              this.shockwaves.push({
+                x: e.x,
+                y: e.y + 4,
+                radius: 8,
+                maxRadius: 72,
+                life: 0.45,
+                duration: 0.45,
+                hitPlayer: false,
+              });
+              this.audio.sfxBossSlam();
+              this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.68);
+              this.spawnBurst(e.x, e.y + 6, 18, PALETTE_HEX.gold, 80);
+              e.state = 'recover';
+              e.stateTimer = 0.55;
+              e.cooldown = 1.9;
+            } else {
+              // Armored dash
+              e.state = 'attack';
+              e.stateTimer = 0.42;
+              this.audio.sfxDash();
+            }
+          }
+        } else if (e.state === 'attack') {
+          e.stateTimer -= dt;
+          moveX = e.aimX * 124;
+          moveY = e.aimY * 124;
+          if (Math.random() < 0.5) {
+            this.spawnBurst(e.x, e.y + 6, 1, PALETTE_HEX.ember, 20);
+          }
+          if (e.stateTimer <= 0) {
+            e.state = 'recover';
+            e.stateTimer = 0.4;
+            e.cooldown = 1.45;
+          }
+        } else if (e.state === 'recover') {
+          e.stateTimer -= dt;
+          if (e.stateTimer <= 0) e.state = 'idle';
+        }
+      }
+
+      // Soft separation from other enemies
+      for (let j = 0; j < this.enemies.length; j++) {
+        if (i === j) continue;
+        const other = this.enemies[j];
+        if (other.dyingTimer > 0) continue;
+        const sx = e.x - other.x;
+        const sy = e.y - other.y;
+        const d = Math.hypot(sx, sy);
+        const minD = e.radius + other.radius + 1;
+        if (d > 0.001 && d < minD) {
+          moveX += (sx / d) * 28;
+          moveY += (sy / d) * 28;
+        }
+      }
+
+      moveX += e.knockX;
+      moveY += e.knockY;
+      e.knockX *= Math.pow(0.002, dt);
+      e.knockY *= Math.pow(0.002, dt);
+
+      const resolved = resolveWorldObstacles(
+        e.x + moveX * dt,
+        e.y + moveY * dt,
+        e.radius,
+        obstacles
+      );
+      e.x = resolved.x;
+      e.y = resolved.y;
+
+      // Contact damage against hero
+      if (Math.hypot(e.x - this.px, e.y - this.py) < e.radius + this.pRadius) {
+        this.damagePlayer(e.damage, e.x, e.y);
+      }
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      pr.life -= dt;
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+
+      if (
+        pr.life <= 0 ||
+        pr.x < ROOM_LEFT ||
+        pr.x > ROOM_RIGHT ||
+        pr.y < ROOM_TOP ||
+        pr.y > ROOM_BOTTOM
+      ) {
+        this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.bone, 28);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      // Check pillars & props
+      let blocked = false;
+      for (const pillar of ARENA_PILLARS) {
+        if (
+          pr.x >= pillar.x &&
+          pr.x <= pillar.x + pillar.w &&
+          pr.y >= pillar.y &&
+          pr.y <= pillar.y + pillar.h
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) {
+        this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.steel, 30);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      for (let j = this.props.length - 1; j >= 0; j--) {
+        const prop = this.props[j];
+        if (
+          pr.x >= prop.x &&
+          pr.x <= prop.x + prop.w &&
+          pr.y >= prop.y &&
+          pr.y <= prop.y + prop.h
+        ) {
+          prop.hp -= 1;
+          if (prop.hp <= 0) this.breakProp(prop, j);
+          this.projectiles.splice(i, 1);
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      if (Math.hypot(pr.x - this.px, pr.y - this.py) < this.pRadius + 3) {
+        this.damagePlayer(pr.damage, pr.x, pr.y);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private updateShockwaves(dt: number): void {
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      const progress = 1 - Math.max(0, sw.life / sw.duration);
+      sw.radius = 8 + (sw.maxRadius - 8) * progress;
+
+      if (!sw.hitPlayer) {
+        const dist = Math.hypot(this.px - sw.x, this.py - sw.y);
+        if (Math.abs(dist - sw.radius) < 8) {
+          sw.hitPlayer = true;
+          this.damagePlayer(2, sw.x, sw.y);
+        }
+      }
+
+      if (sw.life <= 0) {
+        this.shockwaves.splice(i, 1);
+      }
+    }
+  }
+
+  private updatePickups(dt: number): void {
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const pk = this.pickups[i];
+      pk.life -= dt;
+      pk.phase += dt * 7;
+      if (pk.life <= 0) {
+        this.pickups.splice(i, 1);
+        continue;
+      }
+
+      const dx = this.px - pk.x;
+      const dy = this.py - pk.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Magnetize toward player when nearby
+      const magnetRadius = pk.kind === 'heart' ? 30 : 48;
+      if (dist < magnetRadius && dist > 1) {
+        const pull = 145 * (1 - dist / magnetRadius) + 55;
+        pk.vx += (dx / dist) * pull * dt * 6;
+        pk.vy += (dy / dist) * pull * dt * 6;
+      }
+
+      pk.vx *= Math.pow(0.03, dt);
+      pk.vy *= Math.pow(0.03, dt);
+
+      const clamped = clampEntityToRoom(pk.x + pk.vx * dt, pk.y + pk.vy * dt, 4);
+      pk.x = clamped.x;
+      pk.y = clamped.y;
+
+      if (dist < 11) {
+        if (pk.kind === 'coin') {
+          this.stats.coins += pk.value;
+          this.stats.score += pk.value * 10;
+          if (this.stats.score > this.highScore) {
+            this.highScore = this.stats.score;
+            this.persistRecords();
+          }
+          this.audio.sfxCoin();
+          this.spawnBurst(pk.x, pk.y, 4, PALETTE_HEX.gold, 34);
+        } else if (pk.kind === 'xp') {
+          const res = addXp(this.stats, pk.value);
+          this.stats = res.next;
+          this.audio.sfxXp();
+          if (res.leveledUp) {
+            this.triggerLevelUp();
+          }
+        } else if (pk.kind === 'heart') {
+          this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + pk.value);
+          this.audio.sfxHeart();
+          this.spawnFloatText('+1HP', this.px, this.py - 12, PALETTE_HEX.crimson);
+          this.spawnBurst(pk.x, pk.y, 6, PALETTE_HEX.crimson, 36);
+        }
+        this.pickups.splice(i, 1);
+        this.emitHud();
+      }
+    }
+  }
+
+  private triggerLevelUp(): void {
+    this.upgradeChoices = rollUpgradeChoices(this.stats.upgrades, Math.random, 3);
+    this.selectedUpgradeIndex = 0;
+    this.mode = 'upgrade';
+    this.keysHeld.clear();
+    this.audio.setMusicPlaying(false);
+    this.audio.sfxLevelUp();
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  private updateEffects(dt: number): void {
+    for (let i = this.slashes.length - 1; i >= 0; i--) {
+      this.slashes[i].timer -= dt;
+      if (this.slashes[i].timer <= 0) this.slashes.splice(i, 1);
+    }
+    for (let i = this.afterimages.length - 1; i >= 0; i--) {
+      this.afterimages[i].life -= dt;
+      if (this.afterimages[i].life <= 0) this.afterimages.splice(i, 1);
+    }
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      this.bolts[i].life -= dt;
+      if (this.bolts[i].life <= 0) this.bolts.splice(i, 1);
+    }
+    for (const prop of this.props) {
+      if (prop.flashTimer > 0) prop.flashTimer = Math.max(0, prop.flashTimer - dt);
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    for (const p of this.particles) {
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+    }
+
+    for (const f of this.floatTexts) {
+      if (!f.active) continue;
+      f.life -= dt;
+      if (f.life <= 0) {
+        f.active = false;
+        continue;
+      }
+      f.y += f.vy * dt;
+      f.vy *= Math.pow(0.08, dt);
+    }
+  }
+
+  // ============================================================
+  // RENDERING (fixed 320x180 pixel-crisp surface)
+  // ============================================================
+  private render(): void {
+    const ctx = this.ctx;
+    ctx.imageSmoothingEnabled = false;
+
+    const shakeMag = this.shakeTrauma * this.shakeTrauma * 5.2;
+    const ox = shakeMag > 0.2 ? Math.round((Math.random() - 0.5) * 2 * shakeMag) : 0;
+    const oy = shakeMag > 0.2 ? Math.round((Math.random() - 0.5) * 2 * shakeMag) : 0;
+
+    ctx.save();
+    ctx.fillStyle = PALETTE_HEX.ink;
+    ctx.fillRect(0, 0, GAME_W, GAME_H);
+    ctx.translate(ox, oy);
+
+    // 1. Pre-rendered crypt stone floor & walls
+    ctx.drawImage(this.roomBg, 0, 0);
+
+    // 2. Floor spike traps
+    for (let i = 0; i < ARENA_SPIKES.length; i++) {
+      const trap = ARENA_SPIKES[i];
+      const st = isSpikePhaseDangerous(this.elapsedTime + this.spikeOffsets[i]);
+      const img =
+        st === 'on'
+          ? this.sprites.spikeOn
+          : st === 'warn'
+            ? Math.floor(this.elapsedTime * 14) % 2 === 0
+              ? this.sprites.spikeWarn
+              : this.sprites.spikeOff
+            : this.sprites.spikeOff;
+      ctx.drawImage(img, trap.x, trap.y);
+    }
+
+    // 3. Flame trail patches
+    for (const f of this.flames) {
+      const r = 4 + (Math.floor(this.elapsedTime * 12 + f.x) % 2);
+      ctx.fillStyle = 'rgba(232, 106, 36, 0.72)';
+      ctx.fillRect(Math.round(f.x - r), Math.round(f.y - r / 2), r * 2, r);
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.85)';
+      ctx.fillRect(Math.round(f.x - r / 2), Math.round(f.y - r / 2), r, Math.max(2, r - 1));
+    }
+
+    // 4. Shockwaves
+    for (const sw of this.shockwaves) {
+      const alpha = Math.max(0.2, sw.life / sw.duration);
+      ctx.strokeStyle = `rgba(247, 207, 79, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(Math.round(sw.x), Math.round(sw.y), Math.round(sw.radius), 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(232, 106, 36, ${(alpha * 0.85).toFixed(2)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(Math.round(sw.x), Math.round(sw.y), Math.round(sw.radius + 3), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 5. Wall torches with crisp stepped pixel light halos
+    const torchFrame = Math.floor(this.elapsedTime * 9) % 4;
+    for (const t of TORCH_POSITIONS) {
+      const flicker = Math.round(Math.sin(this.elapsedTime * 11 + t.x) * 2);
+      ctx.drawImage(this.sprites.torch[torchFrame], Math.round(t.x - 8), Math.round(t.y - 6));
+
+      const rOuter = 26 + flicker;
+      const rMid = 16 + Math.round(flicker * 0.5);
+      ctx.fillStyle = 'rgba(232, 106, 36, 0.09)';
+      ctx.fillRect(t.x - rOuter, t.y + 4 - rOuter + 6, rOuter * 2, (rOuter - 6) * 2);
+      ctx.fillRect(t.x - rOuter + 6, t.y + 4 - rOuter, (rOuter - 6) * 2, rOuter * 2);
+
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.10)';
+      ctx.fillRect(t.x - rMid, t.y + 2 - rMid + 4, rMid * 2, (rMid - 4) * 2);
+      ctx.fillRect(t.x - rMid + 4, t.y + 2 - rMid, (rMid - 4) * 2, rMid * 2);
+    }
+
+    // 6. Pickups
+    for (const pk of this.pickups) {
+      const bob = Math.round(Math.sin(pk.phase) * 1.4);
+      const sx = Math.round(pk.x - 4);
+      const sy = Math.round(pk.y - 4 + bob);
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.45)';
+      ctx.fillRect(Math.round(pk.x - 2), Math.round(pk.y + 3), 5, 2);
+
+      if (pk.kind === 'coin') {
+        const frame = Math.floor(this.elapsedTime * 8 + pk.phase) % 2;
+        ctx.drawImage(this.sprites.coin[frame], sx, sy);
+      } else if (pk.kind === 'xp') {
+        const frame = Math.floor(this.elapsedTime * 7 + pk.phase) % 2;
+        ctx.drawImage(this.sprites.xpGem[frame], sx, sy);
+      } else {
+        ctx.drawImage(this.sprites.heart, sx, sy);
+      }
+    }
+
+    // 7. Afterimages from dash
+    for (const ai of this.afterimages) {
+      const alpha = (ai.life / ai.maxLife) * 0.45;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const sprite = this.getHeroIdleSprite(ai.facing);
+      ctx.drawImage(sprite.flash, Math.round(ai.x - 8), Math.round(ai.y - 10));
+      ctx.restore();
+    }
+
+    // 8. Telegraph sightlines behind sprites
+    for (const e of this.enemies) {
+      if (e.dyingTimer > 0) continue;
+      if (e.kind === 'skeleton' && e.state === 'telegraph') {
+        ctx.strokeStyle =
+          Math.floor(this.elapsedTime * 20) % 2 === 0
+            ? 'rgba(244, 238, 220, 0.65)'
+            : 'rgba(201, 42, 62, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(e.x), Math.round(e.y));
+        ctx.lineTo(Math.round(e.aimX), Math.round(e.aimY));
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (e.kind === 'boss' && e.state === 'telegraph') {
+        if (e.aimX === 0 && e.aimY === 0) {
+          ctx.strokeStyle =
+            Math.floor(this.elapsedTime * 18) % 2 === 0
+              ? 'rgba(247, 207, 79, 0.7)'
+              : 'rgba(201, 42, 62, 0.7)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(Math.round(e.x), Math.round(e.y + 4), 26 + (0.68 - e.stateTimer) * 32, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = 'rgba(201, 42, 62, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.round(e.x), Math.round(e.y));
+          ctx.lineTo(Math.round(e.x + e.aimX * 48), Math.round(e.y + e.aimY * 48));
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 9. Depth-sorted draw list (pillars, props, enemies, hero, title slimes)
+    const drawList: { y: number; draw: () => void }[] = [];
+
+    for (const pillar of ARENA_PILLARS) {
+      drawList.push({
+        y: pillar.y + pillar.h,
+        draw: () => ctx.drawImage(this.sprites.pillar, pillar.x, pillar.y - 2),
+      });
+    }
+
+    for (const prop of this.props) {
+      drawList.push({
+        y: prop.y + prop.h,
+        draw: () => {
+          ctx.fillStyle = 'rgba(13, 8, 20, 0.42)';
+          ctx.fillRect(prop.x, prop.y + prop.h - 1, prop.w, 3);
+          const v =
+            prop.kind === 'crate'
+              ? prop.hp <= 1
+                ? this.sprites.crateCracked
+                : this.sprites.crate
+              : prop.hp <= 1
+                ? this.sprites.potCracked
+                : this.sprites.pot;
+          ctx.drawImage(prop.flashTimer > 0 ? v.flash : v.canvas, prop.x - 1, prop.y - 2);
+        },
+      });
+    }
+
+    if (this.mode === 'title') {
+      for (const s of this.titleSlimes) {
+        drawList.push({
+          y: s.y,
+          draw: () => {
+            const fr = Math.sin(s.phase) > 0 ? 0 : 1;
+            const hop = Math.round(Math.max(0, Math.sin(s.phase)) * 3);
+            ctx.fillStyle = 'rgba(13, 8, 20, 0.45)';
+            ctx.fillRect(Math.round(s.x - 5), Math.round(s.y + 2), 10, 3);
+            ctx.drawImage(this.sprites.slime[fr].canvas, Math.round(s.x - 8), Math.round(s.y - 10 - hop));
+          },
+        });
+      }
+    }
+
+    for (const e of this.enemies) {
+      drawList.push({
+        y: e.y + (e.kind === 'boss' ? 8 : 4),
+        draw: () => this.drawEnemy(ctx, e),
+      });
+    }
+
+    drawList.push({
+      y: this.py + 4,
+      draw: () => this.drawHero(ctx),
+    });
+
+    drawList.sort((a, b) => a.y - b.y);
+    for (const item of drawList) item.draw();
+
+    // 10. Sword slash arcs
+    for (const sl of this.slashes) {
+      this.drawSlashArc(ctx, sl);
+    }
+
+    // 11. Chain lightning bolts
+    for (const b of this.bolts) {
+      ctx.strokeStyle = PALETTE_HEX.cyan;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      b.points.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(Math.round(pt.x), Math.round(pt.y));
+        else ctx.lineTo(Math.round(pt.x), Math.round(pt.y));
+      });
+      ctx.stroke();
+
+      ctx.strokeStyle = PALETTE_HEX.bone;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // 12. Enemy bone arrows
+    for (const pr of this.projectiles) {
+      ctx.save();
+      ctx.translate(Math.round(pr.x), Math.round(pr.y));
+      ctx.rotate(pr.angle);
+      ctx.drawImage(this.sprites.arrow, -4, -3);
+      ctx.restore();
+    }
+
+    // 13. Particles
+    for (const p of this.particles) {
+      if (!p.active) continue;
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+
+    // 14. Ambient drifting embers
+    for (const emb of this.ambientEmbers) {
+      const bright = Math.sin(this.elapsedTime * 8 + emb.x) > 0;
+      ctx.fillStyle = bright ? 'rgba(247, 207, 79, 0.55)' : 'rgba(232, 106, 36, 0.45)';
+      ctx.fillRect(Math.round(emb.x), Math.round(emb.y), 1, 1);
+    }
+
+    // 15. Floating pixel damage numbers
+    for (const f of this.floatTexts) {
+      if (!f.active) continue;
+      const alpha = Math.max(0, Math.min(1, (f.life / f.maxLife) * 1.4));
+      ctx.globalAlpha = alpha;
+      this.drawMiniText(ctx, f.text, Math.round(f.x), Math.round(f.y), f.color, true);
+    }
+    ctx.globalAlpha = 1;
+
+    // 16. Wave transition pixel banner directly on canvas
+    if (this.mode === 'playing' && this.waveBannerTimer > 0) {
+      const alpha = Math.min(1, this.waveBannerTimer * 2);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.72)';
+      ctx.fillRect(96, 36, 128, 16);
+      ctx.fillStyle = this.isBossWave ? PALETTE_HEX.crimson : PALETTE_HEX.gold;
+      ctx.fillRect(96, 36, 128, 1);
+      ctx.fillRect(96, 51, 128, 1);
+      this.drawMiniText(
+        ctx,
+        this.waveBannerText,
+        160,
+        41,
+        this.isBossWave ? PALETTE_HEX.gold : PALETTE_HEX.bone,
+        true
+      );
+      ctx.globalAlpha = 1;
+    }
+
+    // 17. Low-HP subtle peripheral vignette
+    if (this.mode === 'playing' && this.stats.hp <= 2) {
+      const pulse = 0.16 + Math.sin(this.elapsedTime * 7) * 0.08;
+      ctx.fillStyle = `rgba(201, 42, 62, ${pulse.toFixed(2)})`;
+      ctx.fillRect(0, 0, GAME_W, 5);
+      ctx.fillRect(0, GAME_H - 5, GAME_W, 5);
+      ctx.fillRect(0, 0, 5, GAME_H);
+      ctx.fillRect(GAME_W - 5, 0, 5, GAME_H);
+    }
+
+    ctx.restore();
+  }
+
+  private getHeroIdleSprite(facing: 'down' | 'up' | 'left' | 'right'): SpriteVariant {
+    const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
+    if (facing === 'up') return this.sprites.heroUpIdle[idleFrame];
+    if (facing === 'left') return this.sprites.heroSideIdleFlip[idleFrame];
+    if (facing === 'right') return this.sprites.heroSideIdle[idleFrame];
+    return this.sprites.heroDownIdle[idleFrame];
+  }
+
+  private drawHero(ctx: CanvasRenderingContext2D): void {
+    // Flicker gently during i-frames
+    if (this.invulnTimer > 0 && this.dashTimer <= 0 && Math.floor(this.elapsedTime * 22) % 2 === 0) {
+      ctx.globalAlpha = 0.45;
+    }
+
+    // Contact shadow
+    ctx.fillStyle = 'rgba(13, 8, 20, 0.55)';
+    ctx.fillRect(Math.round(this.px - 5), Math.round(this.py + 3), 10, 3);
+
+    const moving =
+      this.mode === 'playing' &&
+      (Math.abs(this.getInputVector().x) > 0.05 || Math.abs(this.getInputVector().y) > 0.05);
+
+    let variant: SpriteVariant;
+    if (moving && this.dashTimer <= 0) {
+      const wf = Math.floor(this.walkDist / 4.2) % 4;
+      if (this.facing === 'up') variant = this.sprites.heroUp[wf];
+      else if (this.facing === 'left') variant = this.sprites.heroSideFlip[wf];
+      else if (this.facing === 'right') variant = this.sprites.heroSide[wf];
+      else variant = this.sprites.heroDown[wf];
+    } else {
+      variant = this.getHeroIdleSprite(this.facing);
+    }
+
+    const img = this.pFlashTimer > 0 ? variant.flash : variant.canvas;
+    const dw = Math.round(variant.width * this.squashX);
+    const dh = Math.round(variant.height * this.squashY);
+
+    ctx.drawImage(
+      img,
+      Math.round(this.px - dw / 2),
+      Math.round(this.py + 5 - dh),
+      dw,
+      dh
+    );
+    ctx.globalAlpha = 1;
+  }
+
+  private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity): void {
+    if (e.dyingTimer > 0) {
+      ctx.globalAlpha = Math.max(0, e.dyingTimer / 0.24);
+    }
+
+    const flash = e.flashTimer > 0 || (e.state === 'telegraph' && Math.floor(this.elapsedTime * 18) % 2 === 0);
+
+    if (e.kind === 'slime') {
+      const f = Math.sin(e.hopPhase) > 0.15 ? 0 : 1;
+      const hop = Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.45)';
+      ctx.fillRect(Math.round(e.x - 5), Math.round(e.y + 3), 10, 3);
+      const v = this.sprites.slime[f];
+      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 8), Math.round(e.y - 10 - hop));
+    } else if (e.kind === 'miniSlime') {
+      const f = Math.sin(e.hopPhase) > 0.1 ? 0 : 1;
+      const hop = Math.round(Math.max(0, Math.sin(e.hopPhase)) * 2);
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.4)';
+      ctx.fillRect(Math.round(e.x - 3), Math.round(e.y + 2), 6, 2);
+      const v = this.sprites.miniSlime[f];
+      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 4), Math.round(e.y - 5 - hop));
+    } else if (e.kind === 'skeleton') {
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.48)';
+      ctx.fillRect(Math.round(e.x - 5), Math.round(e.y + 4), 10, 3);
+      const v =
+        e.state === 'telegraph'
+          ? this.sprites.skeletonDraw
+          : this.sprites.skeleton[Math.floor(this.elapsedTime * 6 + e.id) % 2];
+      ctx.save();
+      ctx.translate(Math.round(e.x), Math.round(e.y - 3));
+      if (e.facingLeft) ctx.scale(-1, 1);
+      ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
+      ctx.restore();
+    } else if (e.kind === 'bat') {
+      const hover = Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2);
+      const f = Math.floor(this.elapsedTime * 12 + e.id) % 2;
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.35)';
+      ctx.fillRect(Math.round(e.x - 4), Math.round(e.y + 5), 8, 2);
+      const v = this.sprites.bat[f];
+      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 8), Math.round(e.y - 9 + hover));
+    } else if (e.kind === 'boss') {
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
+      ctx.fillRect(Math.round(e.x - 9), Math.round(e.y + 7), 18, 4);
+      const v =
+        e.state === 'telegraph' || e.state === 'recover'
+          ? this.sprites.bossSlam
+          : this.sprites.boss[Math.floor(this.elapsedTime * 4.5) % 2];
+      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 12), Math.round(e.y - 14));
+    }
+
+    // Mini health bar above damaged non-boss enemies
+    if (e.kind !== 'boss' && e.hp < e.maxHp && e.dyingTimer <= 0) {
+      const bw = e.kind === 'miniSlime' ? 8 : 12;
+      const ratio = Math.max(0, e.hp / e.maxHp);
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(Math.round(e.x - bw / 2), Math.round(e.y - 13), bw, 2);
+      ctx.fillStyle = PALETTE_HEX.crimson;
+      ctx.fillRect(Math.round(e.x - bw / 2), Math.round(e.y - 13), Math.ceil(bw * ratio), 2);
+    }
+
+    ctx.globalAlpha = 1;
+  }
+
+  private drawSlashArc(ctx: CanvasRenderingContext2D, sl: SlashArcEffect): void {
+    const progress = 1 - sl.timer / sl.duration;
+    const sweep = Math.PI * 0.88;
+    const startA = sl.angle - sweep * 0.5;
+    const endA = sl.angle + sweep * 0.5;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - progress * 0.9);
+    // Outer ember glow stroke
+    ctx.strokeStyle = PALETTE_HEX.ember;
+    ctx.lineWidth = Math.max(2, 6 - progress * 4);
+    ctx.beginPath();
+    ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 2, startA, endA);
+    ctx.stroke();
+
+    // Inner razor white-gold blade arc
+    ctx.strokeStyle = sl.color;
+    ctx.lineWidth = Math.max(1, 4 - progress * 3);
+    ctx.beginPath();
+    ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 1, startA + 0.08, endA - 0.08);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawMiniText(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    color: string,
+    centered = false
+  ): void {
+    const upper = text.toUpperCase();
+    const totalW = upper.length * 4 - 1;
+    let cursorX = centered ? Math.round(x - totalW / 2) : Math.round(x);
+    const startY = Math.round(y);
+
+    for (let i = 0; i < upper.length; i++) {
+      const glyph = MINI_FONT[upper[i]] ?? MINI_FONT[' '];
+      // 1px dark drop shadow
+      ctx.fillStyle = PALETTE_HEX.ink;
+      for (let gy = 0; gy < 5; gy++) {
+        for (let gx = 0; gx < 3; gx++) {
+          if (glyph[gy][gx] === '1') {
+            ctx.fillRect(cursorX + gx + 1, startY + gy + 1, 1, 1);
+          }
+        }
+      }
+      ctx.fillStyle = color;
+      for (let gy = 0; gy < 5; gy++) {
+        for (let gx = 0; gx < 3; gx++) {
+          if (glyph[gy][gx] === '1') {
+            ctx.fillRect(cursorX + gx, startY + gy, 1, 1);
+          }
+        }
+      }
+      cursorX += 4;
+    }
+  }
+
+  private emitHud(): void {
+    const boss = this.enemies.find((e) => e.kind === 'boss' && e.dyingTimer <= 0);
+    const livingEnemies =
+      this.enemies.filter((e) => e.dyingTimer <= 0).length + this.pendingSpawns.length;
+    const derived = computeDerivedCombat(this.stats.upgrades);
+    const dashReadyRatio =
+      derived.dashCooldown <= 0
+        ? 1
+        : Math.max(0, Math.min(1, 1 - this.dashCooldown / derived.dashCooldown));
+
+    this.onHudUpdate({
+      mode: this.mode,
+      hp: this.stats.hp,
+      maxHp: this.stats.maxHp,
+      xp: this.stats.xp,
+      xpToNext: this.stats.xpToNext,
+      level: this.stats.level,
+      wave: this.wave,
+      enemiesRemaining: livingEnemies,
+      coins: this.stats.coins,
+      kills: this.stats.kills,
+      score: this.stats.score,
+      highScore: this.highScore,
+      bestWave: this.bestWave,
+      muted: this.audio.isMuted(),
+      crt: this.crt,
+      isBossWave: this.isBossWave,
+      bossName: 'CRYPT KNIGHT',
+      bossHp: boss ? boss.hp : 0,
+      bossMaxHp: boss ? boss.maxHp : 0,
+      dashReadyRatio,
+      upgradeChoices: this.upgradeChoices,
+      selectedUpgradeIndex: this.selectedUpgradeIndex,
+      activeUpgrades: this.stats.upgrades,
+      endReason: this.endReason,
+    });
+  }
+}

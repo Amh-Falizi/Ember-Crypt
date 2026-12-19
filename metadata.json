@@ -1,0 +1,6 @@
+{
+  "name": "Ember Crypt",
+  "description": "A retro 16-bit pixel-art top-down action roguelike set in a torch-lit dungeon.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

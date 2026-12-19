@@ -1,0 +1,1066 @@
+import { PALETTE } from './palette';
+
+export interface SpriteVariant {
+  canvas: HTMLCanvasElement;
+  flash: HTMLCanvasElement;
+  width: number;
+  height: number;
+}
+
+export interface SpriteBank {
+  heroDown: SpriteVariant[];
+  heroUp: SpriteVariant[];
+  heroSide: SpriteVariant[];
+  heroSideFlip: SpriteVariant[];
+  heroDownIdle: SpriteVariant[];
+  heroUpIdle: SpriteVariant[];
+  heroSideIdle: SpriteVariant[];
+  heroSideIdleFlip: SpriteVariant[];
+  slime: SpriteVariant[];
+  miniSlime: SpriteVariant[];
+  skeleton: SpriteVariant[];
+  skeletonDraw: SpriteVariant;
+  bat: SpriteVariant[];
+  boss: SpriteVariant[];
+  bossSlam: SpriteVariant;
+  floors: HTMLCanvasElement[];
+  wallTop: HTMLCanvasElement;
+  wallFront: HTMLCanvasElement;
+  wallBrick: HTMLCanvasElement;
+  pillar: HTMLCanvasElement;
+  crate: SpriteVariant;
+  crateCracked: SpriteVariant;
+  pot: SpriteVariant;
+  potCracked: SpriteVariant;
+  torch: HTMLCanvasElement[];
+  spikeOff: HTMLCanvasElement;
+  spikeWarn: HTMLCanvasElement;
+  spikeOn: HTMLCanvasElement;
+  heart: HTMLCanvasElement;
+  coin: HTMLCanvasElement[];
+  xpGem: HTMLCanvasElement[];
+  arrow: HTMLCanvasElement;
+}
+
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  return [c, ctx];
+}
+
+function renderMatrix(matrix: string[], flipX = false, flashColor?: string): HTMLCanvasElement {
+  const h = matrix.length;
+  const w = matrix[0].length;
+  const [canvas, ctx] = makeCanvas(w, h);
+  for (let y = 0; y < h; y++) {
+    const row = matrix[y];
+    for (let x = 0; x < w; x++) {
+      const ch = row[flipX ? w - 1 - x : x];
+      const color = PALETTE[ch];
+      if (!color) continue;
+      ctx.fillStyle = flashColor ?? color;
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
+  return canvas;
+}
+
+function buildVariant(matrix: string[], flipX = false): SpriteVariant {
+  const h = matrix.length;
+  const w = matrix[0].length;
+  return {
+    canvas: renderMatrix(matrix, flipX),
+    flash: renderMatrix(matrix, flipX, PALETTE['w']),
+    width: w,
+    height: h,
+  };
+}
+
+// ============================================================
+// HERO SPRITES (16x16) — Knight with crimson cape & gold crest
+// ============================================================
+const HERO_DOWN_0 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kkawaaawkk...',
+  '..kllaaaaalllk..',
+  '..klawwwwwwalk..',
+  '..klwkwkkwkwlk..',
+  '..kllwaaaawllk..',
+  '..krrkkwwkkrrk..',
+  '.krrrklllkrrkrk.',
+  '.krkrklylkkrkrk.',
+  '.krrkllallkkrkk.',
+  '..k.kbbllbbk.k..',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const HERO_DOWN_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kkawaaawkk...',
+  '..kllaaaaalllk..',
+  '..klawwwwwwalk..',
+  '..klwkwkkwkwlk..',
+  '..kllwaaaawllk..',
+  '..krrkkwwkkrrk..',
+  '.krrrklllkrrkrk.',
+  '.krkrklylkkrkrk.',
+  '.krrkllallkkrkk.',
+  '....kbbllbbk....',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+];
+
+const HERO_DOWN_W1 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kkawaaawkk...',
+  '..kllaaaaalllk..',
+  '..klawwwwwwalk..',
+  '..klwkwkkwkwlk..',
+  '..kllwaaaawllk..',
+  '..krrkkwwkkrrk..',
+  '.krrrklllkrrkrk.',
+  '.krkrklylkkrkrk.',
+  '..krkllallkkrk..',
+  '...kbbbllbbbk...',
+  '...kbk...kpk....',
+  '...kkk...kkk....',
+  '................',
+  '................',
+];
+
+const HERO_DOWN_W3 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kkawaaawkk...',
+  '..kllaaaaalllk..',
+  '..klawwwwwwalk..',
+  '..klwkwkkwkwlk..',
+  '..kllwaaaawllk..',
+  '..krrkkwwkkrrk..',
+  '.krrrklllkrrkrk.',
+  '.krkrklylkkrkrk.',
+  '..krkllallkkrk..',
+  '...kbbllbbbk....',
+  '....kpk...kbk...',
+  '....kkk...kkk...',
+  '................',
+  '................',
+];
+
+const HERO_UP_0 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kllaaaallk...',
+  '..kllaawwaallk..',
+  '..kllaaaaalllk..',
+  '..kllllllllllk..',
+  '..krrkllkllrrk..',
+  '.krrrrrrrrrrrrk.',
+  '.krrorrrrrrorrk.',
+  '.krrrrrrrrrrrrk.',
+  '.krrkrrrrrrkrrk.',
+  '..k.krk..krk.k..',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const HERO_UP_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kllaaaallk...',
+  '..kllaawwaallk..',
+  '..kllaaaaalllk..',
+  '..kllllllllllk..',
+  '..krrkllkllrrk..',
+  '.krrrrrrrrrrrrk.',
+  '.krrorrrrrrorrk.',
+  '.krrrrrrrrrrrrk.',
+  '..krrkrrrrkrrk..',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const HERO_UP_W1 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kllaaaallk...',
+  '..kllaawwaallk..',
+  '..kllaaaaalllk..',
+  '..kllllllllllk..',
+  '..krrkllkllrrk..',
+  '.krrrrrrrrrrrrk.',
+  '.krrorrrrrrorrk.',
+  '.krrrrrrrrrrrrk.',
+  '..krrkrrrrkrrk..',
+  '...kbk...kpk....',
+  '...kkk...kkk....',
+  '................',
+  '................',
+  '................',
+];
+
+const HERO_UP_W3 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kllaaaallk...',
+  '..kllaawwaallk..',
+  '..kllaaaaalllk..',
+  '..kllllllllllk..',
+  '..krrkllkllrrk..',
+  '.krrrrrrrrrrrrk.',
+  '.krrorrrrrrorrk.',
+  '.krrrrrrrrrrrrk.',
+  '..krrkrrrrkrrk..',
+  '....kpk...kbk...',
+  '....kkk...kkk...',
+  '................',
+  '................',
+  '................',
+];
+
+// Facing RIGHT (flipped for LEFT)
+const HERO_SIDE_0 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kklaaaawkk...',
+  '...kllaaaawlk...',
+  '..kllaawwwwwk...',
+  '..kllaawwkwwk...',
+  '..krrllaaaaak...',
+  '.krrrkllwwllk...',
+  '.krrokllayllk...',
+  '.krrklllaalkk...',
+  '.krrkbbllbbk....',
+  '..k..kbkkbk.....',
+  '.....kbkkpk.....',
+  '.....kkkkkk.....',
+  '................',
+  '................',
+];
+
+const HERO_SIDE_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kklaaaawkk...',
+  '...kllaaaawlk...',
+  '..kllaawwwwwk...',
+  '..kllaawwkwwk...',
+  '..krrllaaaaak...',
+  '.krrrkllwwllk...',
+  '.krrokllayllk...',
+  '.krrklllaalkk...',
+  '..k.kbbllbbk....',
+  '.....kbkkbk.....',
+  '.....kbkkpk.....',
+  '.....kkkkkk.....',
+  '................',
+];
+
+const HERO_SIDE_W1 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kklaaaawkk...',
+  '...kllaaaawlk...',
+  '..kllaawwwwwk...',
+  '..kllaawwkwwk...',
+  '..krrllaaaaak...',
+  '.krrrkllwwllk...',
+  '.krrokllayllk...',
+  '.krrklllaalkk...',
+  '..k.kbbllbbk....',
+  '....kbk..kbk....',
+  '...kbk....kpk...',
+  '...kkk....kkk...',
+  '................',
+  '................',
+];
+
+const HERO_SIDE_W3 = [
+  '.....kkkkkk.....',
+  '....kyyyyyyk....',
+  '...kklaaaawkk...',
+  '...kllaaaawlk...',
+  '..kllaawwwwwk...',
+  '..kllaawwkwwk...',
+  '..krrllaaaaak...',
+  '.krrrkllwwllk...',
+  '.krrokllayllk...',
+  '.krrklllaalkk...',
+  '..k.kbbllbbk....',
+  '.....kbbkbk.....',
+  '....kpk.kbk.....',
+  '....kkk.kkk.....',
+  '................',
+  '................',
+];
+
+// ============================================================
+// SLIME (16x16) & MINI-SLIME (8x8)
+// ============================================================
+const SLIME_0 = [
+  '................',
+  '................',
+  '................',
+  '......kkkk......',
+  '....kkmmmmkk....',
+  '...kmwmmmmmmk...',
+  '..kmwmwmmmmmmk..',
+  '..kmmmmmmmmmmk..',
+  '.kmmmkmmmmkmmmk.',
+  '.kmmmkmmmmkmmmk.',
+  '.kmmgmmggmmgmmk.',
+  '.kggmmmmmmmmggk.',
+  '..kggggggggggk..',
+  '...kkkkkkkkkk...',
+  '................',
+  '................',
+];
+
+const SLIME_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '.....kkkkkk.....',
+  '...kkmmmmmmkk...',
+  '..kmwmmmmmmmmk..',
+  '.kmwmwmmmmmmmmk.',
+  '.kmmmkmmmmkmmmk.',
+  '.kmmmkmmmmkmmmk.',
+  'kmmggmmggmmggmmk',
+  'kggggggggggggggk',
+  '.kkkkkkkkkkkkkk.',
+  '................',
+  '................',
+];
+
+const MINI_SLIME_0 = [
+  '..kkkk..',
+  '.kmmmmk.',
+  'kmwmmmmk',
+  'kmkmmkmk',
+  'kmmggmmk',
+  '.kggggk.',
+  '..kkkk..',
+  '........',
+];
+
+const MINI_SLIME_1 = [
+  '........',
+  '.kkkkkk.',
+  'kmwmmmmk',
+  'kmkmmkmk',
+  'kggggggk',
+  'kggggggk',
+  '.kkkkkk.',
+  '........',
+];
+
+// ============================================================
+// SKELETON ARCHER (16x16)
+// ============================================================
+const SKELETON_0 = [
+  '.....kkkkkk.....',
+  '....kwwwwwwk....',
+  '...kwwaaaawwk...',
+  '...kwwkwwkwwk...',
+  '...kwwkwwkwwk...',
+  '....kwawwawk.kb.',
+  '...k.kwwwwk.kbnk',
+  '..kvkkakkaakbnk.',
+  '.kvvkawkkwakbnk.',
+  '.kvvkkwwwwkkb.k.',
+  '..k..kawwak..k..',
+  '.....kw..wk.....',
+  '.....ka..ak.....',
+  '.....kw..wk.....',
+  '.....kk..kk.....',
+  '................',
+];
+
+const SKELETON_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....kwwwwwwk....',
+  '...kwwaaaawwk...',
+  '...kwwkwwkwwk...',
+  '...kwwkwwkwwk...',
+  '....kwawwawk.kb.',
+  '...k.kwwwwk.kbnk',
+  '..kvkkakkaakbnk.',
+  '.kvvkawkkwakbnk.',
+  '.kvvkkwwwwkkb.k.',
+  '.....kawwak..k..',
+  '....kw....wk....',
+  '....ka....ak....',
+  '....kk....kk....',
+  '................',
+];
+
+const SKELETON_DRAW = [
+  '.....kkkkkk.....',
+  '....kwwwwwwk....',
+  '...kwwaaaawwk...',
+  '...kwwkwwkwwk...',
+  '...kwwkwwkwwk...',
+  '....kwawwawk.kb.',
+  '..kvkkwwwwkkbwnk',
+  '.kvvkawkkwawwwnk',
+  '.kvvkkakkaakbwnk',
+  '..k..kwwwwkkb.k.',
+  '.....kawwak..k..',
+  '.....kw..wk.....',
+  '.....ka..ak.....',
+  '.....kw..wk.....',
+  '.....kk..kk.....',
+  '................',
+];
+
+// ============================================================
+// SHADOW BAT (16x16)
+// ============================================================
+const BAT_0 = [
+  '................',
+  '.k............k.',
+  'kdk...kkkk...kdk',
+  'kvdk.kdvvdk.kdvK'.toLowerCase(),
+  'kvvdkdvvvvdkdvvk',
+  '.kvvvdvrwrdvvvk.',
+  '..kvvvvddvvvvvk.',
+  '...kdvvwwvvddk..',
+  '....kkdvvvdkk...',
+  '......k..k......',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+];
+
+const BAT_1 = [
+  '................',
+  '................',
+  '................',
+  '......kkkk......',
+  '.....kdvvdk.....',
+  '....kdvvvvdk....',
+  '...kdvvrwrdvk...',
+  '..kdvvvddvvvdk..',
+  '.kvvvvdkkdvvvvk.',
+  'kdvvdk.kk.kdvvdk',
+  'kvdk........kdvk',
+  'kdk..........kdk',
+  '.k............k.',
+  '................',
+  '................',
+  '................',
+];
+
+// ============================================================
+// CRYPT KNIGHT BOSS (24x24)
+// ============================================================
+const BOSS_0 = [
+  '....kk............kk....',
+  '...kywk..kkkkkk..kwyk...',
+  '...kwwkklaaaaaalkkwwk...',
+  '....kwwlaallllaalwwk....',
+  '.....kllaakkkaalllk.....',
+  '.....klakkkkkkkalkk.....',
+  '.....klakookkoolakk.....',
+  '.....klakyykkyylakk.....',
+  '..kkkklakkkkkkklakkkkk..',
+  '.kllallakllwwllkalalllk.',
+  'klaaalllkllrrllklllaaalk',
+  'klallkrrkllrrllkrrkllalk',
+  'kllkkrrrrklaalkrrrrkkllk',
+  '.kk.krrorklaalkrorrk.kk.',
+  '....krrrklaaalkrrrrk.kpk',
+  '....krrkllallallkrrk.kak',
+  '....krrkllkyyklkrrrk.kak',
+  '....k..kllallalk..k..kak',
+  '.......kllk..kllk....kyk',
+  '.......kppk..kppk....kbk',
+  '.......kllk..kllk...kbkk',
+  '.......kddk..kddk...kkk.',
+  '.......kkkk..kkkk.......',
+  '........................',
+];
+
+const BOSS_1 = [
+  '........................',
+  '....kk............kk....',
+  '...kywk..kkkkkk..kwyk...',
+  '...kwwkklaaaaaalkkwwk...',
+  '....kwwlaallllaalwwk....',
+  '.....kllaakkkaalllk.....',
+  '.....klakkkkkkkalkk.....',
+  '.....klakookkoolakk.....',
+  '.....klakyykkyylakk.....',
+  '..kkkklakkkkkkklakkkkk..',
+  '.kllallakllwwllkalalllk.',
+  'klaaalllkllrrllklllaaalk',
+  'klallkrrkllrrllkrrkllalk',
+  'kllkkrrrrklaalkrrrrkkllk',
+  '.kk.krrorklaalkrorrk.kpk',
+  '....krrrklaaalkrrrrk.kak',
+  '....krrkllallallkrrk.kak',
+  '....krrkllkyyklkrrrk.kak',
+  '.......kllallalk.....kyk',
+  '......kllk....kllk...kbk',
+  '......kppk....kppk..kbkk',
+  '......kddk....kddk..kkk.',
+  '......kkkk....kkkk......',
+  '........................',
+];
+
+const BOSS_SLAM = [
+  '....kk............kk....',
+  '...koyk..kkkkkk..kyok...',
+  '...kyykkloooooolkkyyk...',
+  '....kyylaallllaalyyk....',
+  '.....kllaakkkaalllk.....',
+  '.....klakkkkkkkalkk.....',
+  '.....klakyykkyylakk.....',
+  '..kkkklakyykkyylakkkkk..',
+  '.kllallakllwwllkalalllk.',
+  'klaaalllklloooollllaaalk',
+  'klallkrrklloooolrrkllalk',
+  'kllkkrrrrklaalkrrrrkkllk',
+  '.kk.krrorklaalkrorrk.kk.',
+  '....krrrklaaalkrrrrk....',
+  '...krrrkllallallkrrrk...',
+  '...krrk.llkyyklk.krrk...',
+  '..kllk..kllallalk.kllk..',
+  '..kppk..kll..kllk.kppk..',
+  '..kddk..kpp..kppk.kddk..',
+  '..kkkk..kkk..kkkk.kkkk..',
+  '.....kkkyyyyyyyykkk.....',
+  '....kooyywwwwwwyyook....',
+  '.....kkkkkkkkkkkkkk.....',
+  '........................',
+];
+
+// ============================================================
+// ENVIRONMENT TILES (16x16)
+// ============================================================
+const FLOOR_0 = [
+  'pppppppppppppppp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssppssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pppppppppppppppp',
+];
+
+const FLOOR_1 = [
+  'pppppppppppppppp',
+  'pssssssssssssssp',
+  'pssspssssssssssp',
+  'pssssppssssssssp',
+  'pssssssppssssssp',
+  'pssssssspssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssspssssp',
+  'pssssssssppssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'psssllsssssssssp',
+  'pppppppppppppppp',
+];
+
+const FLOOR_2 = [
+  'pppppppppppppppp',
+  'pssssssspssssssp',
+  'pssssssspssssssp',
+  'pssssssspssssssp',
+  'pssssssspssssssp',
+  'pssssssspssssssp',
+  'pssssssspssssssp',
+  'pppppppppppppppp',
+  'pssspssssssssssp',
+  'pssspssssssssssp',
+  'pssspssssssssssp',
+  'pssspsssllsssssp',
+  'pssspssssssssssp',
+  'pssspssssssssssp',
+  'pssspssssssssssp',
+  'pppppppppppppppp',
+];
+
+const FLOOR_3 = [
+  'pppppppppppppppp',
+  'pssssssssssssssp',
+  'pssllssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssssppssssssp',
+  'psssssspddpssssp',
+  'pssssssspppssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'psssssssggsssssp',
+  'pssssssssgsssssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pppppppppppppppp',
+];
+
+const WALL_TOP = [
+  'kkkkkkkkkkkkkkkk',
+  'kddddddddddddddk',
+  'kddpddpddpddpddk',
+  'kddddddddddddddk',
+  'kdpddpddpddpdddk',
+  'kddddddddddddddk',
+  'kddddddddddddddk',
+  'kppppppppppppppk',
+  'ksspssspssspsssk',
+  'ksspssspssspsssk',
+  'kppppppppppppppk',
+  'ksssspssspssspsk',
+  'ksssspssspssspsk',
+  'kppppppppppppppk',
+  'kddddddddddddddk',
+  'kkkkkkkkkkkkkkkk',
+];
+
+const WALL_FRONT = [
+  'llllllllllllllll',
+  'kssssssssssssssk',
+  'ksssspssssspsssk',
+  'kppppppppppppppk',
+  'kspssssspssssspk',
+  'kspssssspssssspk',
+  'kppppppppppppppk',
+  'ksssspssssspsssk',
+  'ksssspssssspsssk',
+  'kddddddddddddddk',
+  'kddpddpddpddpddk',
+  'kddddddddddddddk',
+  'kddddddddddddddk',
+  'kddddddddddddddk',
+  'kppppppppppppppk',
+  'kkkkkkkkkkkkkkkk',
+];
+
+const WALL_BRICK = [
+  'kkkkkkkkkkkkkkkk',
+  'kddddddddddddddk',
+  'kdppddppddppddpk',
+  'kddddddddddddddk',
+  'kddppddppddppddk',
+  'kddddddddddddddk',
+  'kddddddddddddddk',
+  'kdppddppddppddpk',
+  'kddddddddddddddk',
+  'kddppddppddppddk',
+  'kddddddddddddddk',
+  'kddddddddddddddk',
+  'kddppddppddppddk',
+  'kddddddddddddddk',
+  'kddddddddddddddk',
+  'kkkkkkkkkkkkkkkk',
+];
+
+const PILLAR = [
+  '..kkkkkkkkkkkk..',
+  '.kllllllllllllk.',
+  '.klaaaaaaaaaalk.',
+  '.klaaassssaaalk.',
+  '.klasllllllsalk.',
+  '.kllllllllllllk.',
+  '.kssllllllllssk.',
+  '.ksspssssssppsk.',
+  '.ksspssssssppsk.',
+  '.ksspssssssppsk.',
+  '.ksspllllllppsk.',
+  '.ksspssssssppsk.',
+  '.ksspssssssppsk.',
+  '.kpppsssssspppk.',
+  '.kllppppppppllk.',
+  '..kkkkkkkkkkkk..',
+];
+
+const CRATE = [
+  '.kkkkkkkkkkkkkk.',
+  'knnnnnnnnnnnnnnk',
+  'knbbbbbbbbbbbbnk',
+  'knbnnbnnnnnbnbnk',
+  'knbnnnbnnnbnnbnk',
+  'knbnnbbnnbbnnbnk',
+  'knbnnnbbnbnnnbnk',
+  'knbnbbnbbnbbnbnk',
+  'knbnnnbbnbnnnbnk',
+  'knbnnbbnnbbnnbnk',
+  'knbnnnbnnnbnnbnk',
+  'knbnnbnnnnnbnbnk',
+  'knbbbbbbbbbbbbnk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbkkkkkkkkkkbbk',
+  '.kkkkkkkkkkkkkk.',
+];
+
+const CRATE_CRACKED = [
+  '.kkkkkkkkkkkkkk.',
+  'knnnnnnnnnnnnnnk',
+  'knbbbbkbbbbbbbnk',
+  'knbnnkknnnnbnbnk',
+  'knbnnnkknnbnnbnk',
+  'knbnnbbkknbbnbnk',
+  'knbnnnbkknnnnbnk',
+  'knbnbkknbbnbbnbk',
+  'knbnkbnbbnbnnbnk',
+  'knbnnbbnnbbnnbnk',
+  'knbnnnbnnnbnnbnk',
+  'knbnnbnnnnnbnbnk',
+  'knbbbbbbbbbbbbnk',
+  'kbbbbbbbbbbbbbbk',
+  'kbbkkkkkkkkkkbbk',
+  '.kkkkkkkkkkkkkk.',
+];
+
+const POT = [
+  '................',
+  '.....kkkkkk.....',
+  '....knnoonnk....',
+  '....kbbbbbbk....',
+  '.....knnnnk.....',
+  '...kkbbbbbbkk...',
+  '..knnnnnnnnnnk..',
+  '..knnooooonnnk..',
+  '..knyyyyyyyynk..',
+  '..knnnnnnnnnnk..',
+  '..kbbnnnnnnbbk..',
+  '...kbbbbbbbbk...',
+  '....kbbbbbbk....',
+  '.....kkkkkk.....',
+  '................',
+  '................',
+];
+
+const POT_CRACKED = [
+  '................',
+  '.....kkkkkk.....',
+  '....knnoonnk....',
+  '....kbbbbbbk....',
+  '.....knkknk.....',
+  '...kkbbkkbbkk...',
+  '..knnnnkkonnnk..',
+  '..knnoookonnnk..',
+  '..knyyykkyyynk..',
+  '..knnnnkkonnnk..',
+  '..kbbnnnnnnbbk..',
+  '...kbbbbbbbbk...',
+  '....kbbbbbbk....',
+  '.....kkkkkk.....',
+  '................',
+  '................',
+];
+
+const TORCH_0 = [
+  '.......y........',
+  '......yyy.......',
+  '.....oywyo......',
+  '.....oywyo......',
+  '.....oooyo......',
+  '......ooo.......',
+  '.....klllk......',
+  '.....kbbbk......',
+  '......kbk.......',
+  '......kbk.......',
+  '......kbk.......',
+  '......kpk.......',
+  '.......k........',
+  '................',
+  '................',
+  '................',
+];
+
+const TORCH_1 = [
+  '........y.......',
+  '......oyo.......',
+  '.....oyyyo......',
+  '.....oywyo......',
+  '......oyoo......',
+  '......ooo.......',
+  '.....klllk......',
+  '.....kbbbk......',
+  '......kbk.......',
+  '......kbk.......',
+  '......kbk.......',
+  '......kpk.......',
+  '.......k........',
+  '................',
+  '................',
+  '................',
+];
+
+const TORCH_2 = [
+  '......y.........',
+  '.....oyo........',
+  '......yyo.......',
+  '.....oywyo......',
+  '.....oyyoo......',
+  '......ooo.......',
+  '.....klllk......',
+  '.....kbbbk......',
+  '......kbk.......',
+  '......kbk.......',
+  '......kbk.......',
+  '......kpk.......',
+  '.......k........',
+  '................',
+  '................',
+  '................',
+];
+
+const TORCH_3 = [
+  '.......o........',
+  '......yyy.......',
+  '......ywyo......',
+  '.....oyyyo......',
+  '.....ooyoo......',
+  '......ooo.......',
+  '.....klllk......',
+  '.....kbbbk......',
+  '......kbk.......',
+  '......kbk.......',
+  '......kbk.......',
+  '......kpk.......',
+  '.......k........',
+  '................',
+  '................',
+  '................',
+];
+
+const SPIKE_OFF = [
+  'pppppppppppppppp',
+  'pssssssssssssssp',
+  'psdkkpsssspkkdsp',
+  'psdkkpsssspkkdsp',
+  'psspppsssspppssp',
+  'pssssssssssssssp',
+  'pssssssssssssssp',
+  'pssssdkkpssssssp',
+  'pssssdkkpssssssp',
+  'pssssspppssssssp',
+  'pssssssssssssssp',
+  'psdkkpsssspkkdsp',
+  'psdkkpsssspkkdsp',
+  'psspppsssspppssp',
+  'pssssssssssssssp',
+  'pppppppppppppppp',
+];
+
+const SPIKE_WARN = [
+  'pppppppppppppppp',
+  'pssssoooooossssp',
+  'psdkkpsssspkkdsp',
+  'psoropssssporosp',
+  'psspppsssspppssp',
+  'pssssssssssssssp',
+  'psssssoropsssssp',
+  'psssskawkksssssp',
+  'psssskrrkksssssp',
+  'pssssspppssssssp',
+  'pssssssssssssssp',
+  'psdkkpsssspkkdsp',
+  'psoropssssporosp',
+  'psspppsssspppssp',
+  'pssssoooooossssp',
+  'pppppppppppppppp',
+];
+
+const SPIKE_ON = [
+  'pppkppppppppkppp',
+  'pskwkpsssspkwksp',
+  'pskakpsssspkaksp',
+  'psklkpsssspklksp',
+  'psdkkpsssspkkdsp',
+  'pssssssksssssssp',
+  'pssssskwkssssssp',
+  'pssssskakssssssp',
+  'psssssklkssssssp',
+  'pssssdkkkssssssp',
+  'psskppppppppkssp',
+  'pskwkpsssspkwksp',
+  'pskakpsssspkaksp',
+  'psklkpsssspklksp',
+  'psdkkpsssspkkdsp',
+  'pppppppppppppppp',
+];
+
+// ============================================================
+// PICKUPS & PROJECTILES (8x8)
+// ============================================================
+const HEART = [
+  '.kk..kk.',
+  'krrkkrrk',
+  'krwrrrrk',
+  'krrrrrrk',
+  '.krrrrk.',
+  '..krrk..',
+  '...kk...',
+  '........',
+];
+
+const COIN_0 = [
+  '..kkkk..',
+  '.kyyyyk.',
+  'kywyyoyk',
+  'kyyoyoyk',
+  'kyyoyoyk',
+  'kyyoooyk',
+  '.kyyyyk.',
+  '..kkkk..',
+];
+
+const COIN_1 = [
+  '...kk...',
+  '..kyyk..',
+  '..kwyk..',
+  '..kyok..',
+  '..kyok..',
+  '..koyk..',
+  '..kyyk..',
+  '...kk...',
+];
+
+const XP_GEM_0 = [
+  '...kk...',
+  '..kcck..',
+  '.kcwwck.',
+  'kcwccwck',
+  'kcccccck',
+  '.kcccck.',
+  '..kcck..',
+  '...kk...',
+];
+
+const XP_GEM_1 = [
+  '...kk...',
+  '..kwwk..',
+  '.kcccck.',
+  'kcwccwck',
+  'kcccccck',
+  '.kcccck.',
+  '..kcck..',
+  '...kk...',
+];
+
+const ARROW = [
+  '.....k..',
+  'kkkkkkwk',
+  'awbbbnwk',
+  'kkkkkkwk',
+  '.....k..',
+  '........',
+  '........',
+  '........',
+];
+
+let cachedBank: SpriteBank | null = null;
+
+export function getSpriteBank(): SpriteBank {
+  if (cachedBank) return cachedBank;
+
+  cachedBank = {
+    heroDown: [
+      buildVariant(HERO_DOWN_0),
+      buildVariant(HERO_DOWN_W1),
+      buildVariant(HERO_DOWN_0),
+      buildVariant(HERO_DOWN_W3),
+    ],
+    heroUp: [
+      buildVariant(HERO_UP_0),
+      buildVariant(HERO_UP_W1),
+      buildVariant(HERO_UP_0),
+      buildVariant(HERO_UP_W3),
+    ],
+    heroSide: [
+      buildVariant(HERO_SIDE_0),
+      buildVariant(HERO_SIDE_W1),
+      buildVariant(HERO_SIDE_0),
+      buildVariant(HERO_SIDE_W3),
+    ],
+    heroSideFlip: [
+      buildVariant(HERO_SIDE_0, true),
+      buildVariant(HERO_SIDE_W1, true),
+      buildVariant(HERO_SIDE_0, true),
+      buildVariant(HERO_SIDE_W3, true),
+    ],
+    heroDownIdle: [buildVariant(HERO_DOWN_0), buildVariant(HERO_DOWN_1)],
+    heroUpIdle: [buildVariant(HERO_UP_0), buildVariant(HERO_UP_1)],
+    heroSideIdle: [buildVariant(HERO_SIDE_0), buildVariant(HERO_SIDE_1)],
+    heroSideIdleFlip: [buildVariant(HERO_SIDE_0, true), buildVariant(HERO_SIDE_1, true)],
+    slime: [buildVariant(SLIME_0), buildVariant(SLIME_1)],
+    miniSlime: [buildVariant(MINI_SLIME_0), buildVariant(MINI_SLIME_1)],
+    skeleton: [buildVariant(SKELETON_0), buildVariant(SKELETON_1)],
+    skeletonDraw: buildVariant(SKELETON_DRAW),
+    bat: [buildVariant(BAT_0), buildVariant(BAT_1)],
+    boss: [buildVariant(BOSS_0), buildVariant(BOSS_1)],
+    bossSlam: buildVariant(BOSS_SLAM),
+    floors: [
+      renderMatrix(FLOOR_0),
+      renderMatrix(FLOOR_1),
+      renderMatrix(FLOOR_2),
+      renderMatrix(FLOOR_3),
+    ],
+    wallTop: renderMatrix(WALL_TOP),
+    wallFront: renderMatrix(WALL_FRONT),
+    wallBrick: renderMatrix(WALL_BRICK),
+    pillar: renderMatrix(PILLAR),
+    crate: buildVariant(CRATE),
+    crateCracked: buildVariant(CRATE_CRACKED),
+    pot: buildVariant(POT),
+    potCracked: buildVariant(POT_CRACKED),
+    torch: [
+      renderMatrix(TORCH_0),
+      renderMatrix(TORCH_1),
+      renderMatrix(TORCH_2),
+      renderMatrix(TORCH_3),
+    ],
+    spikeOff: renderMatrix(SPIKE_OFF),
+    spikeWarn: renderMatrix(SPIKE_WARN),
+    spikeOn: renderMatrix(SPIKE_ON),
+    heart: renderMatrix(HEART),
+    coin: [renderMatrix(COIN_0), renderMatrix(COIN_1)],
+    xpGem: [renderMatrix(XP_GEM_0), renderMatrix(XP_GEM_1)],
+    arrow: renderMatrix(ARROW),
+  };
+
+  return cachedBank;
+}
