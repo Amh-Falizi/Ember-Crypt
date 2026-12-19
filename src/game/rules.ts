@@ -22,13 +22,14 @@ export const BOSS_KINDS: readonly BossKind[] = ['crypt_knight', 'magma_golem', '
 
 export const TWIN_SLASH_DELAY = 0.1;
 export const ROGUE_HAND_DELAY = 0.055;
-export const ARROW_DROP_START_DIST = 64;
-export const ARROW_MAX_DIST = 108;
+export const ARROW_DROP_START_DIST = 40;
+export const ARROW_MAX_DIST = 72;
 export const ARROW_DROP_GRAVITY = 260;
 export const ARROW_MAX_DROP = 12;
 export const ROGUE_DAGGER_SPREAD = 0.36;
 export const ROGUE_DAGGER_HAND_OFFSET = 4;
 export const ROGUE_DAGGER_HALF_ARC = Math.PI * 0.24;
+export const MAX_PLAYER_PROJECTILES = 3;
 
 export interface ClassDef {
   id: ClassId;
@@ -36,6 +37,7 @@ export interface ClassDef {
   weapon: string;
   role: string;
   maxHp: number;
+  maxHpCap: number;
   speedMult: number;
   dashCooldownMult: number;
   attackStyle: AttackStyle;
@@ -61,11 +63,12 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     weapon: 'BROADSWORD',
     role: 'TANK',
     maxHp: 8,
+    maxHpCap: 14,
     speedMult: 1.0,
     dashCooldownMult: 1.0,
     attackStyle: 'melee',
-    baseDamage: 22,
-    attackCooldown: 0.29,
+    baseDamage: 11,
+    attackCooldown: 0.27,
     slashRadius: 24,
     slashHalfArc: Math.PI * 0.48,
     dualArc: false,
@@ -77,13 +80,14 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     id: 'rogue',
     name: 'ROGUE',
     weapon: 'DAGGERS',
-    role: 'SWIFT',
+    role: 'BURST',
     maxHp: 6,
+    maxHpCap: 10,
     speedMult: 1.28,
     dashCooldownMult: 0.68,
     attackStyle: 'melee',
     baseDamage: 12,
-    attackCooldown: 0.15,
+    attackCooldown: 0.22,
     slashRadius: 16,
     slashHalfArc: ROGUE_DAGGER_HALF_ARC,
     dualArc: true,
@@ -96,39 +100,41 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     name: 'MAGE',
     weapon: 'STAFF',
     role: 'GLASS CANNON',
-    maxHp: 4,
+    maxHp: 2,
+    maxHpCap: 6,
     speedMult: 0.94,
     dashCooldownMult: 1.08,
     attackStyle: 'projectile',
-    baseDamage: 34,
-    attackCooldown: 0.42,
+    baseDamage: 22,
+    attackCooldown: 0.48,
     slashRadius: 18,
     slashColor: '#38b6d6',
     projectileStyle: 'bolt',
-    projectileSpeed: 168,
-    projectilePierce: 2,
-    knockback: 110,
+    projectileSpeed: 164,
+    projectilePierce: 1,
+    knockback: 100,
     accent: '#38b6d6',
   },
   archer: {
     id: 'archer',
     name: 'ARCHER',
     weapon: 'LONGBOW',
-    role: 'RANGED',
-    maxHp: 5,
+    role: 'SKIRMISHER',
+    maxHp: 4,
+    maxHpCap: 8,
     speedMult: 1.08,
     dashCooldownMult: 0.94,
     attackStyle: 'projectile',
-    baseDamage: 13,
-    attackCooldown: 0.28,
+    baseDamage: 9,
+    attackCooldown: 0.3,
     slashRadius: 18,
     slashColor: '#f7cf4f',
     projectileStyle: 'arrow',
-    projectileSpeed: 198,
+    projectileSpeed: 192,
     projectilePierce: 0,
     projectileDropStartDist: ARROW_DROP_START_DIST,
     projectileMaxDist: ARROW_MAX_DIST,
-    knockback: 78,
+    knockback: 70,
     accent: '#e86a24',
   },
 };
@@ -204,7 +210,7 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
   {
     id: 'twin_slash',
     name: 'TWIN SLASH',
-    desc: 'Delayed follow-up arc / extra shot',
+    desc: 'Follow-up arc / +1 shot (max 3)',
     accent: '#f7cf4f',
     maxLevel: 2,
   },
@@ -246,7 +252,7 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
   {
     id: 'iron_edge',
     name: 'EMBER EDGE',
-    desc: '+35% damage & wider arc / pierce',
+    desc: '+22% damage & wider arc / pierce',
     accent: '#f7cf4f',
     maxLevel: 3,
   },
@@ -560,10 +566,21 @@ export function addXp(
 export function rollUpgradeChoices(
   currentUpgrades: Partial<Record<UpgradeId, number>>,
   rng: () => number = Math.random,
-  count = 3
+  count = 3,
+  classId?: ClassId,
+  currentMaxHp?: number
 ): UpgradeDef[] {
-  const eligible = UPGRADE_POOL.filter((u) => (currentUpgrades[u.id] ?? 0) < u.maxLevel);
-  const pool = [...(eligible.length >= count ? eligible : UPGRADE_POOL)];
+  const heartCapped =
+    classId !== undefined &&
+    currentMaxHp !== undefined &&
+    currentMaxHp >= CLASS_DEFS[classId].maxHpCap;
+
+  const eligible = UPGRADE_POOL.filter((u) => {
+    if (u.id === 'max_heart' && heartCapped) return false;
+    return (currentUpgrades[u.id] ?? 0) < u.maxLevel;
+  });
+  const fallbackPool = UPGRADE_POOL.filter((u) => !(u.id === 'max_heart' && heartCapped));
+  const pool = [...(eligible.length >= count ? eligible : fallbackPool)];
   const picks: UpgradeDef[] = [];
 
   while (picks.length < count && pool.length > 0) {
@@ -574,14 +591,19 @@ export function rollUpgradeChoices(
   return picks;
 }
 
-export function applyUpgrade(stats: PlayerStats, id: UpgradeId): PlayerStats {
+export function applyUpgrade(
+  stats: PlayerStats,
+  id: UpgradeId,
+  classId: ClassId = 'knight'
+): PlayerStats {
   const prevLvl = stats.upgrades[id] ?? 0;
   const nextUpgrades = { ...stats.upgrades, [id]: prevLvl + 1 };
   let maxHp = stats.maxHp;
   let hp = stats.hp;
 
   if (id === 'max_heart') {
-    maxHp = Math.min(16, maxHp + 2);
+    const cap = CLASS_DEFS[classId].maxHpCap;
+    maxHp = Math.min(cap, maxHp + 2);
     hp = Math.min(maxHp, hp + 2);
   }
 
@@ -591,6 +613,16 @@ export function applyUpgrade(stats: PlayerStats, id: UpgradeId): PlayerStats {
     hp,
     upgrades: nextUpgrades,
   };
+}
+
+export function resolveProjectileAngles(
+  baseAngle: number,
+  twinSlashLevel: number
+): number[] {
+  const level = Math.max(0, Math.floor(twinSlashLevel));
+  if (level <= 0) return [baseAngle];
+  if (level === 1) return [baseAngle - 0.11, baseAngle + 0.11];
+  return [baseAngle, baseAngle - 0.22, baseAngle + 0.22];
 }
 
 export function computeDerivedCombat(
@@ -608,11 +640,11 @@ export function computeDerivedCombat(
 
   return {
     moveSpeed: 68 * cls.speedMult * (1 + swift * 0.16),
-    slashDamage: Math.round(cls.baseDamage * (1 + edge * 0.35)),
+    slashDamage: Math.round(cls.baseDamage * (1 + edge * 0.22)),
     slashRadius: cls.slashRadius + edge * (cls.dualArc ? 2 : 3),
     slashHalfArc: cls.slashHalfArc ?? Math.PI * 0.48,
     dualArc: Boolean(cls.dualArc),
-    slashCooldown: Math.max(cls.id === 'rogue' ? 0.1 : 0.18, cls.attackCooldown - swift * 0.015),
+    slashCooldown: Math.max(cls.id === 'rogue' ? 0.13 : 0.19, cls.attackCooldown - swift * 0.015),
     dashCooldown: Math.max(
       0.34,
       0.92 * cls.dashCooldownMult * Math.pow(0.75, dash) * (1 - swift * 0.06)
@@ -622,7 +654,7 @@ export function computeDerivedCombat(
     flameTrailLevel: flame,
     vampEveryKills: vamp > 0 ? Math.max(3, 7 - vamp) : 0,
     lightningLevel: lightning,
-    lightningDamage: lightning > 0 ? 10 + lightning * 7 : 0,
+    lightningDamage: lightning > 0 ? 8 + lightning * 6 : 0,
     attackStyle: cls.attackStyle,
     slashColor: cls.slashColor,
     projectileStyle: cls.projectileStyle ?? 'arrow',
@@ -634,28 +666,53 @@ export function computeDerivedCombat(
   };
 }
 
+export interface SpawnModifier {
+  isElite: boolean;
+  isChampion: boolean;
+}
+
 export interface WavePlan {
   wave: number;
   isBossWave: boolean;
   spawns: EnemyKind[];
+  spawnModifiers: SpawnModifier[];
   hpScale: number;
   speedScale: number;
 }
 
-export function buildWavePlan(wave: number): WavePlan {
+export function computeEnemyHpScale(
+  wave: number,
+  playerLevel = 1,
+  isBoss = false
+): number {
+  const w = Math.max(1, Math.floor(wave));
+  const lvl = Math.max(1, Math.floor(playerLevel));
+  const waveScale = 1 + (w - 1) * 0.14;
+  const levelScale = 1 + (lvl - 1) * 0.11;
+  const bossBonus = isBoss ? 1 + (lvl - 1) * 0.08 : 1;
+  return waveScale * levelScale * bossBonus;
+}
+
+export function buildWavePlan(wave: number, playerLevel = 1): WavePlan {
   const w = Math.max(1, Math.floor(wave));
   const isBossWave = w % 5 === 0;
   const spawns: EnemyKind[] = [];
-  const hpScale = 1 + (w - 1) * 0.12;
+  const spawnModifiers: SpawnModifier[] = [];
+  const hpScale = computeEnemyHpScale(w, playerLevel, false);
   const speedScale = Math.min(1.55, 1 + (w - 1) * 0.045);
 
   if (isBossWave) {
     spawns.push('boss');
+    spawnModifiers.push({ isElite: false, isChampion: false });
     const escorts = Math.min(4, 1 + Math.floor(w / 5));
     for (let i = 0; i < escorts; i++) {
       spawns.push(i % 2 === 0 ? 'skeleton' : 'bat');
+      spawnModifiers.push({
+        isElite: w >= 10 && i === 0,
+        isChampion: false,
+      });
     }
-    return { wave: w, isBossWave, spawns, hpScale, speedScale };
+    return { wave: w, isBossWave, spawns, spawnModifiers, hpScale, speedScale };
   }
 
   const totalCount = Math.min(14, 3 + Math.floor(w * 1.45));
@@ -670,9 +727,26 @@ export function buildWavePlan(wave: number): WavePlan {
       else if (mod === 2 || mod === 3) spawns.push('skeleton');
       else spawns.push('bat');
     }
+    spawnModifiers.push({ isElite: false, isChampion: false });
   }
 
-  return { wave: w, isBossWave, spawns, hpScale, speedScale };
+  // Promote elite variants starting Wave 2, plus periodic mini-boss Champions
+  if (w >= 2) {
+    const eliteQuota = Math.min(
+      Math.max(1, Math.floor(totalCount / 3)),
+      1 + Math.floor((w - 2) / 2)
+    );
+    const hasChampion = w >= 3 && (w % 3 === 0 || w % 5 === 4);
+    for (let i = 0; i < eliteQuota; i++) {
+      const idx = Math.min(totalCount - 1, totalCount - 1 - i * 2);
+      if (idx >= 0 && spawnModifiers[idx]) {
+        const isChamp = hasChampion && i === 0;
+        spawnModifiers[idx] = { isElite: true, isChampion: isChamp };
+      }
+    }
+  }
+
+  return { wave: w, isBossWave, spawns, spawnModifiers, hpScale, speedScale };
 }
 
 export function shouldSlimeSplit(kind: EnemyKind, wave: number): boolean {
@@ -683,7 +757,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
   switch (kind) {
     case 'slime':
       return {
-        hp: Math.round(32 * hpScale),
+        hp: Math.round(42 * hpScale),
         speed: 26 * speedScale,
         radius: 6,
         xp: 14,
@@ -693,7 +767,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
       };
     case 'miniSlime':
       return {
-        hp: Math.round(16 * hpScale),
+        hp: Math.round(22 * hpScale),
         speed: 36 * speedScale,
         radius: 4,
         xp: 8,
@@ -703,7 +777,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
       };
     case 'skeleton':
       return {
-        hp: Math.round(36 * hpScale),
+        hp: Math.round(48 * hpScale),
         speed: 22 * speedScale,
         radius: 6,
         xp: 20,
@@ -713,7 +787,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
       };
     case 'bat':
       return {
-        hp: Math.round(24 * hpScale),
+        hp: Math.round(32 * hpScale),
         speed: 44 * speedScale,
         radius: 5,
         xp: 18,
@@ -723,15 +797,51 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
       };
     case 'boss':
       return {
-        hp: Math.round(220 * hpScale),
+        hp: Math.round(340 * hpScale),
         speed: 28 * Math.min(1.28, speedScale),
         radius: 10,
-        xp: 110,
-        coins: 18,
-        score: 500,
+        xp: 120,
+        coins: 20,
+        score: 550,
         damage: 2,
       };
   }
+}
+
+export function applyEliteModifiers<
+  T extends {
+    hp: number;
+    speed: number;
+    radius: number;
+    xp: number;
+    coins: number;
+    score: number;
+    damage: number;
+  },
+>(base: T, isElite = false, isChampion = false): T {
+  if (!isElite && !isChampion) return base;
+  if (isChampion) {
+    return {
+      ...base,
+      hp: Math.round(base.hp * 3.6),
+      speed: base.speed * 1.28,
+      radius: base.radius + 2,
+      xp: Math.round(base.xp * 3.6),
+      coins: Math.round(base.coins * 4),
+      score: Math.round(base.score * 4),
+      damage: base.damage + 1,
+    };
+  }
+  return {
+    ...base,
+    hp: Math.round(base.hp * 2.3),
+    speed: base.speed * 1.22,
+    radius: base.radius + 1,
+    xp: Math.round(base.xp * 2.4),
+    coins: Math.round(base.coins * 2.5),
+    score: Math.round(base.score * 2.5),
+    damage: base.damage + 1,
+  };
 }
 
 export function normalizeVector(dx: number, dy: number): Vec2 {

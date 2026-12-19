@@ -4,12 +4,15 @@
  */
 
 export type MusicTrack =
-  | 'dungeon'
+  | 'char_knight'
+  | 'char_rogue'
+  | 'char_mage'
+  | 'char_archer'
   | 'boss_crypt_knight'
   | 'boss_magma_golem'
   | 'boss_bone_lich';
 
-type DrumStyle = 'standard' | 'march' | 'stomp' | 'toccata';
+type DrumStyle = 'heroic' | 'groove' | 'shimmer' | 'jig' | 'march' | 'stomp' | 'toccata';
 
 interface TrackDef {
   stepMs: number;
@@ -26,48 +29,165 @@ interface TrackDef {
   arpEveryStep: boolean;
 }
 
-const OPEN_MUSIC_GAIN = 0.85;
-const DUCKED_MUSIC_GAIN = 0.26;
-const OPEN_FILTER_HZ = 2600;
+const OPEN_MUSIC_GAIN = 0.82;
+const DUCKED_MUSIC_GAIN = 0.24;
+const OPEN_FILTER_HZ = 2200;
 const DUCKED_FILTER_HZ = 520;
 
 const TRACKS: Record<MusicTrack, TrackDef> = {
-  // 64-step (4-bar, 8th-note) A harmonic minor dungeon pulse: Am -> F -> Dm -> E
-  dungeon: {
-    stepMs: 180,
-    drumStyle: 'standard',
-    bassVol: 0.11,
-    bassSawVol: 0.032,
-    leadVol: 0.052,
-    leadType: 'square',
-    arpVol: 0.032,
+  // Knight: Gallant Crest — bright upbeat G major / E minor anthem (178ms/step)
+  char_knight: {
+    stepMs: 178,
+    drumStyle: 'heroic',
+    bassVol: 0.1,
+    bassSawVol: 0.02,
+    leadVol: 0.038,
+    leadType: 'triangle',
+    arpVol: 0.024,
     arpType: 'triangle',
     arpEveryStep: false,
     bass: [
-      110.0, 0, 110.0, 130.81, 146.83, 0, 130.81, 110.0,
-      110.0, 0, 110.0, 164.81, 146.83, 0, 130.81, 98.0,
-      87.31, 0, 87.31, 110.0, 130.81, 0, 110.0, 87.31,
-      87.31, 0, 87.31, 130.81, 110.0, 0, 98.0, 87.31,
-      146.83, 0, 146.83, 174.61, 164.81, 0, 146.83, 110.0,
-      146.83, 0, 146.83, 174.61, 196.0, 0, 174.61, 146.83,
-      82.41, 0, 82.41, 103.83, 123.47, 0, 103.83, 82.41,
-      82.41, 0, 103.83, 123.47, 164.81, 0, 123.47, 98.0,
+      196.0, 0, 146.83, 0, 196.0, 0, 246.94, 0,
+      164.81, 0, 123.47, 0, 164.81, 0, 196.0, 0,
+      130.81, 0, 164.81, 0, 196.0, 0, 164.81, 0,
+      146.83, 0, 185.0, 0, 220.0, 0, 146.83, 0,
+      196.0, 0, 146.83, 0, 196.0, 0, 246.94, 0,
+      164.81, 0, 196.0, 0, 246.94, 0, 196.0, 0,
+      130.81, 0, 196.0, 0, 146.83, 0, 220.0, 0,
+      196.0, 0, 146.83, 196.0, 246.94, 0, 0, 0,
     ],
     lead: [
-      659.25, 0, 587.33, 523.25, 493.88, 0, 523.25, 440.0,
-      659.25, 0, 698.46, 659.25, 587.33, 0, 523.25, 0,
-      523.25, 0, 440.0, 523.25, 587.33, 0, 523.25, 440.0,
-      698.46, 0, 659.25, 587.33, 523.25, 0, 440.0, 0,
-      587.33, 0, 698.46, 659.25, 587.33, 0, 440.0, 587.33,
-      698.46, 0, 783.99, 698.46, 659.25, 0, 587.33, 0,
-      659.25, 0, 493.88, 659.25, 830.61, 0, 659.25, 587.33,
-      493.88, 0, 523.25, 587.33, 659.25, 0, 493.88, 0,
+      392.0, 493.88, 587.33, 0, 783.99, 0, 659.25, 587.33,
+      493.88, 0, 587.33, 659.25, 493.88, 0, 0, 0,
+      523.25, 0, 659.25, 587.33, 523.25, 493.88, 392.0, 0,
+      440.0, 0, 587.33, 0, 587.33, 523.25, 493.88, 0,
+      392.0, 493.88, 587.33, 0, 783.99, 0, 880.0, 783.99,
+      659.25, 0, 587.33, 493.88, 659.25, 0, 0, 0,
+      523.25, 587.33, 659.25, 0, 587.33, 0, 493.88, 440.0,
+      392.0, 0, 493.88, 0, 587.33, 0, 0, 0,
     ],
     arpChords: [
+      [196.0, 246.94, 293.66, 392.0], // G
+      [164.81, 196.0, 246.94, 329.63], // Em
+      [261.63, 329.63, 392.0, 523.25], // C
+      [146.83, 185.0, 220.0, 293.66], // D
+    ],
+  },
+
+  // Rogue: Shadow Jig — funky nimble A major / F# minor groove (162ms/step)
+  char_rogue: {
+    stepMs: 162,
+    drumStyle: 'groove',
+    bassVol: 0.1,
+    bassSawVol: 0.022,
+    leadVol: 0.034,
+    leadType: 'square',
+    arpVol: 0.022,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      185.0, 0, 0, 185.0, 220.0, 0, 185.0, 0,
+      146.83, 0, 0, 146.83, 185.0, 0, 164.81, 0,
+      220.0, 0, 0, 220.0, 246.94, 0, 220.0, 0,
+      164.81, 0, 196.0, 0, 185.0, 0, 164.81, 0,
+      185.0, 0, 0, 185.0, 220.0, 0, 246.94, 0,
+      146.83, 0, 0, 185.0, 220.0, 0, 185.0, 0,
+      123.47, 0, 146.83, 0, 164.81, 0, 207.65, 0,
+      185.0, 0, 164.81, 0, 146.83, 0, 0, 0,
+    ],
+    lead: [
+      554.37, 0, 440.0, 554.37, 659.25, 0, 0, 554.37,
+      587.33, 0, 440.0, 0, 493.88, 440.0, 369.99, 0,
+      440.0, 0, 554.37, 659.25, 739.99, 0, 659.25, 0,
+      554.37, 493.88, 440.0, 0, 493.88, 0, 0, 0,
+      659.25, 0, 554.37, 440.0, 554.37, 0, 739.99, 0,
+      659.25, 0, 587.33, 554.37, 440.0, 0, 0, 0,
+      493.88, 0, 587.33, 0, 659.25, 0, 554.37, 493.88,
+      440.0, 0, 369.99, 0, 440.0, 0, 0, 0,
+    ],
+    arpChords: [
+      [185.0, 220.0, 277.18, 369.99], // F#m
+      [146.83, 185.0, 220.0, 293.66], // D
+      [220.0, 277.18, 329.63, 440.0], // A
+      [164.81, 207.65, 246.94, 329.63], // E
+    ],
+  },
+
+  // Mage: Starlight Pulse — sparkling upbeat C major / A minor synth-pop (172ms/step)
+  char_mage: {
+    stepMs: 172,
+    drumStyle: 'shimmer',
+    bassVol: 0.095,
+    bassSawVol: 0.018,
+    leadVol: 0.038,
+    leadType: 'triangle',
+    arpVol: 0.025,
+    arpType: 'triangle',
+    arpEveryStep: true,
+    bass: [
+      130.81, 0, 196.0, 0, 130.81, 0, 164.81, 0,
+      110.0, 0, 164.81, 0, 110.0, 0, 130.81, 0,
+      174.61, 0, 220.0, 0, 174.61, 0, 130.81, 0,
+      196.0, 0, 146.83, 0, 196.0, 0, 164.81, 0,
+      130.81, 0, 196.0, 0, 261.63, 0, 196.0, 0,
+      110.0, 0, 164.81, 0, 220.0, 0, 164.81, 0,
+      174.61, 0, 130.81, 0, 196.0, 0, 246.94, 0,
+      130.81, 0, 196.0, 0, 261.63, 0, 0, 0,
+    ],
+    lead: [
+      523.25, 0, 659.25, 0, 783.99, 659.25, 587.33, 0,
+      523.25, 0, 440.0, 523.25, 659.25, 0, 0, 0,
+      698.46, 0, 659.25, 587.33, 523.25, 0, 440.0, 0,
+      587.33, 0, 659.25, 0, 587.33, 493.88, 392.0, 0,
+      783.99, 0, 659.25, 0, 880.0, 783.99, 659.25, 0,
+      523.25, 0, 659.25, 523.25, 440.0, 0, 0, 0,
+      698.46, 0, 587.33, 0, 783.99, 659.25, 587.33, 0,
+      523.25, 0, 392.0, 493.88, 523.25, 0, 0, 0,
+    ],
+    arpChords: [
+      [261.63, 329.63, 392.0, 523.25], // C
       [220.0, 261.63, 329.63, 440.0], // Am
       [174.61, 220.0, 261.63, 349.23], // F
-      [293.66, 349.23, 440.0, 523.25], // Dm7
-      [164.81, 207.65, 246.94, 329.63], // E
+      [196.0, 246.94, 293.66, 392.0], // G
+    ],
+  },
+
+  // Archer: Briarwood Hop — breezy D major / B minor woodland hop (168ms/step)
+  char_archer: {
+    stepMs: 168,
+    drumStyle: 'jig',
+    bassVol: 0.1,
+    bassSawVol: 0.018,
+    leadVol: 0.036,
+    leadType: 'triangle',
+    arpVol: 0.022,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      146.83, 0, 220.0, 0, 146.83, 0, 185.0, 0,
+      123.47, 0, 185.0, 0, 123.47, 0, 146.83, 0,
+      196.0, 0, 146.83, 0, 196.0, 0, 246.94, 0,
+      220.0, 0, 164.81, 0, 220.0, 0, 185.0, 0,
+      146.83, 0, 220.0, 0, 293.66, 0, 220.0, 0,
+      123.47, 0, 146.83, 0, 185.0, 0, 123.47, 0,
+      196.0, 0, 246.94, 0, 220.0, 0, 164.81, 0,
+      146.83, 0, 185.0, 220.0, 293.66, 0, 0, 0,
+    ],
+    lead: [
+      587.33, 659.25, 739.99, 0, 587.33, 0, 440.0, 0,
+      493.88, 587.33, 659.25, 0, 587.33, 0, 0, 0,
+      493.88, 0, 587.33, 739.99, 783.99, 739.99, 659.25, 0,
+      659.25, 0, 587.33, 554.37, 440.0, 0, 0, 0,
+      739.99, 0, 880.0, 739.99, 659.25, 0, 587.33, 0,
+      493.88, 0, 587.33, 659.25, 739.99, 0, 0, 0,
+      783.99, 739.99, 659.25, 0, 659.25, 587.33, 554.37, 0,
+      587.33, 0, 440.0, 0, 587.33, 0, 0, 0,
+    ],
+    arpChords: [
+      [146.83, 185.0, 220.0, 293.66], // D
+      [123.47, 146.83, 185.0, 246.94], // Bm
+      [196.0, 246.94, 293.66, 392.0], // G
+      [220.0, 277.18, 329.63, 440.0], // A
     ],
   },
 
@@ -200,7 +320,7 @@ export class RetroAudio {
   private musicStep = 0;
   private musicActive = false;
   private musicDucked = false;
-  private musicTrack: MusicTrack = 'dungeon';
+  private musicTrack: MusicTrack = 'char_knight';
   private musicIntensityLevel = 1;
 
   constructor(initialMuted = false, initialMusicMuted = false) {
@@ -390,13 +510,46 @@ export class RetroAudio {
   }
 
   private playMusicDrums(style: DrumStyle, stepInBar: number, bar: number): void {
-    if (style === 'standard') {
-      if (stepInBar % 8 === 0) {
-        this.playMusicTone(135, 'triangle', 0.09, 0.11, 42);
-      } else if (stepInBar % 8 === 4) {
-        this.playMusicNoise(0.065, 0.045, 1600);
+    if (style === 'heroic') {
+      if (stepInBar === 0 || stepInBar === 8 || stepInBar === 10) {
+        this.playMusicTone(135, 'triangle', 0.085, 0.095, 44);
+      } else if (stepInBar === 4 || stepInBar === 12) {
+        this.playMusicNoise(0.055, 0.036, 1700);
       } else if (stepInBar % 2 === 0) {
-        this.playMusicNoise(0.025, 0.022, 4200);
+        this.playMusicNoise(0.02, 0.014, 3600);
+      }
+      return;
+    }
+
+    if (style === 'groove') {
+      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10) {
+        this.playMusicTone(130, 'triangle', 0.075, 0.095, 42);
+      } else if (stepInBar === 4 || stepInBar === 12 || (bar === 3 && stepInBar === 14)) {
+        this.playMusicNoise(0.045, 0.036, 2200);
+      } else if (stepInBar % 2 === 1) {
+        this.playMusicNoise(0.018, 0.016, 4000);
+      }
+      return;
+    }
+
+    if (style === 'shimmer') {
+      if (stepInBar === 0 || stepInBar === 8) {
+        this.playMusicTone(125, 'triangle', 0.08, 0.075, 48);
+      } else if (stepInBar === 4 || stepInBar === 12) {
+        this.playMusicNoise(0.04, 0.024, 2400);
+      } else if (stepInBar % 4 === 2) {
+        this.playMusicNoise(0.022, 0.012, 4200);
+      }
+      return;
+    }
+
+    if (style === 'jig') {
+      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 8 || stepInBar === 14) {
+        this.playMusicTone(140, 'triangle', 0.07, 0.088, 50);
+      } else if (stepInBar === 4 || stepInBar === 12) {
+        this.playMusicNoise(0.042, 0.03, 2100);
+      } else if (stepInBar % 2 === 1) {
+        this.playMusicNoise(0.016, 0.014, 3800);
       }
       return;
     }

@@ -2,6 +2,7 @@ import { MusicTrack, RetroAudio } from './audio';
 import { PALETTE_HEX } from './palette';
 import {
   addXp,
+  applyEliteModifiers,
   applyUpgrade,
   ARENA_PILLARS,
   ARENA_SPIKES,
@@ -11,6 +12,7 @@ import {
   clampEntityToRoom,
   ClassId,
   computeDerivedCombat,
+  computeEnemyHpScale,
   createInitialStats,
   DEFAULT_TITLE_PROPS,
   EnemyKind,
@@ -35,6 +37,7 @@ import {
   PlayerStats,
   ProjectileStyle,
   Rect,
+  resolveProjectileAngles,
   resolveWorldObstacles,
   rollUpgradeChoices,
   ROOM_BOTTOM,
@@ -45,6 +48,7 @@ import {
   saveRecords,
   ScheduledMeleeStrike,
   shouldSlimeSplit,
+  SpawnModifier,
   SpikeDef,
   stepArrowBallistics,
   tickLavaPools,
@@ -185,6 +189,8 @@ interface EnemyEntity {
   dyingTimer: number;
   slashHitIds: number;
   lavaBurnTimer: number;
+  isElite?: boolean;
+  isChampion?: boolean;
 }
 
 interface PropEntity {
@@ -316,7 +322,7 @@ export class EmberCryptEngine {
   private sprites: SpriteBank;
   private roomBg: HTMLCanvasElement;
   private audio: RetroAudio;
-  private currentMusicTrack: MusicTrack = 'dungeon';
+  private currentMusicTrack: MusicTrack = 'char_knight';
   private onHudUpdate: (snapshot: HudSnapshot) => void;
 
   private rafId: number | null = null;
@@ -336,6 +342,7 @@ export class EmberCryptEngine {
   private waveBannerText = '';
   private waveClearDelay = 0;
   private pendingSpawns: EnemyKind[] = [];
+  private pendingSpawnModifiers: SpawnModifier[] = [];
   private spawnTimer = 0;
   private hpScale = 1;
   private speedScale = 1;
@@ -691,7 +698,7 @@ export class EmberCryptEngine {
         this.coopSlot = msg.slot;
         this.coopRoomCode = msg.roomCode;
         this.mode = 'playing';
-        this.syncMusicState('dungeon');
+        this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
         this.keysHeld.clear();
         this.syncBodyState();
         this.emitHud();
@@ -916,7 +923,7 @@ export class EmberCryptEngine {
           this.mode = 'playing';
           this.endReason = null;
           this.upgradeChoices = [];
-          this.syncMusicState('dungeon');
+          this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
           this.syncBodyState();
           this.emitHud();
           break;
@@ -1154,7 +1161,7 @@ export class EmberCryptEngine {
     this.clearPools();
 
     this.mode = 'playing';
-    this.syncMusicState('dungeon');
+    this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
     this.beginWave(1);
     this.syncBodyState();
     this.emitHud();
@@ -1237,7 +1244,7 @@ export class EmberCryptEngine {
     }
     const picked = this.upgradeChoices[index];
     if (!picked) return;
-    this.stats = applyUpgrade(this.stats, picked.id);
+    this.stats = applyUpgrade(this.stats, picked.id, this.selectedClass);
     this.upgradeChoices = [];
     this.selectedUpgradeIndex = 0;
     this.mode = 'playing';
@@ -1293,6 +1300,13 @@ export class EmberCryptEngine {
     }
   }
 
+  private classIdToMusicTrack(classId: ClassId): MusicTrack {
+    if (classId === 'rogue') return 'char_rogue';
+    if (classId === 'mage') return 'char_mage';
+    if (classId === 'archer') return 'char_archer';
+    return 'char_knight';
+  }
+
   private bossKindToMusicTrack(kind?: BossKind): MusicTrack {
     if (kind === 'magma_golem') return 'boss_magma_golem';
     if (kind === 'bone_lich') return 'boss_bone_lich';
@@ -1300,16 +1314,17 @@ export class EmberCryptEngine {
   }
 
   private resolveActiveMusicTrack(): MusicTrack {
+    const classTrack = this.classIdToMusicTrack(this.selectedClass);
     if (this.isCoop) {
       const liveBoss = this.netSnapshot?.enemies.find(
         (e) => e.kind === 'boss' && !e.dying
       );
-      return liveBoss ? this.bossKindToMusicTrack(liveBoss.bossKind) : 'dungeon';
+      return liveBoss ? this.bossKindToMusicTrack(liveBoss.bossKind) : classTrack;
     }
     const liveBoss = this.enemies.find(
       (e) => e.kind === 'boss' && e.dyingTimer <= 0
     );
-    return liveBoss ? this.bossKindToMusicTrack(liveBoss.bossKind) : 'dungeon';
+    return liveBoss ? this.bossKindToMusicTrack(liveBoss.bossKind) : classTrack;
   }
 
   private resolveIntensityLevel(): number {
@@ -1320,9 +1335,10 @@ export class EmberCryptEngine {
   }
 
   private syncMusicState(forceTrack?: MusicTrack): void {
+    const classTrack = this.classIdToMusicTrack(this.selectedClass);
     if (this.mode === 'title') {
-      this.currentMusicTrack = 'dungeon';
-      this.audio.setMusicState(false, 'dungeon', false, 1);
+      this.currentMusicTrack = classTrack;
+      this.audio.setMusicState(false, classTrack, false, 1);
       return;
     }
 
@@ -1408,7 +1424,7 @@ export class EmberCryptEngine {
   }
 
   private beginWave(waveNum: number): void {
-    const plan = buildWavePlan(waveNum);
+    const plan = buildWavePlan(waveNum, this.stats.level);
     this.wave = plan.wave;
     this.isBossWave = plan.isBossWave;
     if (!plan.isBossWave) {
@@ -1417,12 +1433,18 @@ export class EmberCryptEngine {
     }
     this.syncMusicState();
     this.pendingSpawns = [...plan.spawns];
+    this.pendingSpawnModifiers = [...plan.spawnModifiers];
     this.hpScale = plan.hpScale;
     this.speedScale = plan.speedScale;
     this.spawnTimer = waveNum === 1 ? 0.85 : 0.3;
     this.waveClearDelay = 0;
 
-    this.waveBannerText = plan.isBossWave ? 'BOSS WAVE' : `WAVE ${plan.wave}`;
+    const hasChampion = plan.spawnModifiers.some((m) => m.isChampion);
+    this.waveBannerText = plan.isBossWave
+      ? 'BOSS WAVE'
+      : hasChampion
+        ? `WAVE ${plan.wave} · CHAMP`
+        : `WAVE ${plan.wave}`;
     this.waveBannerTimer = 1.6;
     if (waveNum > 1) {
       this.audio.sfxWaveStart();
@@ -1449,11 +1471,18 @@ export class EmberCryptEngine {
     kind: EnemyKind,
     customX?: number,
     customY?: number,
-    forcedBossKind?: BossKind
+    forcedBossKind?: BossKind,
+    isElite = false,
+    isChampion = false
   ): void {
     const bossKind = kind === 'boss' ? forcedBossKind ?? pickRandomBossKind() : undefined;
     const bossDef = bossKind ? getBossDef(bossKind) : undefined;
-    const stats = getEnemyBaseStats(kind, this.hpScale, this.speedScale);
+    const effectiveHpScale =
+      kind === 'boss'
+        ? computeEnemyHpScale(this.wave, this.stats.level, true)
+        : this.hpScale;
+    const baseStats = getEnemyBaseStats(kind, effectiveHpScale, this.speedScale);
+    const stats = kind === 'boss' ? baseStats : applyEliteModifiers(baseStats, isElite, isChampion);
     const maxHp = bossDef ? Math.round(stats.hp * bossDef.hpMult) : stats.hp;
     const speed = bossDef ? stats.speed * bossDef.speedMult : stats.speed;
     let sx = customX ?? 0;
@@ -1514,6 +1543,8 @@ export class EmberCryptEngine {
       dyingTimer: 0,
       slashHitIds: -1,
       lavaBurnTimer: 0,
+      isElite: isElite || isChampion,
+      isChampion,
     });
 
     if (bossDef && bossKind) {
@@ -1523,13 +1554,16 @@ export class EmberCryptEngine {
       this.waveBannerTimer = 2.0;
       this.audio.sfxBossSlam();
       this.syncMusicState(this.bossKindToMusicTrack(bossKind));
+    } else if (isChampion) {
+      this.spawnFloatText('CHAMPION!', pos.x, pos.y - 14, PALETTE_HEX.gold);
+      this.audio.sfxWaveStart();
     }
 
     this.spawnBurst(
       pos.x,
       pos.y,
-      kind === 'boss' ? 22 : 8,
-      bossDef ? bossDef.accent : PALETTE_HEX.violet,
+      kind === 'boss' ? 22 : isChampion ? 16 : isElite ? 12 : 8,
+      bossDef ? bossDef.accent : isChampion ? PALETTE_HEX.gold : isElite ? PALETTE_HEX.ember : PALETTE_HEX.violet,
       46
     );
   }
@@ -1687,7 +1721,8 @@ export class EmberCryptEngine {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.enemies.length < 10) {
         const nextKind = this.pendingSpawns.shift()!;
-        this.spawnEnemy(nextKind);
+        const mod = this.pendingSpawnModifiers.shift() ?? { isElite: false, isChampion: false };
+        this.spawnEnemy(nextKind, undefined, undefined, undefined, mod.isElite, mod.isChampion);
         this.spawnTimer = nextKind === 'boss' ? 1.1 : Math.max(0.45, 0.9 - this.wave * 0.04);
       }
       return;
@@ -1836,13 +1871,7 @@ export class EmberCryptEngine {
 
   private performAttack(derived: ReturnType<typeof computeDerivedCombat>): void {
     if (derived.attackStyle === 'projectile') {
-      const angles = [this.facingAngle];
-      if (derived.twinSlashLevel >= 1) {
-        angles.push(this.facingAngle - 0.22, this.facingAngle + 0.22);
-      }
-      if (derived.twinSlashLevel >= 2) {
-        angles.push(this.facingAngle - 0.42, this.facingAngle + 0.42);
-      }
+      const angles = resolveProjectileAngles(this.facingAngle, derived.twinSlashLevel);
       for (const angle of angles) {
         const dx = Math.cos(angle);
         const dy = Math.sin(angle);
@@ -2122,26 +2151,39 @@ export class EmberCryptEngine {
 
     this.spawnBurst(e.x, e.y, e.kind === 'boss' ? 28 : 14, burstColor, e.kind === 'boss' ? 95 : 65);
 
-    // Slime split mechanic in Wave 2+
+    // Slime split mechanic in Wave 2+ (elites split into 3!)
     if (shouldSlimeSplit(e.kind, this.wave)) {
-      this.spawnEnemy('miniSlime', e.x - 6, e.y);
-      this.spawnEnemy('miniSlime', e.x + 6, e.y);
+      const splitCount = e.isElite ? 3 : 2;
+      for (let s = 0; s < splitCount; s++) {
+        const ox = (s - (splitCount - 1) / 2) * 8;
+        this.spawnEnemy('miniSlime', e.x + ox, e.y);
+      }
     }
 
-    // Drop XP gems & coins
-    const gemCount = e.kind === 'boss' ? 6 : 1;
+    // Drop XP gems & coins (bonus loot for elites & champions)
+    const gemCount = e.kind === 'boss' ? 6 : e.isChampion ? 4 : e.isElite ? 2 : 1;
     const gemVal = Math.max(1, Math.round(e.xp / gemCount));
     for (let i = 0; i < gemCount; i++) {
       this.spawnPickup('xp', e.x, e.y, gemVal);
     }
 
-    const coinCount = e.kind === 'boss' ? 6 : Math.random() < 0.7 ? 1 : 0;
+    const coinCount =
+      e.kind === 'boss'
+        ? 6
+        : e.isChampion
+          ? 4
+          : e.isElite
+            ? 3
+            : Math.random() < 0.7
+              ? 1
+              : 0;
     const coinVal = Math.max(1, Math.round(e.coins / Math.max(1, coinCount)));
     for (let i = 0; i < coinCount; i++) {
       this.spawnPickup('coin', e.x, e.y, coinVal);
     }
 
-    if (e.kind === 'boss' || (Math.random() < 0.14 && this.stats.hp < this.stats.maxHp)) {
+    const heartChance = e.isChampion ? 0.8 : e.isElite ? 0.45 : 0.14;
+    if (e.kind === 'boss' || (Math.random() < heartChance && this.stats.hp < this.stats.maxHp)) {
       this.spawnPickup('heart', e.x, e.y, 2);
     }
 
@@ -2389,14 +2431,32 @@ export class EmberCryptEngine {
             e.stateTimer = 0.42;
             e.aimX = toP.x;
             e.aimY = toP.y;
+            if (e.isElite) {
+              const boltAngle = Math.atan2(toP.y, toP.x);
+              this.projectiles.push({
+                x: e.x + toP.x * 5,
+                y: e.y + toP.y * 5,
+                vx: Math.cos(boltAngle) * 116,
+                vy: Math.sin(boltAngle) * 116,
+                life: 1.9,
+                damage: e.isChampion ? 2 : 1,
+                angle: boltAngle,
+                owner: 'enemy',
+                style: 'soul',
+                pierce: 0,
+                knockSpeed: 0,
+                hitEnemyIds: new Set(),
+              });
+              this.audio.sfxCastBolt();
+            }
           }
         } else if (e.state === 'attack') {
           e.stateTimer -= dt;
-          moveX = e.aimX * e.speed * 2.15;
-          moveY = e.aimY * e.speed * 2.15;
+          moveX = e.aimX * e.speed * (e.isElite ? 2.45 : 2.15);
+          moveY = e.aimY * e.speed * (e.isElite ? 2.45 : 2.15);
           if (e.stateTimer <= 0) {
             e.state = 'idle';
-            e.cooldown = 1.2 + Math.random() * 0.6;
+            e.cooldown = (e.isElite ? 0.85 : 1.2) + Math.random() * 0.5;
           }
         }
       } else if (e.kind === 'skeleton') {
@@ -2431,24 +2491,29 @@ export class EmberCryptEngine {
           }
           if (e.stateTimer <= 0) {
             const shotDir = normalizeVector(e.aimX - e.x, e.aimY - e.y);
-            this.projectiles.push({
-              x: e.x + shotDir.x * 6,
-              y: e.y + shotDir.y * 6,
-              vx: shotDir.x * 104,
-              vy: shotDir.y * 104,
-              life: 2.6,
-              damage: 1,
-              angle: Math.atan2(shotDir.y, shotDir.x),
-              owner: 'enemy',
-              style: 'arrow',
-              pierce: 0,
-              knockSpeed: 0,
-              hitEnemyIds: new Set(),
-            });
+            const baseAngle = Math.atan2(shotDir.y, shotDir.x);
+            const spreads = e.isElite ? [-0.22, 0, 0.22] : [0];
+            for (const offset of spreads) {
+              const ang = baseAngle + offset;
+              this.projectiles.push({
+                x: e.x + Math.cos(ang) * 6,
+                y: e.y + Math.sin(ang) * 6,
+                vx: Math.cos(ang) * (e.isElite ? 116 : 104),
+                vy: Math.sin(ang) * (e.isElite ? 116 : 104),
+                life: 2.6,
+                damage: 1,
+                angle: ang,
+                owner: 'enemy',
+                style: 'arrow',
+                pierce: 0,
+                knockSpeed: 0,
+                hitEnemyIds: new Set(),
+              });
+            }
             this.audio.sfxArrow();
             e.state = 'recover';
-            e.stateTimer = 0.35;
-            e.cooldown = 1.65 + Math.random() * 0.7;
+            e.stateTimer = e.isElite ? 0.26 : 0.35;
+            e.cooldown = (e.isElite ? 1.25 : 1.65) + Math.random() * 0.6;
           }
         } else if (e.state === 'recover') {
           e.stateTimer -= dt;
@@ -2925,7 +2990,13 @@ export class EmberCryptEngine {
   }
 
   private triggerLevelUp(): void {
-    this.upgradeChoices = rollUpgradeChoices(this.stats.upgrades, Math.random, 3);
+    this.upgradeChoices = rollUpgradeChoices(
+      this.stats.upgrades,
+      Math.random,
+      3,
+      this.selectedClass,
+      this.stats.maxHp
+    );
     this.selectedUpgradeIndex = 0;
     this.mode = 'upgrade';
     this.keysHeld.clear();
@@ -3401,12 +3472,90 @@ export class EmberCryptEngine {
     ctx.globalAlpha = 1;
   }
 
+  private drawEliteAura(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    isChampion: boolean
+  ): void {
+    const pulse = Math.sin(this.elapsedTime * (isChampion ? 7 : 5)) * 0.5 + 0.5;
+    const rx = (isChampion ? 9.5 : 8) + pulse * 1.6;
+    const ry = (isChampion ? 4.8 : 4) + pulse * 0.8;
+    const cx = Math.round(x);
+    const cy = Math.round(y + 4);
+
+    ctx.save();
+    ctx.globalAlpha *= isChampion ? 0.34 + pulse * 0.22 : 0.24 + pulse * 0.16;
+    ctx.fillStyle = isChampion ? PALETTE_HEX.gold : PALETTE_HEX.violet;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha *= 1.8;
+    ctx.strokeStyle = isChampion ? PALETTE_HEX.gold : PALETTE_HEX.ember;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Orbiting pixel ember sparks for champions
+    if (isChampion) {
+      ctx.fillStyle = PALETTE_HEX.gold;
+      for (let i = 0; i < 2; i++) {
+        const a = this.elapsedTime * 3.5 + i * Math.PI;
+        const sx = Math.round(cx + Math.cos(a) * rx);
+        const sy = Math.round(cy + Math.sin(a) * ry);
+        ctx.fillRect(sx, sy - 1, 2, 2);
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawEliteCrown(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    isChampion: boolean
+  ): void {
+    const cx = Math.round(x);
+    const bob = Math.round(Math.sin(this.elapsedTime * 6 + x * 0.1) * 0.8);
+    if (isChampion) {
+      const top = Math.round(y - 20 + bob);
+      // Ink outline
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(cx - 4, top, 9, 5);
+      // Gold crown spikes & band
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(cx - 3, top + 2, 7, 2);
+      ctx.fillRect(cx - 3, top + 1, 1, 1);
+      ctx.fillRect(cx, top, 1, 2);
+      ctx.fillRect(cx + 3, top + 1, 1, 1);
+      // Ruby center jewel
+      ctx.fillStyle = PALETTE_HEX.crimson;
+      ctx.fillRect(cx, top + 2, 1, 1);
+    } else {
+      const top = Math.round(y - 19 + bob);
+      // Crisp glowing diamond pip for elites
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(cx - 2, top + 1, 5, 3);
+      ctx.fillRect(cx - 1, top, 3, 5);
+      ctx.fillStyle = PALETTE_HEX.ember;
+      ctx.fillRect(cx - 1, top + 1, 3, 3);
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(cx, top + 2, 1, 1);
+    }
+  }
+
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity): void {
     if (e.dyingTimer > 0) {
       ctx.globalAlpha = Math.max(0, e.dyingTimer / 0.24);
     }
 
     const flash = e.flashTimer > 0 || (e.state === 'telegraph' && Math.floor(this.elapsedTime * 18) % 2 === 0);
+
+    if (e.isElite || e.isChampion) {
+      this.drawEliteAura(ctx, e.x, e.y, Boolean(e.isChampion));
+    }
 
     if (e.kind === 'slime') {
       const f = Math.sin(e.hopPhase) > 0.15 ? 0 : 1;
@@ -3447,8 +3596,12 @@ export class EmberCryptEngine {
       this.drawBossSprite(ctx, e.bossKind, e.state, flash, e.x, e.y);
     }
 
-    // Mini health bar above damaged non-boss enemies
-    if (e.kind !== 'boss' && e.hp < e.maxHp && e.dyingTimer <= 0) {
+    if ((e.isElite || e.isChampion) && e.kind !== 'boss' && e.dyingTimer <= 0) {
+      this.drawEliteCrown(ctx, e.x, e.y, Boolean(e.isChampion));
+    }
+
+    // Mini health bar above damaged non-boss enemies (or always for Champions)
+    if (e.kind !== 'boss' && (e.hp < e.maxHp || e.isChampion) && e.dyingTimer <= 0) {
       const bw = e.kind === 'miniSlime' ? 8 : 12;
       const ratio = Math.max(0, e.hp / e.maxHp);
       ctx.fillStyle = PALETTE_HEX.ink;
@@ -3748,6 +3901,9 @@ export class EmberCryptEngine {
         draw: () => {
           if (e.dying) ctx.globalAlpha = 0.5;
           const flash = e.flash || (e.state === 'telegraph' && Math.floor(this.elapsedTime * 18) % 2 === 0);
+          if (e.isElite || e.isChampion) {
+            this.drawEliteAura(ctx, interp.x, interp.y, Boolean(e.isChampion));
+          }
           if (e.kind === 'slime') {
             const v = this.sprites.slime[Math.sin(e.hopPhase) > 0.15 ? 0 : 1];
             const hop = Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
@@ -3772,6 +3928,9 @@ export class EmberCryptEngine {
             ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
             ctx.fillRect(Math.round(interp.x - 9), Math.round(interp.y + 7), 18, 4);
             this.drawBossSprite(ctx, e.bossKind, e.state, flash, interp.x, interp.y);
+          }
+          if ((e.isElite || e.isChampion) && e.kind !== 'boss' && !e.dying) {
+            this.drawEliteCrown(ctx, interp.x, interp.y, Boolean(e.isChampion));
           }
           ctx.globalAlpha = 1;
         },

@@ -68,6 +68,8 @@ export interface NetEnemyState {
   hopPhase: number;
   flash: boolean;
   dying: boolean;
+  isElite?: boolean;
+  isChampion?: boolean;
 }
 
 export interface NetPropState {

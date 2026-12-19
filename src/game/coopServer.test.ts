@@ -158,9 +158,9 @@ test('CoopRoom supports mixed classes, ranged weapons with no friendly fire, and
   assert.equal(knight.classId, 'knight');
   assert.equal(knight.maxHp, 8);
   assert.equal(mage.classId, 'mage');
-  assert.equal(mage.maxHp, 4);
+  assert.equal(mage.maxHp, 2);
   assert.equal(archer.classId, 'archer');
-  assert.equal(archer.maxHp, 5);
+  assert.equal(archer.maxHp, 4);
   assert.equal(rogue.classId, 'rogue');
   assert.equal(rogue.maxHp, 6);
 

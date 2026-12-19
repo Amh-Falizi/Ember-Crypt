@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addXp,
+  applyEliteModifiers,
   applyUpgrade,
+  ARROW_DROP_START_DIST,
+  ARROW_MAX_DIST,
   BOSS_KINDS,
   buildMeleeSlashSchedule,
   buildWavePlan,
@@ -10,10 +13,12 @@ import {
   CLASS_DEFS,
   CLASS_ORDER,
   computeDerivedCombat,
+  computeEnemyHpScale,
   createInitialStats,
   findRandomLavaEruptionSpot,
   generateWaveLayout,
   getBossDef,
+  getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
   isPointInLavaPool,
@@ -22,9 +27,11 @@ import {
   LAVA_ACTIVE_SECONDS,
   LAVA_TELEGRAPH_SECONDS,
   MAX_LAVA_POOLS,
+  MAX_PLAYER_PROJECTILES,
   normalizeVector,
   pickRandomBossKind,
   resolveCircleRect,
+  resolveProjectileAngles,
   rollUpgradeChoices,
   ROOM_LEFT,
   ROOM_RIGHT,
@@ -267,15 +274,22 @@ test('all four character classes have distinct weapon stats and sanitize safely'
   const archer = computeDerivedCombat({}, 'archer');
 
   assert.equal(CLASS_DEFS.knight.maxHp, 8);
+  assert.equal(CLASS_DEFS.knight.maxHpCap, 14);
   assert.equal(CLASS_DEFS.rogue.maxHp, 6);
-  assert.equal(CLASS_DEFS.archer.maxHp, 5);
-  assert.equal(CLASS_DEFS.mage.maxHp, 4);
+  assert.equal(CLASS_DEFS.rogue.maxHpCap, 10);
+  assert.equal(CLASS_DEFS.archer.maxHp, 4);
+  assert.equal(CLASS_DEFS.archer.maxHpCap, 8);
+  assert.equal(CLASS_DEFS.mage.maxHp, 2);
+  assert.equal(CLASS_DEFS.mage.maxHpCap, 6);
   assert.ok(CLASS_DEFS.mage.maxHp < CLASS_DEFS.archer.maxHp);
   assert.ok(CLASS_DEFS.archer.maxHp < CLASS_DEFS.rogue.maxHp);
-  assert.ok(mage.slashDamage > knight.slashDamage);
-  assert.ok(mage.slashDamage > archer.slashDamage);
+  assert.ok(CLASS_DEFS.rogue.maxHp < CLASS_DEFS.knight.maxHp);
+  // Damage ordering: Mage > Rogue (burst) > Knight (tank) > Archer (skirmisher)
   assert.ok(mage.slashDamage > rogue.slashDamage);
-  assert.ok(archer.slashDamage < mage.slashDamage);
+  assert.ok(rogue.slashDamage > knight.slashDamage);
+  assert.ok(knight.slashDamage > archer.slashDamage);
+  assert.equal(CLASS_DEFS.rogue.role, 'BURST');
+  assert.equal(CLASS_DEFS.archer.role, 'SKIRMISHER');
   assert.equal(knight.attackStyle, 'melee');
   assert.equal(rogue.attackStyle, 'melee');
   assert.equal(mage.attackStyle, 'projectile');
@@ -285,9 +299,11 @@ test('all four character classes have distinct weapon stats and sanitize safely'
   assert.ok(rogue.dashCooldown < knight.dashCooldown);
   assert.equal(rogue.dualArc, true);
   assert.equal(knight.dualArc, false);
-  assert.ok(mage.projectilePierce >= 2);
+  assert.equal(mage.projectilePierce, 1);
   assert.ok(archer.projectileSpeed > mage.projectileSpeed);
-  assert.ok(archer.projectileMaxDist > 0);
+  assert.equal(ARROW_DROP_START_DIST, 40);
+  assert.equal(ARROW_MAX_DIST, 72);
+  assert.equal(archer.projectileMaxDist, ARROW_MAX_DIST);
 });
 
 test('getMeleeStrikeSpecs gives Rogue two mini angled arcs and Knight one broad arc', () => {
@@ -360,4 +376,67 @@ test('pickRandomBossKind selects across all three bosses fairly', () => {
   assert.equal(seen.size, BOSS_KINDS.length);
 });
 
+test('max_heart enforces per-class heart caps and leaves upgrade pool once capped', () => {
+  for (const id of CLASS_ORDER) {
+    const def = CLASS_DEFS[id];
+    let stats = createInitialStats(id);
+    for (let i = 0; i < 8; i++) {
+      stats = applyUpgrade(stats, 'max_heart', id);
+      assert.ok(stats.maxHp <= def.maxHpCap);
+      assert.ok(stats.hp <= def.maxHpCap);
+    }
+    assert.equal(stats.maxHp, def.maxHpCap);
+
+    // Once capped, rollUpgradeChoices must never offer max_heart
+    for (let r = 0; r < 10; r++) {
+      const picks = rollUpgradeChoices(stats.upgrades, makeSeededRng(r + 1), 3, id, stats.maxHp);
+      assert.equal(picks.some((p) => p.id === 'max_heart'), false);
+    }
+  }
+});
+
+test('resolveProjectileAngles strictly caps player projectiles at 3', () => {
+  assert.equal(MAX_PLAYER_PROJECTILES, 3);
+  assert.equal(resolveProjectileAngles(0, 0).length, 1);
+  assert.equal(resolveProjectileAngles(0, 1).length, 2);
+  assert.equal(resolveProjectileAngles(0, 2).length, 3);
+  assert.equal(resolveProjectileAngles(0, 5).length, 3);
+});
+
+test('computeEnemyHpScale scales with both wave and player level with extra boss scaling', () => {
+  const base = computeEnemyHpScale(1, 1, false);
+  const higherWave = computeEnemyHpScale(4, 1, false);
+  const higherLvl = computeEnemyHpScale(1, 4, false);
+  const both = computeEnemyHpScale(4, 4, false);
+  const bossLvl = computeEnemyHpScale(5, 4, true);
+  const regularSame = computeEnemyHpScale(5, 4, false);
+
+  assert.equal(base, 1);
+  assert.ok(higherWave > base);
+  assert.ok(higherLvl > base);
+  assert.ok(both > higherWave && both > higherLvl);
+  assert.ok(bossLvl > regularSame);
+});
+
+test('buildWavePlan spawns elites on wave 2+, champions on milestone waves, and applyEliteModifiers boosts stats', () => {
+  const w1 = buildWavePlan(1, 1);
+  assert.equal(w1.spawnModifiers.some((m) => m.isElite || m.isChampion), false);
+
+  const w2 = buildWavePlan(2, 2);
+  assert.ok(w2.spawnModifiers.some((m) => m.isElite));
+  assert.equal(w2.spawnModifiers.some((m) => m.isChampion), false);
+
+  const w3 = buildWavePlan(3, 3);
+  assert.ok(w3.spawnModifiers.some((m) => m.isChampion));
+  assert.ok(w3.hpScale > buildWavePlan(3, 1).hpScale);
+
+  const base = getEnemyBaseStats('skeleton', 1, 1);
+  const elite = applyEliteModifiers(base, true, false);
+  const champ = applyEliteModifiers(base, true, true);
+  assert.ok(elite.hp > base.hp && champ.hp > elite.hp);
+  assert.ok(elite.speed > base.speed && champ.speed > elite.speed);
+  assert.ok(elite.xp > base.xp && champ.xp > elite.xp);
+  assert.ok(elite.coins > base.coins && champ.coins > elite.coins);
+  assert.ok(elite.damage > base.damage && champ.damage > base.damage);
+});
 

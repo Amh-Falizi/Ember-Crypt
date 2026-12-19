@@ -8,6 +8,7 @@ import {
 } from './protocol';
 import {
   addXp,
+  applyEliteModifiers,
   applyUpgrade,
   BossKind,
   buildMeleeSlashSchedule,
@@ -16,6 +17,7 @@ import {
   CLASS_DEFS,
   ClassId,
   computeDerivedCombat,
+  computeEnemyHpScale,
   createInitialStats,
   EnemyKind,
   findRandomLavaEruptionSpot,
@@ -35,6 +37,7 @@ import {
   PlayerStats,
   ProjectileStyle,
   Rect,
+  resolveProjectileAngles,
   resolveWorldObstacles,
   rollUpgradeChoices,
   ROOM_BOTTOM,
@@ -44,6 +47,7 @@ import {
   sanitizeClassId,
   ScheduledMeleeStrike,
   shouldSlimeSplit,
+  SpawnModifier,
   SpikeDef,
   stepArrowBallistics,
   tickLavaPools,
@@ -112,6 +116,8 @@ interface ServerEnemy {
   dyingTimer: number;
   slashHitIds: number;
   lavaBurnTimer: number;
+  isElite?: boolean;
+  isChampion?: boolean;
 }
 
 interface ServerProp {
@@ -211,6 +217,7 @@ export class CoopRoom {
   private waveBannerTimer = 1.6;
   private waveClearDelay = 0;
   private pendingSpawns: EnemyKind[] = [];
+  private pendingSpawnModifiers: SpawnModifier[] = [];
   private spawnTimer = 0.85;
   private hpScale = 1;
   private speedScale = 1;
@@ -313,7 +320,8 @@ export class CoopRoom {
     }
 
     for (const p of this.players.values()) {
-      p.maxHp = Math.min(16, CLASS_DEFS[p.classId].maxHp + this.bonusMaxHp);
+      const cap = CLASS_DEFS[p.classId].maxHpCap;
+      p.maxHp = Math.min(cap, CLASS_DEFS[p.classId].maxHp + this.bonusMaxHp);
       if (picked.id === 'max_heart' && !p.downed) {
         p.hp = Math.min(p.maxHp, p.hp + 2);
       }
@@ -444,7 +452,7 @@ export class CoopRoom {
 
   private beginWave(waveNum: number): void {
     const playerScale = 1 + Math.max(0, this.players.size - 1) * 0.45;
-    const plan = buildWavePlan(waveNum);
+    const plan = buildWavePlan(waveNum, this.stats.level);
     this.wave = plan.wave;
     this.isBossWave = plan.isBossWave;
     if (!plan.isBossWave) {
@@ -455,10 +463,12 @@ export class CoopRoom {
     this.speedScale = plan.speedScale;
 
     this.pendingSpawns = [...plan.spawns];
+    this.pendingSpawnModifiers = [...plan.spawnModifiers];
     // Add extra escort enemies for bigger co-op squads
     const extraCount = Math.max(0, this.players.size - 1);
     for (let i = 0; i < extraCount; i++) {
       this.pendingSpawns.push(i % 2 === 0 ? 'slime' : 'bat');
+      this.pendingSpawnModifiers.push({ isElite: waveNum >= 4 && i === 0, isChampion: false });
     }
 
     this.spawnTimer = waveNum === 1 ? 0.9 : 0.35;
@@ -518,7 +528,8 @@ export class CoopRoom {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.enemies.length < 14) {
         const nextKind = this.pendingSpawns.shift()!;
-        this.spawnEnemy(nextKind);
+        const mod = this.pendingSpawnModifiers.shift() ?? { isElite: false, isChampion: false };
+        this.spawnEnemy(nextKind, undefined, undefined, undefined, mod.isElite, mod.isChampion);
         this.spawnTimer = nextKind === 'boss' ? 1.0 : Math.max(0.4, 0.85 - this.wave * 0.04);
       }
       return;
@@ -537,11 +548,19 @@ export class CoopRoom {
     kind: EnemyKind,
     customX?: number,
     customY?: number,
-    forcedBossKind?: BossKind
+    forcedBossKind?: BossKind,
+    isElite = false,
+    isChampion = false
   ): void {
     const bossKind = kind === 'boss' ? forcedBossKind ?? pickRandomBossKind() : undefined;
     const bossDef = bossKind ? getBossDef(bossKind) : undefined;
-    const stats = getEnemyBaseStats(kind, this.hpScale, this.speedScale);
+    const playerScale = 1 + Math.max(0, this.players.size - 1) * 0.45;
+    const effectiveHpScale =
+      kind === 'boss'
+        ? computeEnemyHpScale(this.wave, this.stats.level, true) * playerScale
+        : this.hpScale;
+    const baseStats = getEnemyBaseStats(kind, effectiveHpScale, this.speedScale);
+    const stats = kind === 'boss' ? baseStats : applyEliteModifiers(baseStats, isElite, isChampion);
     const maxHp = bossDef ? Math.round(stats.hp * bossDef.hpMult) : stats.hp;
     const speed = bossDef ? stats.speed * bossDef.speedMult : stats.speed;
     let sx = customX ?? 160;
@@ -600,6 +619,8 @@ export class CoopRoom {
       dyingTimer: 0,
       slashHitIds: -1,
       lavaBurnTimer: 0,
+      isElite: isElite || isChampion,
+      isChampion,
     });
 
     if (bossDef && bossKind) {
@@ -747,13 +768,7 @@ export class CoopRoom {
     derived: ReturnType<typeof computeDerivedCombat>
   ): void {
     if (derived.attackStyle === 'projectile') {
-      const angles = [p.facingAngle];
-      if (derived.twinSlashLevel >= 1) {
-        angles.push(p.facingAngle - 0.22, p.facingAngle + 0.22);
-      }
-      if (derived.twinSlashLevel >= 2) {
-        angles.push(p.facingAngle - 0.42, p.facingAngle + 0.42);
-      }
+      const angles = resolveProjectileAngles(p.facingAngle, derived.twinSlashLevel);
       for (const angle of angles) {
         const dx = Math.cos(angle);
         const dy = Math.sin(angle);
@@ -953,23 +968,36 @@ export class CoopRoom {
       this.pendingEvents.push({ type: 'kill', x: e.x, y: e.y, kind: e.kind });
 
       if (shouldSlimeSplit(e.kind, this.wave)) {
-        this.spawnEnemy('miniSlime', e.x - 6, e.y);
-        this.spawnEnemy('miniSlime', e.x + 6, e.y);
+        const splitCount = e.isElite ? 3 : 2;
+        for (let s = 0; s < splitCount; s++) {
+          const ox = (s - (splitCount - 1) / 2) * 8;
+          this.spawnEnemy('miniSlime', e.x + ox, e.y);
+        }
       }
 
-      const gemCount = e.kind === 'boss' ? 6 : 1;
+      const gemCount = e.kind === 'boss' ? 6 : e.isChampion ? 4 : e.isElite ? 2 : 1;
       const gemVal = Math.max(1, Math.round(e.xp / gemCount));
       for (let i = 0; i < gemCount; i++) {
         this.spawnPickup('xp', e.x, e.y, gemVal);
       }
 
-      const coinCount = e.kind === 'boss' ? 6 : Math.random() < 0.72 ? 1 : 0;
+      const coinCount =
+        e.kind === 'boss'
+          ? 6
+          : e.isChampion
+            ? 4
+            : e.isElite
+              ? 3
+              : Math.random() < 0.72
+                ? 1
+                : 0;
       const coinVal = Math.max(1, Math.round(e.coins / Math.max(1, coinCount)));
       for (let i = 0; i < coinCount; i++) {
         this.spawnPickup('coin', e.x, e.y, coinVal);
       }
 
-      if (e.kind === 'boss' || Math.random() < 0.14) {
+      const heartChance = e.isChampion ? 0.8 : e.isElite ? 0.42 : 0.14;
+      if (e.kind === 'boss' || Math.random() < heartChance) {
         this.spawnPickup('heart', e.x, e.y, 2);
       }
       return true;
@@ -1183,14 +1211,32 @@ export class CoopRoom {
             e.stateTimer = 0.42;
             e.aimX = toP.x;
             e.aimY = toP.y;
+            if (e.isElite) {
+              const boltAngle = Math.atan2(toP.y, toP.x);
+              this.projectiles.push({
+                x: e.x + toP.x * 5,
+                y: e.y + toP.y * 5,
+                vx: Math.cos(boltAngle) * 116,
+                vy: Math.sin(boltAngle) * 116,
+                life: 1.9,
+                damage: e.isChampion ? 2 : 1,
+                angle: boltAngle,
+                owner: 'enemy',
+                style: 'soul',
+                pierce: 0,
+                knockSpeed: 0,
+                hitEnemyIds: new Set(),
+              });
+              this.pendingEvents.push({ type: 'shoot', style: 'soul' });
+            }
           }
         } else if (e.state === 'attack') {
           e.stateTimer -= dt;
-          moveX = e.aimX * e.speed * 2.15;
-          moveY = e.aimY * e.speed * 2.15;
+          moveX = e.aimX * e.speed * (e.isElite ? 2.45 : 2.15);
+          moveY = e.aimY * e.speed * (e.isElite ? 2.45 : 2.15);
           if (e.stateTimer <= 0) {
             e.state = 'idle';
-            e.cooldown = 1.2 + Math.random() * 0.6;
+            e.cooldown = (e.isElite ? 0.85 : 1.2) + Math.random() * 0.5;
           }
         }
       } else if (e.kind === 'skeleton') {
@@ -1221,24 +1267,29 @@ export class CoopRoom {
           }
           if (e.stateTimer <= 0) {
             const shotDir = normalizeVector(e.aimX - e.x, e.aimY - e.y);
-            this.projectiles.push({
-              x: e.x + shotDir.x * 6,
-              y: e.y + shotDir.y * 6,
-              vx: shotDir.x * 104,
-              vy: shotDir.y * 104,
-              life: 2.6,
-              damage: 1,
-              angle: Math.atan2(shotDir.y, shotDir.x),
-              owner: 'enemy',
-              style: 'arrow',
-              pierce: 0,
-              knockSpeed: 0,
-              hitEnemyIds: new Set(),
-            });
+            const baseAngle = Math.atan2(shotDir.y, shotDir.x);
+            const spreads = e.isElite ? [-0.22, 0, 0.22] : [0];
+            for (const offset of spreads) {
+              const ang = baseAngle + offset;
+              this.projectiles.push({
+                x: e.x + Math.cos(ang) * 6,
+                y: e.y + Math.sin(ang) * 6,
+                vx: Math.cos(ang) * (e.isElite ? 116 : 104),
+                vy: Math.sin(ang) * (e.isElite ? 116 : 104),
+                life: 2.6,
+                damage: 1,
+                angle: ang,
+                owner: 'enemy',
+                style: 'arrow',
+                pierce: 0,
+                knockSpeed: 0,
+                hitEnemyIds: new Set(),
+              });
+            }
             this.pendingEvents.push({ type: 'arrow' });
             e.state = 'recover';
-            e.stateTimer = 0.35;
-            e.cooldown = 1.65 + Math.random() * 0.7;
+            e.stateTimer = e.isElite ? 0.26 : 0.35;
+            e.cooldown = (e.isElite ? 1.25 : 1.65) + Math.random() * 0.6;
           }
         } else if (e.state === 'recover') {
           e.stateTimer -= dt;
@@ -1748,6 +1799,8 @@ export class CoopRoom {
         hopPhase: Math.round(e.hopPhase * 100) / 100,
         flash: e.flashTimer > 0,
         dying: e.dyingTimer > 0,
+        ...(e.isElite ? { isElite: true } : {}),
+        ...(e.isChampion ? { isChampion: true } : {}),
       })),
       pillars: this.pillars,
       spikes: this.spikes,
