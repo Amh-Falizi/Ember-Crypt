@@ -1,0 +1,149 @@
+import { EnemyKind, PillarDef, SpikeDef, UpgradeDef, UpgradeId } from './rules';
+
+export const PLAYER_SLOT_COLORS = [
+  '#c92a3e', // P1: Crimson
+  '#38b6d6', // P2: Arcane Cyan
+  '#6de058', // P3: Emerald
+  '#8d48c4', // P4: Shadow Violet
+] as const;
+
+export const MAX_PLAYERS_PER_ROOM = 4;
+
+export function sanitizeRoomCode(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6);
+}
+
+export function sanitizePlayerName(raw: string, slot: number): string {
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9 _-]/g, '').slice(0, 10);
+  return cleaned.length > 0 ? cleaned.toUpperCase() : `P${slot + 1}`;
+}
+
+export interface NetPlayerState {
+  id: string;
+  slot: number; // 0..3
+  name: string;
+  x: number;
+  y: number;
+  facing: 'down' | 'up' | 'left' | 'right';
+  facingAngle: number;
+  moving: boolean;
+  dashing: boolean;
+  hp: number;
+  maxHp: number;
+  downed: boolean;
+  reviveProgress: number; // 0..1
+  invuln: boolean;
+  flash: boolean;
+  kills: number;
+  coins: number;
+}
+
+export interface NetEnemyState {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  state: 'idle' | 'telegraph' | 'attack' | 'recover';
+  stateTimer: number;
+  aimX: number;
+  aimY: number;
+  facingLeft: boolean;
+  hopPhase: number;
+  flash: boolean;
+  dying: boolean;
+}
+
+export interface NetPropState {
+  id: number;
+  kind: 'crate' | 'pot';
+  x: number;
+  y: number;
+  hp: number;
+  flash: boolean;
+}
+
+export interface NetProjectileState {
+  x: number;
+  y: number;
+  angle: number;
+}
+
+export interface NetPickupState {
+  id: number;
+  kind: 'coin' | 'xp' | 'heart';
+  x: number;
+  y: number;
+  phase: number;
+}
+
+export interface NetFlameState {
+  x: number;
+  y: number;
+}
+
+export interface NetRoomSnapshot {
+  roomCode: string;
+  phase: 'playing' | 'gameover';
+  elapsedTime: number;
+  spikeElapsed: number;
+  wave: number;
+  isBossWave: boolean;
+  waveBannerText: string;
+  waveBannerTimer: number;
+  enemiesRemaining: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  teamScore: number;
+  teamCoins: number;
+  teamKills: number;
+  players: NetPlayerState[];
+  enemies: NetEnemyState[];
+  pillars: PillarDef[];
+  spikes: SpikeDef[];
+  props: NetPropState[];
+  projectiles: NetProjectileState[];
+  pickups: NetPickupState[];
+  flames: NetFlameState[];
+  activeUpgrades: Partial<Record<UpgradeId, number>>;
+}
+
+export type NetEvent =
+  | { type: 'slash'; x: number; y: number; angle: number; radius: number; color: string }
+  | { type: 'hit'; x: number; y: number; amount: number; color: string; heavy: boolean }
+  | { type: 'kill'; x: number; y: number; kind: EnemyKind }
+  | { type: 'crate'; x: number; y: number; kind: 'crate' | 'pot' }
+  | { type: 'hurt'; playerId: string; x: number; y: number; amount: number }
+  | { type: 'dash'; playerId: string; x: number; y: number; facing: 'down' | 'up' | 'left' | 'right' }
+  | { type: 'pickup'; kind: 'coin' | 'xp' | 'heart'; x: number; y: number }
+  | { type: 'lightning'; points: { x: number; y: number }[] }
+  | { type: 'slam'; x: number; y: number; maxRadius: number }
+  | { type: 'arrow' }
+  | { type: 'wave'; wave: number; isBoss: boolean }
+  | { type: 'layout_shift'; pillars: PillarDef[]; props: { x: number; y: number }[] }
+  | { type: 'revive'; x: number; y: number; name: string }
+  | { type: 'levelup'; level: number; choices: UpgradeDef[] }
+  | { type: 'upgrade_picked'; name: string; accent: string }
+  | { type: 'gameover' }
+  | { type: 'restart' };
+
+// Client -> Server messages
+export type ClientMessage =
+  | { type: 'join'; roomCode?: string; name?: string; create?: boolean }
+  | { type: 'input'; dx: number; dy: number; slash: boolean; dash: boolean }
+  | { type: 'restart' }
+  | { type: 'upgrade'; index: number }
+  | { type: 'ping' };
+
+// Server -> Client messages
+export type ServerMessage =
+  | { type: 'joined'; playerId: string; slot: number; roomCode: string; name: string }
+  | { type: 'error'; message: string }
+  | { type: 'state'; snapshot: NetRoomSnapshot }
+  | { type: 'events'; events: NetEvent[] }
+  | { type: 'pong' };

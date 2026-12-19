@@ -10,9 +10,14 @@ import {
 interface TitleOverlayProps {
   hud: HudSnapshot;
   onStart: () => void;
+  onOpenCoop: () => void;
 }
 
-export const TitleOverlay: React.FC<TitleOverlayProps> = ({ hud, onStart }) => (
+export const TitleOverlay: React.FC<TitleOverlayProps> = ({
+  hud,
+  onStart,
+  onOpenCoop,
+}) => (
   <div className="absolute inset-0 flex flex-col items-center justify-between py-6 px-4 sm:py-9 bg-[#0d0814]/60 pointer-events-auto">
     {/* Top record readout */}
     <div className="flex items-center gap-6 text-[10px] sm:text-xs text-[#f4eedc]/95 pixel-text-shadow tabular-nums">
@@ -27,14 +32,24 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({ hud, onStart }) => (
     <div className="flex flex-col items-center gap-5 sm:gap-6 max-w-xl w-full -mt-2">
       <EmberCryptLogo className="w-[300px] sm:w-[460px] h-auto" />
 
-      <button
-        type="button"
-        data-start="true"
-        onClick={onStart}
-        className="pixel-btn px-8 py-3.5 sm:px-10 sm:py-4 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
-      >
-        Start Game
-      </button>
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          data-start="true"
+          onClick={onStart}
+          className="pixel-btn px-7 py-3.5 sm:px-8 sm:py-4 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+        >
+          Start Solo
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenCoop}
+          className="pixel-btn-secondary px-6 py-3.5 sm:px-7 sm:py-4 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
+        >
+          Co-op
+        </button>
+      </div>
 
       <p className="text-[10px] sm:text-[11px] text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
         PRESS ENTER OR SPACE TO START
@@ -47,6 +62,109 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({ hud, onStart }) => (
     </div>
   </div>
 );
+
+interface CoopLobbyModalProps {
+  hud: HudSnapshot;
+  onCreate: (name: string) => void;
+  onJoin: (code: string, name: string) => void;
+  onClose: () => void;
+}
+
+export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
+  hud,
+  onCreate,
+  onJoin,
+  onClose,
+}) => {
+  const [name, setName] = React.useState('');
+  const [roomCode, setRoomCode] = React.useState('');
+
+  const cleanCode = roomCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+
+  return (
+    <div
+      className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/78 pointer-events-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Co-op Online Lobby"
+    >
+      <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col gap-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm sm:text-base text-[#f7cf4f] pixel-text-shadow">
+            CO-OP (UP TO 4)
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="pixel-btn-secondary px-2.5 py-1.5 text-[9px]"
+          >
+            Back
+          </button>
+        </div>
+
+        <label className="flex flex-col gap-1.5 text-[9px] text-[#9ea2b8]">
+          <span>NAME (OPTIONAL)</span>
+          <input
+            type="text"
+            maxLength={10}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="KNIGHT"
+            className="w-full bg-[#120c1c] px-3 py-2.5 text-[11px] text-[#f4eedc] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={() => onCreate(name)}
+          disabled={hud.coopStatus === 'connecting'}
+          className="pixel-btn w-full py-3 text-[11px] disabled:opacity-60"
+        >
+          {hud.coopStatus === 'connecting' ? 'Connecting...' : 'Create Room'}
+        </button>
+
+        <div className="flex items-center gap-2 text-[8px] text-[#6b5d7a]">
+          <div className="h-px flex-1 bg-[#2e223d]" />
+          <span>OR JOIN</span>
+          <div className="h-px flex-1 bg-[#2e223d]" />
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (cleanCode.length >= 2) onJoin(cleanCode, name);
+          }}
+          className="flex gap-2"
+        >
+          <input
+            type="text"
+            maxLength={6}
+            value={cleanCode}
+            onChange={(e) => setRoomCode(e.target.value)}
+            placeholder="CODE"
+            aria-label="Room Code"
+            className="flex-1 bg-[#120c1c] px-3 py-2.5 text-[11px] uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#38b6d6]"
+          />
+          <button
+            type="submit"
+            disabled={cleanCode.length < 2 || hud.coopStatus === 'connecting'}
+            className="pixel-btn-secondary px-5 py-2.5 text-[10px] disabled:opacity-50"
+          >
+            Join
+          </button>
+        </form>
+
+        {hud.coopError && (
+          <p className="text-[9px] text-[#ff6b81] text-center">{hud.coopError}</p>
+        )}
+
+        <p className="text-[8px] text-[#9ea2b8] text-center leading-relaxed">
+          Share your 4-letter room code so friends join the same crypt map.
+        </p>
+      </div>
+    </div>
+  );
+};
 
 interface UpgradeModalProps {
   hud: HudSnapshot;

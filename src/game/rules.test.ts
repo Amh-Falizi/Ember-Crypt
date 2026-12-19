@@ -7,6 +7,7 @@ import {
   clampEntityToRoom,
   computeDerivedCombat,
   createInitialStats,
+  generateWaveLayout,
   isPointInSlashArc,
   isSpikePhaseDangerous,
   normalizeVector,
@@ -127,4 +128,64 @@ test('isSpikePhaseDangerous follows off -> warn -> on cycle', () => {
   assert.equal(isSpikePhaseDangerous(2.5), 'warn');
   assert.equal(isSpikePhaseDangerous(3.6), 'on');
   assert.equal(isSpikePhaseDangerous(4.4), 'off');
+});
+
+function makeSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+test('generateWaveLayout stays in bounds, respects player clearance, and varies counts', () => {
+  const player = [{ x: 160, y: 96 }];
+  const layouts = [1, 2, 3, 5, 7].map((w, idx) =>
+    generateWaveLayout(w, player, makeSeededRng(100 + idx * 37))
+  );
+
+  for (let i = 0; i < layouts.length; i++) {
+    const wave = [1, 2, 3, 5, 7][i];
+    const layout = layouts[i];
+    const maxPillars = wave % 5 === 0 ? 4 : 5;
+
+    assert.ok(layout.pillars.length >= 2 && layout.pillars.length <= maxPillars);
+    assert.ok(layout.spikes.length >= 2 && layout.spikes.length <= 5);
+    assert.ok(layout.props.length >= 4 && layout.props.length <= 8);
+
+    // Every object stays strictly inside playable room bounds and clear of player
+    for (const pl of layout.pillars) {
+      assert.ok(pl.x >= ROOM_LEFT && pl.x + pl.w <= ROOM_RIGHT);
+      assert.ok(pl.y >= ROOM_TOP && pl.y + pl.h <= ROOM_BOTTOM);
+      assert.ok(Math.hypot(pl.x + 8 - 160, pl.y + 8 - 96) >= 34);
+    }
+    for (const sp of layout.spikes) {
+      assert.ok(sp.x >= ROOM_LEFT && sp.x + 16 <= ROOM_RIGHT);
+      assert.ok(sp.y >= ROOM_TOP && sp.y + 16 <= ROOM_BOTTOM);
+      assert.ok(Math.hypot(sp.x + 8 - 160, sp.y + 8 - 96) >= 30);
+      assert.equal(isSpikePhaseDangerous(sp.phaseOffset), 'off');
+    }
+    for (const pr of layout.props) {
+      assert.ok(pr.x >= ROOM_LEFT && pr.x + 14 <= ROOM_RIGHT);
+      assert.ok(pr.y >= ROOM_TOP && pr.y + 14 <= ROOM_BOTTOM);
+      assert.ok(Math.hypot(pr.x + 7 - 160, pr.y + 7 - 96) >= 28);
+    }
+
+    // No pillar overlaps any other pillar, spike, or prop
+    for (let a = 0; a < layout.pillars.length; a++) {
+      for (let b = a + 1; b < layout.pillars.length; b++) {
+        const pa = layout.pillars[a];
+        const pb = layout.pillars[b];
+        assert.ok(Math.hypot(pa.x - pb.x, pa.y - pb.y) >= 44);
+      }
+      for (const sp of layout.spikes) {
+        assert.ok(Math.hypot(layout.pillars[a].x - sp.x, layout.pillars[a].y - sp.y) >= 30);
+      }
+    }
+  }
+
+  // Deterministic for identical seed
+  const a = generateWaveLayout(3, player, makeSeededRng(42));
+  const b = generateWaveLayout(3, player, makeSeededRng(42));
+  assert.deepEqual(a, b);
 });

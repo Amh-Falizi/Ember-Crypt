@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  CoopLobbyModal,
   GameOverModal,
   PauseModal,
   TitleOverlay,
@@ -43,12 +44,20 @@ const INITIAL_HUD: HudSnapshot = {
   selectedUpgradeIndex: 0,
   activeUpgrades: {},
   endReason: null,
+  isCoop: false,
+  coopStatus: 'idle',
+  coopError: '',
+  coopRoomCode: '',
+  coopPlayerId: '',
+  coopSlot: 0,
+  coopPlayers: [],
 };
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<EmberCryptEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [showCoopLobby, setShowCoopLobby] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -142,6 +151,28 @@ export default function App() {
                       />
                     </div>
                   </div>
+
+                  {/* Co-op teammate status */}
+                  {hud.isCoop && hud.coopPlayers.length > 1 && (
+                    <div className="flex items-center gap-2 pt-0.5 text-[7px] tabular-nums">
+                      {hud.coopPlayers.map((pl) => (
+                        <div key={pl.id} className="flex items-center gap-1">
+                          <span
+                            className="inline-block w-2 h-2"
+                            style={{ backgroundColor: pl.downed ? '#463959' : pl.color }}
+                          />
+                          <span
+                            style={{ color: pl.downed ? '#9ea2b8' : pl.color }}
+                          >
+                            {pl.name.slice(0, 4)}
+                          </span>
+                          <span className="text-[#f4eedc]">
+                            {pl.downed ? 'DOWN' : `${pl.hp}/${pl.maxHp}`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Top-Center: Wave & Coins */}
@@ -174,6 +205,19 @@ export default function App() {
                       {hud.score}
                     </span>
                   </div>
+                  {hud.isCoop && hud.coopRoomCode && (
+                    <div
+                      className="flex flex-col items-center pl-2 border-l border-[#2e223d]"
+                      data-testid="hud-room"
+                    >
+                      <span className="text-[6px] sm:text-[7px] text-[#38b6d6]">
+                        ROOM {hud.coopPlayers.length}/4
+                      </span>
+                      <span className="text-[10px] sm:text-xs text-[#f7cf4f] tracking-wider pixel-text-shadow">
+                        {hud.coopRoomCode}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Top-Right: Square Utility Buttons */}
@@ -263,10 +307,23 @@ export default function App() {
           )}
 
           {/* Screens & Modals */}
-          {hud.mode === 'title' && (
+          {hud.mode === 'title' && !showCoopLobby && (
             <TitleOverlay
               hud={hud}
               onStart={() => engineRef.current?.startNewRun()}
+              onOpenCoop={() => setShowCoopLobby(true)}
+            />
+          )}
+
+          {hud.mode === 'title' && showCoopLobby && (
+            <CoopLobbyModal
+              hud={hud}
+              onCreate={(name) => engineRef.current?.startCoop({ create: true, name })}
+              onJoin={(roomCode, name) => engineRef.current?.startCoop({ roomCode, name })}
+              onClose={() => {
+                setShowCoopLobby(false);
+                engineRef.current?.returnToTitle();
+              }}
             />
           )}
 
@@ -282,7 +339,10 @@ export default function App() {
             <PauseModal
               onResume={() => engineRef.current?.togglePause()}
               onRestart={() => engineRef.current?.startNewRun()}
-              onTitle={() => engineRef.current?.returnToTitle()}
+              onTitle={() => {
+                setShowCoopLobby(false);
+                engineRef.current?.returnToTitle();
+              }}
             />
           )}
 
@@ -290,7 +350,10 @@ export default function App() {
             <GameOverModal
               hud={hud}
               onRestart={() => engineRef.current?.startNewRun()}
-              onTitle={() => engineRef.current?.returnToTitle()}
+              onTitle={() => {
+                setShowCoopLobby(false);
+                engineRef.current?.returnToTitle();
+              }}
             />
           )}
 

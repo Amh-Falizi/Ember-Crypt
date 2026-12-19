@@ -119,6 +119,174 @@ export const ARENA_SPIKES: readonly Vec2[] = [
   { x: 192, y: 128 },
 ];
 
+export interface SpikeDef {
+  x: number;
+  y: number;
+  phaseOffset: number;
+}
+
+export interface PropSlotDef {
+  x: number;
+  y: number;
+  kind: 'crate' | 'pot';
+}
+
+export interface ArenaLayout {
+  pillars: PillarDef[];
+  spikes: SpikeDef[];
+  props: PropSlotDef[];
+}
+
+export const DEFAULT_TITLE_PROPS: readonly PropSlotDef[] = [
+  { x: 24, y: 38, kind: 'crate' },
+  { x: 280, y: 38, kind: 'pot' },
+  { x: 24, y: 138, kind: 'pot' },
+  { x: 280, y: 138, kind: 'crate' },
+  { x: 152, y: 36, kind: 'pot' },
+  { x: 152, y: 140, kind: 'crate' },
+];
+
+/**
+ * Generates a fresh, fair, tile-aligned dungeon layout for each wave.
+ * Enforces player clearance, minimum spacing between solid cover,
+ * boss-wave center breathing room, and safe initial spike offsets.
+ */
+export function generateWaveLayout(
+  wave: number,
+  playerPositions: readonly Vec2[],
+  rng: () => number = Math.random
+): ArenaLayout {
+  const safeWave = Math.max(1, Math.floor(wave));
+  const isBossWave = safeWave % 5 === 0;
+
+  const randInt = (min: number, max: number) =>
+    min + Math.floor(Math.min(0.999999, Math.max(0, rng())) * (max - min + 1));
+
+  const pillarTarget = isBossWave ? randInt(2, 4) : randInt(2, 5);
+  const spikeMax = Math.min(5, 2 + Math.floor((safeWave + 1) / 2));
+  const spikeTarget = randInt(2, Math.max(2, spikeMax));
+  const propTarget = isBossWave ? randInt(4, 6) : randInt(4, 8);
+
+  // Build candidate 16x16 interior tile positions avoiding perimeter wall lanes
+  // Playable floor is cols 1..18 (x: 16..288) and rows 2..9 (y: 32..144)
+  const candidates: Vec2[] = [];
+  for (let row = 2; row <= 9; row++) {
+    for (let col = 1; col <= 18; col++) {
+      // Keep outer edge rows/cols mostly clear for smooth wall kiting & enemy spawns
+      if (col === 1 || col === 18) continue;
+      if (row === 2 || row === 9) continue;
+      candidates.push({ x: col * TILE, y: row * TILE });
+    }
+  }
+
+  // Also allow a few side-wall alcoves for crates/pots only
+  const propCandidates: Vec2[] = [...candidates];
+  for (let row = 2; row <= 9; row++) {
+    propCandidates.push({ x: 1 * TILE + 2, y: row * TILE + 1 });
+    propCandidates.push({ x: 18 * TILE + 0, y: row * TILE + 1 });
+  }
+  for (let col = 2; col <= 17; col++) {
+    propCandidates.push({ x: col * TILE + 1, y: 2 * TILE + 2 });
+    propCandidates.push({ x: col * TILE + 1, y: 9 * TILE - 1 });
+  }
+
+  const shuffle = <T,>(arr: T[]): T[] => {
+    const out = [...arr];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.min(0.999999, Math.max(0, rng())) * (i + 1));
+      const tmp = out[i];
+      out[i] = out[j];
+      out[j] = tmp;
+    }
+    return out;
+  };
+
+  const isClearOfPlayers = (cx: number, cy: number, minDist: number): boolean => {
+    for (const p of playerPositions) {
+      if (Math.hypot(cx - p.x, cy - p.y) < minDist) return false;
+    }
+    return true;
+  };
+
+  const isCenterRugZone = (cx: number, cy: number): boolean =>
+    cx >= 128 && cx <= 192 && cy >= 66 && cy <= 126;
+
+  const pillars: PillarDef[] = [];
+  const spikes: SpikeDef[] = [];
+  const props: PropSlotDef[] = [];
+
+  const overlapsExisting = (
+    x: number,
+    y: number,
+    size: number,
+    minCenterGap: number,
+    checkPillars = true,
+    checkSpikes = true,
+    checkProps = true
+  ): boolean => {
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+
+    if (checkPillars) {
+      for (const pl of pillars) {
+        if (Math.hypot(cx - (pl.x + 8), cy - (pl.y + 8)) < minCenterGap) return true;
+      }
+    }
+    if (checkSpikes) {
+      for (const sp of spikes) {
+        if (Math.hypot(cx - (sp.x + 8), cy - (sp.y + 8)) < minCenterGap) return true;
+      }
+    }
+    if (checkProps) {
+      for (const pr of props) {
+        if (Math.hypot(cx - (pr.x + 7), cy - (pr.y + 7)) < minCenterGap) return true;
+      }
+    }
+    return false;
+  };
+
+  // 1. Place stone pillars (generous spacing >= 40px between pillar centers so lanes stay >= 24px wide)
+  const shuffledPillars = shuffle(candidates);
+  for (const spot of shuffledPillars) {
+    if (pillars.length >= pillarTarget) break;
+    const cx = spot.x + 8;
+    const cy = spot.y + 8;
+    if ((safeWave === 1 || isBossWave) && isCenterRugZone(cx, cy)) continue;
+    if (!isClearOfPlayers(cx, cy, 34)) continue;
+    if (overlapsExisting(spot.x, spot.y, 16, 44, true, false, false)) continue;
+    pillars.push({ id: pillars.length, x: spot.x, y: spot.y, w: 16, h: 16 });
+  }
+
+  // 2. Place floor spike traps (safe initial offsets so they start retracted)
+  const shuffledSpikes = shuffle(candidates);
+  for (const spot of shuffledSpikes) {
+    if (spikes.length >= spikeTarget) break;
+    const cx = spot.x + 8;
+    const cy = spot.y + 8;
+    if ((safeWave === 1 || isBossWave) && isCenterRugZone(cx, cy)) continue;
+    if (!isClearOfPlayers(cx, cy, 30)) continue;
+    if (overlapsExisting(spot.x, spot.y, 16, 30, true, true, false)) continue;
+    // Start in safe 'off' window (0.0..1.2 of the 4.2s cycle)
+    const safeOffset = (spikes.length * 0.25 + rng() * 0.4) % 1.2;
+    spikes.push({ x: spot.x, y: spot.y, phaseOffset: safeOffset });
+  }
+
+  // 3. Place destructible crates & pots (mix of both)
+  const shuffledProps = shuffle(propCandidates);
+  for (const spot of shuffledProps) {
+    if (props.length >= propTarget) break;
+    const cx = spot.x + 7;
+    const cy = spot.y + 7;
+    if (safeWave === 1 && isCenterRugZone(cx, cy)) continue;
+    if (!isClearOfPlayers(cx, cy, 28)) continue;
+    if (overlapsExisting(spot.x, spot.y, 14, 26, true, true, true)) continue;
+    const kind: 'crate' | 'pot' = rng() < 0.5 ? 'crate' : 'pot';
+    props.push({ x: spot.x, y: spot.y, kind });
+  }
+
+  return { pillars, spikes, props };
+}
+
 export interface PlayerStats {
   level: number;
   xp: number;

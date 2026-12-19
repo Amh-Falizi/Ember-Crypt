@@ -51,7 +51,12 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   return [c, ctx];
 }
 
-function renderMatrix(matrix: string[], flipX = false, flashColor?: string): HTMLCanvasElement {
+function renderMatrix(
+  matrix: string[],
+  flipX = false,
+  flashColor?: string,
+  colorOverrides?: Record<string, string>
+): HTMLCanvasElement {
   const h = matrix.length;
   const w = matrix[0].length;
   const [canvas, ctx] = makeCanvas(w, h);
@@ -59,21 +64,25 @@ function renderMatrix(matrix: string[], flipX = false, flashColor?: string): HTM
     const row = matrix[y];
     for (let x = 0; x < w; x++) {
       const ch = row[flipX ? w - 1 - x : x];
-      const color = PALETTE[ch];
-      if (!color) continue;
-      ctx.fillStyle = flashColor ?? color;
+      const baseColor = colorOverrides?.[ch] ?? PALETTE[ch];
+      if (!baseColor) continue;
+      ctx.fillStyle = flashColor ?? baseColor;
       ctx.fillRect(x, y, 1, 1);
     }
   }
   return canvas;
 }
 
-function buildVariant(matrix: string[], flipX = false): SpriteVariant {
+function buildVariant(
+  matrix: string[],
+  flipX = false,
+  colorOverrides?: Record<string, string>
+): SpriteVariant {
   const h = matrix.length;
   const w = matrix[0].length;
   return {
-    canvas: renderMatrix(matrix, flipX),
-    flash: renderMatrix(matrix, flipX, PALETTE['w']),
+    canvas: renderMatrix(matrix, flipX, undefined, colorOverrides),
+    flash: renderMatrix(matrix, flipX, PALETTE['w'], colorOverrides),
     width: w,
     height: h,
   };
@@ -1063,4 +1072,78 @@ export function getSpriteBank(): SpriteBank {
   };
 
   return cachedBank;
+}
+
+export interface HeroSpriteSet {
+  down: SpriteVariant[];
+  up: SpriteVariant[];
+  side: SpriteVariant[];
+  sideFlip: SpriteVariant[];
+  downIdle: SpriteVariant[];
+  upIdle: SpriteVariant[];
+  sideIdle: SpriteVariant[];
+  sideIdleFlip: SpriteVariant[];
+}
+
+const SLOT_CAPE_OVERRIDES: Array<Record<string, string> | undefined> = [
+  undefined, // P1: Crimson cape (default)
+  { r: '#2889a8', o: '#38b6d6' }, // P2: Arcane Cyan cape
+  { r: '#2c8c4f', o: '#6de058' }, // P3: Emerald cape
+  { r: '#673194', o: '#a86ee0' }, // P4: Shadow Violet cape
+];
+
+const cachedHeroSets: Partial<Record<number, HeroSpriteSet>> = {};
+
+export function getHeroSpritesForSlot(slot: number): HeroSpriteSet {
+  const idx = ((slot % 4) + 4) % 4;
+  if (cachedHeroSets[idx]) return cachedHeroSets[idx]!;
+  if (idx === 0) {
+    const b = getSpriteBank();
+    const set: HeroSpriteSet = {
+      down: b.heroDown,
+      up: b.heroUp,
+      side: b.heroSide,
+      sideFlip: b.heroSideFlip,
+      downIdle: b.heroDownIdle,
+      upIdle: b.heroUpIdle,
+      sideIdle: b.heroSideIdle,
+      sideIdleFlip: b.heroSideIdleFlip,
+    };
+    cachedHeroSets[0] = set;
+    return set;
+  }
+
+  const ov = SLOT_CAPE_OVERRIDES[idx];
+  const set: HeroSpriteSet = {
+    down: [
+      buildVariant(HERO_DOWN_0, false, ov),
+      buildVariant(HERO_DOWN_W1, false, ov),
+      buildVariant(HERO_DOWN_0, false, ov),
+      buildVariant(HERO_DOWN_W3, false, ov),
+    ],
+    up: [
+      buildVariant(HERO_UP_0, false, ov),
+      buildVariant(HERO_UP_W1, false, ov),
+      buildVariant(HERO_UP_0, false, ov),
+      buildVariant(HERO_UP_W3, false, ov),
+    ],
+    side: [
+      buildVariant(HERO_SIDE_0, false, ov),
+      buildVariant(HERO_SIDE_W1, false, ov),
+      buildVariant(HERO_SIDE_0, false, ov),
+      buildVariant(HERO_SIDE_W3, false, ov),
+    ],
+    sideFlip: [
+      buildVariant(HERO_SIDE_0, true, ov),
+      buildVariant(HERO_SIDE_W1, true, ov),
+      buildVariant(HERO_SIDE_0, true, ov),
+      buildVariant(HERO_SIDE_W3, true, ov),
+    ],
+    downIdle: [buildVariant(HERO_DOWN_0, false, ov), buildVariant(HERO_DOWN_1, false, ov)],
+    upIdle: [buildVariant(HERO_UP_0, false, ov), buildVariant(HERO_UP_1, false, ov)],
+    sideIdle: [buildVariant(HERO_SIDE_0, false, ov), buildVariant(HERO_SIDE_1, false, ov)],
+    sideIdleFlip: [buildVariant(HERO_SIDE_0, true, ov), buildVariant(HERO_SIDE_1, true, ov)],
+  };
+  cachedHeroSets[idx] = set;
+  return set;
 }

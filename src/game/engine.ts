@@ -9,15 +9,18 @@ import {
   clampEntityToRoom,
   computeDerivedCombat,
   createInitialStats,
+  DEFAULT_TITLE_PROPS,
   EnemyKind,
   GAME_H,
   GAME_W,
   GameMode,
+  generateWaveLayout,
   getEnemyBaseStats,
   isPointInSlashArc,
   isSpikePhaseDangerous,
   loadRecords,
   normalizeVector,
+  PillarDef,
   PlayerStats,
   Rect,
   resolveWorldObstacles,
@@ -28,11 +31,19 @@ import {
   ROOM_TOP,
   saveRecords,
   shouldSlimeSplit,
+  SpikeDef,
   TILE,
   UpgradeDef,
   UpgradeId,
 } from './rules';
-import { getSpriteBank, SpriteBank, SpriteVariant } from './sprites';
+import {
+  ClientMessage,
+  NetEvent,
+  NetRoomSnapshot,
+  PLAYER_SLOT_COLORS,
+  ServerMessage,
+} from './protocol';
+import { getHeroSpritesForSlot, getSpriteBank, SpriteBank, SpriteVariant } from './sprites';
 
 // Crisp 3x5 bitmap glyphs rendered directly onto the 320x180 pixel canvas
 const MINI_FONT: Record<string, string[]> = {
@@ -100,6 +111,22 @@ export interface HudSnapshot {
   selectedUpgradeIndex: number;
   activeUpgrades: Partial<Record<UpgradeId, number>>;
   endReason: 'defeat' | null;
+  // Co-op multiplayer metadata
+  isCoop: boolean;
+  coopStatus: 'idle' | 'connecting' | 'connected' | 'error';
+  coopError: string;
+  coopRoomCode: string;
+  coopPlayerId: string;
+  coopSlot: number;
+  coopPlayers: Array<{
+    id: string;
+    slot: number;
+    name: string;
+    hp: number;
+    maxHp: number;
+    downed: boolean;
+    color: string;
+  }>;
 }
 
 interface EnemyEntity {
@@ -241,14 +268,7 @@ const TORCH_POSITIONS = [
 const PARTICLE_POOL_SIZE = 180;
 const FLOAT_TEXT_POOL_SIZE = 32;
 
-const CRATE_SLOTS: readonly { x: number; y: number; kind: 'crate' | 'pot' }[] = [
-  { x: 24, y: 38, kind: 'crate' },
-  { x: 280, y: 38, kind: 'pot' },
-  { x: 24, y: 138, kind: 'pot' },
-  { x: 280, y: 138, kind: 'crate' },
-  { x: 152, y: 36, kind: 'pot' },
-  { x: 152, y: 140, kind: 'crate' },
-];
+const DEFAULT_SPIKE_OFFSETS = [0, 1.05, 2.1, 3.15];
 
 export class EmberCryptEngine {
   private canvas: HTMLCanvasElement;
@@ -325,9 +345,15 @@ export class EmberCryptEngine {
   private floatTexts: FloatingText[] = [];
   private ambientEmbers: { x: number; y: number; vx: number; vy: number; life: number }[] = [];
 
-  // Traps
-  private spikeOffsets = [0, 1.05, 2.1, 3.15];
-  private trapSoundTriggered = [false, false, false, false];
+  // Dynamic arena layout (title uses symmetrical showcase, waves randomize)
+  private pillars: PillarDef[] = ARENA_PILLARS.map((p) => ({ ...p }));
+  private spikes: SpikeDef[] = ARENA_SPIKES.map((s, i) => ({
+    x: s.x,
+    y: s.y,
+    phaseOffset: DEFAULT_SPIKE_OFFSETS[i] ?? 0,
+  }));
+  private layoutStartTime = 0;
+  private trapSoundTriggered: boolean[] = [];
 
   // Upgrade modal state
   private upgradeChoices: UpgradeDef[] = [];
@@ -347,6 +373,21 @@ export class EmberCryptEngine {
 
   // Cached DOM body dataset mirror
   private lastBodyState = '';
+
+  // Co-op multiplayer state
+  private isCoop = false;
+  private ws: WebSocket | null = null;
+  private coopStatus: 'idle' | 'connecting' | 'connected' | 'error' = 'idle';
+  private coopError = '';
+  private coopRoomCode = '';
+  private coopPlayerId = '';
+  private coopSlot = 0;
+  private netSnapshot: NetRoomSnapshot | null = null;
+  private interpPlayers = new Map<string, { x: number; y: number; walkDist: number }>();
+  private interpEnemies = new Map<number, { x: number; y: number }>();
+  private netSendTimer = 0;
+  private netSlashQueued = false;
+  private netDashQueued = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -374,7 +415,7 @@ export class EmberCryptEngine {
     this.roomBg = this.buildRoomBackground();
     this.initPools();
     this.initAmbientEmbers();
-    this.spawnProps();
+    this.resetTitleLayout();
 
     this.syncBodyState();
     this.attachEvents();
@@ -482,12 +523,6 @@ export class EmberCryptEngine {
     c.fillStyle = 'rgba(232, 106, 36, 0.38)';
     c.fillRect(158, 94, 4, 4);
 
-    // Pillars shadow ground contact
-    for (const pillar of ARENA_PILLARS) {
-      c.fillStyle = 'rgba(13, 8, 20, 0.48)';
-      c.fillRect(pillar.x - 1, pillar.y + pillar.h - 2, pillar.w + 2, 5);
-    }
-
     // Crisp inner wall drop shadow along north edge
     c.fillStyle = 'rgba(13, 8, 20, 0.45)';
     c.fillRect(ROOM_LEFT, ROOM_TOP, ROOM_RIGHT - ROOM_LEFT, 4);
@@ -518,11 +553,297 @@ export class EmberCryptEngine {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.closeSocket();
     this.detachEvents();
     this.audio.dispose();
   }
 
+  private closeSocket(): void {
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+  }
+
+  private sendWs(msg: ClientMessage): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(msg));
+    }
+  }
+
+  public startCoop(opts: { create?: boolean; roomCode?: string; name?: string }): void {
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.closeSocket();
+
+    this.isCoop = true;
+    this.coopStatus = 'connecting';
+    this.coopError = '';
+    this.netSnapshot = null;
+    this.interpPlayers.clear();
+    this.interpEnemies.clear();
+    this.slashes = [];
+    this.shockwaves = [];
+    this.afterimages = [];
+    this.bolts = [];
+    this.clearPools();
+    this.emitHud();
+
+    const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${wsProto}//${window.location.host}/ws`;
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      this.coopStatus = 'error';
+      this.coopError = 'MULTIPLAYER SERVER UNAVAILABLE';
+      this.emitHud();
+      return;
+    }
+
+    this.ws = socket;
+
+    socket.onopen = () => {
+      this.sendWs({
+        type: 'join',
+        create: Boolean(opts.create),
+        roomCode: opts.roomCode,
+        name: opts.name,
+      });
+    };
+
+    socket.onmessage = (ev) => {
+      let msg: ServerMessage;
+      try {
+        msg = JSON.parse(String(ev.data)) as ServerMessage;
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'error') {
+        this.coopStatus = 'error';
+        this.coopError = msg.message;
+        this.emitHud();
+        return;
+      }
+
+      if (msg.type === 'joined') {
+        this.coopStatus = 'connected';
+        this.coopPlayerId = msg.playerId;
+        this.coopSlot = msg.slot;
+        this.coopRoomCode = msg.roomCode;
+        this.mode = 'playing';
+        this.audio.setMusicPlaying(true);
+        this.keysHeld.clear();
+        this.syncBodyState();
+        this.emitHud();
+        return;
+      }
+
+      if (msg.type === 'state') {
+        this.netSnapshot = msg.snapshot;
+        if (msg.snapshot.phase === 'gameover' && this.mode !== 'gameover') {
+          this.mode = 'gameover';
+          this.endReason = 'defeat';
+          this.endBeatTimer = 0.4;
+          this.audio.setMusicPlaying(false);
+          this.syncBodyState();
+        } else if (msg.snapshot.phase === 'playing' && this.mode === 'gameover') {
+          this.mode = 'playing';
+          this.endReason = null;
+          this.upgradeChoices = [];
+          this.audio.setMusicPlaying(true);
+          this.syncBodyState();
+        }
+        this.emitHud();
+        return;
+      }
+
+      if (msg.type === 'events') {
+        this.handleNetEvents(msg.events);
+      }
+    };
+
+    socket.onerror = () => {
+      if (this.coopStatus !== 'connected') {
+        this.coopStatus = 'error';
+        this.coopError = 'CANNOT CONNECT TO SERVER';
+        this.emitHud();
+      }
+    };
+
+    socket.onclose = () => {
+      if (this.isCoop && this.coopStatus === 'connected') {
+        this.coopStatus = 'error';
+        this.coopError = 'DISCONNECTED FROM ROOM';
+        this.mode = 'title';
+        this.isCoop = false;
+        this.audio.setMusicPlaying(false);
+        this.syncBodyState();
+        this.emitHud();
+      }
+    };
+  }
+
+  private handleNetEvents(events: NetEvent[]): void {
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'slash':
+          this.slashes.push({
+            id: this.nextId++,
+            x: ev.x,
+            y: ev.y,
+            angle: ev.angle,
+            radius: ev.radius,
+            timer: 0.15,
+            duration: 0.15,
+            color: ev.color,
+          });
+          this.audio.sfxSwing();
+          break;
+        case 'hit':
+          this.spawnFloatText(`${ev.amount}`, ev.x, ev.y - 8, ev.color);
+          this.spawnBurst(ev.x, ev.y, ev.heavy ? 8 : 5, ev.color, 52);
+          if (ev.heavy) this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
+          this.audio.sfxHit();
+          break;
+        case 'kill': {
+          const c =
+            ev.kind === 'slime' || ev.kind === 'miniSlime'
+              ? PALETTE_HEX.slime
+              : ev.kind === 'skeleton'
+                ? PALETTE_HEX.bone
+                : ev.kind === 'bat'
+                  ? PALETTE_HEX.violet
+                  : PALETTE_HEX.ember;
+          this.spawnBurst(ev.x, ev.y, ev.kind === 'boss' ? 28 : 14, c, 70);
+          this.audio.sfxEnemyPop();
+          break;
+        }
+        case 'crate':
+          this.spawnBurst(ev.x, ev.y, 10, ev.kind === 'crate' ? PALETTE_HEX.wood : PALETTE_HEX.ember, 55);
+          this.audio.sfxCrateBreak();
+          break;
+        case 'hurt':
+          this.spawnBurst(ev.x, ev.y, 10, PALETTE_HEX.crimson, 62);
+          this.spawnFloatText(`-${ev.amount}`, ev.x, ev.y - 10, PALETTE_HEX.crimson);
+          if (ev.playerId === this.coopPlayerId) {
+            this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.5);
+            this.audio.sfxHurt();
+          }
+          break;
+        case 'dash':
+          this.afterimages.push({
+            x: ev.x,
+            y: ev.y,
+            facing: ev.facing,
+            life: 0.18,
+            maxLife: 0.18,
+          });
+          this.spawnBurst(ev.x, ev.y + 3, 5, PALETTE_HEX.bone, 34);
+          if (ev.playerId === this.coopPlayerId) this.audio.sfxDash();
+          break;
+        case 'pickup':
+          if (ev.kind === 'coin') {
+            this.spawnBurst(ev.x, ev.y, 4, PALETTE_HEX.gold, 32);
+            this.audio.sfxCoin();
+          } else if (ev.kind === 'xp') {
+            this.audio.sfxXp();
+          } else {
+            this.spawnBurst(ev.x, ev.y, 6, PALETTE_HEX.crimson, 36);
+            this.audio.sfxHeart();
+          }
+          break;
+        case 'lightning':
+          this.bolts.push({ points: ev.points, life: 0.16 });
+          this.audio.sfxLightning();
+          break;
+        case 'slam':
+          this.shockwaves.push({
+            x: ev.x,
+            y: ev.y,
+            radius: 8,
+            maxRadius: ev.maxRadius,
+            life: 0.45,
+            duration: 0.45,
+            hitPlayer: true,
+          });
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.65);
+          this.spawnBurst(ev.x, ev.y + 4, 18, PALETTE_HEX.gold, 80);
+          this.audio.sfxBossSlam();
+          break;
+        case 'arrow':
+          this.audio.sfxArrow();
+          break;
+        case 'wave':
+          if (ev.wave > 1) this.audio.sfxWaveStart();
+          break;
+        case 'layout_shift':
+          for (const pl of ev.pillars) {
+            this.spawnBurst(pl.x + 8, pl.y + 10, 6, PALETTE_HEX.steel, 26);
+          }
+          for (const pr of ev.props) {
+            this.spawnBurst(pr.x + 7, pr.y + 8, 4, PALETTE_HEX.wood, 22);
+          }
+          break;
+        case 'revive':
+          this.spawnFloatText('REVIVED!', ev.x, ev.y - 12, PALETTE_HEX.slime);
+          this.spawnBurst(ev.x, ev.y, 12, PALETTE_HEX.slime, 55);
+          this.audio.sfxHeart();
+          break;
+        case 'levelup':
+          this.upgradeChoices = ev.choices;
+          this.selectedUpgradeIndex = 0;
+          this.mode = 'upgrade';
+          this.audio.sfxLevelUp();
+          this.syncBodyState();
+          this.emitHud();
+          break;
+        case 'upgrade_picked':
+          this.upgradeChoices = [];
+          if (this.mode === 'upgrade') {
+            this.mode = 'playing';
+            this.syncBodyState();
+          }
+          this.spawnFloatText(ev.name, 160, 76, ev.accent);
+          this.audio.sfxWaveStart();
+          this.emitHud();
+          break;
+        case 'gameover':
+          this.mode = 'gameover';
+          this.endReason = 'defeat';
+          this.endBeatTimer = 0.4;
+          this.audio.setMusicPlaying(false);
+          this.audio.sfxGameOver();
+          this.syncBodyState();
+          this.emitHud();
+          break;
+        case 'restart':
+          this.mode = 'playing';
+          this.endReason = null;
+          this.upgradeChoices = [];
+          this.audio.setMusicPlaying(true);
+          this.syncBodyState();
+          this.emitHud();
+          break;
+      }
+    }
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement
+    ) {
+      return;
+    }
+
     const code = e.code;
     const key = e.key.toLowerCase();
 
@@ -619,7 +940,11 @@ export class EmberCryptEngine {
 
     if (code === 'Space' || key === 'z' || key === 'j') {
       this.audio.unlock();
-      this.slashBuffer = 0.14;
+      if (this.isCoop) {
+        this.netSlashQueued = true;
+      } else {
+        this.slashBuffer = 0.14;
+      }
     }
 
     if (
@@ -629,7 +954,11 @@ export class EmberCryptEngine {
       key === 'k'
     ) {
       this.audio.unlock();
-      this.dashBuffer = 0.14;
+      if (this.isCoop) {
+        this.netDashQueued = true;
+      } else {
+        this.dashBuffer = 0.14;
+      }
     }
   };
 
@@ -667,6 +996,19 @@ export class EmberCryptEngine {
 
   // Public UI / Touch controls API
   public startNewRun(): void {
+    if (this.isCoop && this.coopStatus === 'connected') {
+      this.audio.unlock();
+      this.audio.sfxMenuClick();
+      this.sendWs({ type: 'restart' });
+      return;
+    }
+
+    this.closeSocket();
+    this.isCoop = false;
+    this.coopStatus = 'idle';
+    this.coopError = '';
+    this.netSnapshot = null;
+
     this.audio.unlock();
     this.audio.sfxMenuClick();
     this.audio.setMusicPlaying(true);
@@ -715,7 +1057,6 @@ export class EmberCryptEngine {
     this.flames = [];
     this.bolts = [];
     this.clearPools();
-    this.spawnProps();
 
     this.mode = 'playing';
     this.beginWave(1);
@@ -741,6 +1082,14 @@ export class EmberCryptEngine {
   }
 
   public returnToTitle(): void {
+    this.closeSocket();
+    this.isCoop = false;
+    this.coopStatus = 'idle';
+    this.coopError = '';
+    this.coopRoomCode = '';
+    this.netSnapshot = null;
+    this.upgradeChoices = [];
+    this.resetTitleLayout();
     this.mode = 'title';
     this.audio.setMusicPlaying(false);
     this.audio.sfxMenuClick();
@@ -767,6 +1116,10 @@ export class EmberCryptEngine {
 
   public chooseUpgrade(index: number): void {
     if (this.mode !== 'upgrade') return;
+    if (this.isCoop) {
+      this.sendWs({ type: 'upgrade', index });
+      return;
+    }
     const picked = this.upgradeChoices[index];
     if (!picked) return;
     this.stats = applyUpgrade(this.stats, picked.id);
@@ -828,8 +1181,14 @@ export class EmberCryptEngine {
     for (const f of this.floatTexts) f.active = false;
   }
 
-  private spawnProps(): void {
-    this.props = CRATE_SLOTS.map((slot) => ({
+  private resetTitleLayout(): void {
+    this.pillars = ARENA_PILLARS.map((p) => ({ ...p }));
+    this.spikes = ARENA_SPIKES.map((s, i) => ({
+      x: s.x,
+      y: s.y,
+      phaseOffset: DEFAULT_SPIKE_OFFSETS[i] ?? 0,
+    }));
+    this.props = DEFAULT_TITLE_PROPS.map((slot) => ({
       id: this.nextId++,
       kind: slot.kind,
       x: slot.x,
@@ -839,28 +1198,41 @@ export class EmberCryptEngine {
       hp: 2,
       flashTimer: 0,
     }));
+    this.layoutStartTime = this.elapsedTime;
+    this.trapSoundTriggered = this.spikes.map(() => false);
   }
 
-  private refreshSomeProps(): void {
-    for (const slot of CRATE_SLOTS) {
-      const occupied = this.props.some(
-        (p) => Math.abs(p.x - slot.x) < 10 && Math.abs(p.y - slot.y) < 10
-      );
-      if (!occupied && Math.random() < 0.55) {
-        const distPlayer = Math.hypot(this.px - slot.x, this.py - slot.y);
-        if (distPlayer > 28) {
-          this.props.push({
-            id: this.nextId++,
-            kind: slot.kind,
-            x: slot.x,
-            y: slot.y,
-            w: 14,
-            h: 14,
-            hp: 2,
-            flashTimer: 0,
-          });
-        }
-      }
+  private applyWaveLayout(waveNum: number): void {
+    const layout = generateWaveLayout(waveNum, [{ x: this.px, y: this.py }]);
+    this.pillars = layout.pillars;
+    this.spikes = layout.spikes;
+    this.props = layout.props.map((slot) => ({
+      id: this.nextId++,
+      kind: slot.kind,
+      x: slot.x,
+      y: slot.y,
+      w: 14,
+      h: 14,
+      hp: 2,
+      flashTimer: 0,
+    }));
+    this.layoutStartTime = this.elapsedTime;
+    this.trapSoundTriggered = this.spikes.map(() => false);
+
+    // Push any surviving pickups clear of newly spawned solid cover
+    const obstacles = this.getSolidObstacles();
+    for (const pk of this.pickups) {
+      const resolved = resolveWorldObstacles(pk.x, pk.y, 4, obstacles);
+      pk.x = resolved.x;
+      pk.y = resolved.y;
+    }
+
+    // Subtle dust puffs where new stone pillars & crates/pots settle
+    for (const pl of this.pillars) {
+      this.spawnBurst(pl.x + 8, pl.y + 10, 6, PALETTE_HEX.steel, 26);
+    }
+    for (const pr of this.props) {
+      this.spawnBurst(pr.x + 7, pr.y + 8, 4, PALETTE_HEX.wood, 22);
     }
   }
 
@@ -878,8 +1250,8 @@ export class EmberCryptEngine {
     this.waveBannerTimer = 1.6;
     if (waveNum > 1) {
       this.audio.sfxWaveStart();
-      this.refreshSomeProps();
     }
+    this.applyWaveLayout(waveNum);
 
     if (this.wave > this.bestWave) {
       this.bestWave = this.wave;
@@ -890,7 +1262,7 @@ export class EmberCryptEngine {
   }
 
   private getSolidObstacles(): Rect[] {
-    const obs: Rect[] = [...ARENA_PILLARS];
+    const obs: Rect[] = [...this.pillars];
     for (const prop of this.props) {
       obs.push({ x: prop.x, y: prop.y, w: prop.w, h: prop.h });
     }
@@ -1087,6 +1459,11 @@ export class EmberCryptEngine {
 
     if (this.waveBannerTimer > 0) {
       this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
+    }
+
+    if (this.isCoop) {
+      this.updateCoopClient(dt);
+      return;
     }
 
     this.updateWaveSpawns(dt);
@@ -1535,9 +1912,10 @@ export class EmberCryptEngine {
   }
 
   private updateTraps(dt: number): void {
-    for (let i = 0; i < ARENA_SPIKES.length; i++) {
-      const trap = ARENA_SPIKES[i];
-      const state = isSpikePhaseDangerous(this.elapsedTime + this.spikeOffsets[i]);
+    const spikeElapsed = Math.max(0, this.elapsedTime - this.layoutStartTime);
+    for (let i = 0; i < this.spikes.length; i++) {
+      const trap = this.spikes[i];
+      const state = isSpikePhaseDangerous(spikeElapsed + trap.phaseOffset);
       if (state === 'on') {
         if (!this.trapSoundTriggered[i]) {
           this.trapSoundTriggered[i] = true;
@@ -1820,7 +2198,7 @@ export class EmberCryptEngine {
 
       // Check pillars & props
       let blocked = false;
-      for (const pillar of ARENA_PILLARS) {
+      for (const pillar of this.pillars) {
         if (
           pr.x >= pillar.x &&
           pr.x <= pillar.x + pillar.w &&
@@ -2010,13 +2388,20 @@ export class EmberCryptEngine {
     ctx.fillRect(0, 0, GAME_W, GAME_H);
     ctx.translate(ox, oy);
 
+    if (this.isCoop && this.netSnapshot) {
+      this.renderCoop(ctx, this.netSnapshot);
+      ctx.restore();
+      return;
+    }
+
     // 1. Pre-rendered crypt stone floor & walls
     ctx.drawImage(this.roomBg, 0, 0);
 
     // 2. Floor spike traps
-    for (let i = 0; i < ARENA_SPIKES.length; i++) {
-      const trap = ARENA_SPIKES[i];
-      const st = isSpikePhaseDangerous(this.elapsedTime + this.spikeOffsets[i]);
+    const spikeElapsed = Math.max(0, this.elapsedTime - this.layoutStartTime);
+    for (let i = 0; i < this.spikes.length; i++) {
+      const trap = this.spikes[i];
+      const st = isSpikePhaseDangerous(spikeElapsed + trap.phaseOffset);
       const img =
         st === 'on'
           ? this.sprites.spikeOn
@@ -2138,10 +2523,14 @@ export class EmberCryptEngine {
     // 9. Depth-sorted draw list (pillars, props, enemies, hero, title slimes)
     const drawList: { y: number; draw: () => void }[] = [];
 
-    for (const pillar of ARENA_PILLARS) {
+    for (const pillar of this.pillars) {
       drawList.push({
         y: pillar.y + pillar.h,
-        draw: () => ctx.drawImage(this.sprites.pillar, pillar.x, pillar.y - 2),
+        draw: () => {
+          ctx.fillStyle = 'rgba(13, 8, 20, 0.48)';
+          ctx.fillRect(pillar.x - 1, pillar.y + pillar.h - 2, pillar.w + 2, 5);
+          ctx.drawImage(this.sprites.pillar, pillar.x, pillar.y - 2);
+        },
       });
     }
 
@@ -2452,7 +2841,368 @@ export class EmberCryptEngine {
     }
   }
 
+  private updateCoopClient(dt: number): void {
+    // Send player input at ~30Hz or immediately on slash/dash
+    this.netSendTimer -= dt;
+    if (this.mode === 'playing' && (this.netSendTimer <= 0 || this.netSlashQueued || this.netDashQueued)) {
+      this.netSendTimer = 0.033;
+      const input = this.getInputVector();
+      this.sendWs({
+        type: 'input',
+        dx: input.x,
+        dy: input.y,
+        slash: this.netSlashQueued,
+        dash: this.netDashQueued,
+      });
+      this.netSlashQueued = false;
+      this.netDashQueued = false;
+    }
+
+    // Smoothly interpolate networked player & enemy coordinates for crisp 60fps
+    if (this.netSnapshot) {
+      const alpha = Math.min(1, dt * 16);
+      const seenPlayers = new Set<string>();
+      for (const p of this.netSnapshot.players) {
+        seenPlayers.add(p.id);
+        let interp = this.interpPlayers.get(p.id);
+        if (!interp) {
+          interp = { x: p.x, y: p.y, walkDist: 0 };
+          this.interpPlayers.set(p.id, interp);
+        }
+        const dx = p.x - interp.x;
+        const dy = p.y - interp.y;
+        interp.x += dx * alpha;
+        interp.y += dy * alpha;
+        if (p.moving && !p.downed) {
+          interp.walkDist += Math.hypot(dx * alpha, dy * alpha) + dt * 18;
+        }
+      }
+      for (const id of this.interpPlayers.keys()) {
+        if (!seenPlayers.has(id)) this.interpPlayers.delete(id);
+      }
+
+      const seenEnemies = new Set<number>();
+      for (const e of this.netSnapshot.enemies) {
+        seenEnemies.add(e.id);
+        let interp = this.interpEnemies.get(e.id);
+        if (!interp) {
+          interp = { x: e.x, y: e.y };
+          this.interpEnemies.set(e.id, interp);
+        }
+        interp.x += (e.x - interp.x) * alpha;
+        interp.y += (e.y - interp.y) * alpha;
+      }
+      for (const id of this.interpEnemies.keys()) {
+        if (!seenEnemies.has(id)) this.interpEnemies.delete(id);
+      }
+    }
+
+    this.updateEffects(dt);
+    this.updateParticles(dt);
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      sw.radius = 8 + (sw.maxRadius - 8) * (1 - Math.max(0, sw.life / sw.duration));
+      if (sw.life <= 0) this.shockwaves.splice(i, 1);
+    }
+  }
+
+  private renderCoop(ctx: CanvasRenderingContext2D, snap: NetRoomSnapshot): void {
+    ctx.drawImage(this.roomBg, 0, 0);
+
+    // Spikes synced to server wave layout timer
+    for (let i = 0; i < snap.spikes.length; i++) {
+      const trap = snap.spikes[i];
+      const st = isSpikePhaseDangerous(snap.spikeElapsed + trap.phaseOffset);
+      const img =
+        st === 'on'
+          ? this.sprites.spikeOn
+          : st === 'warn'
+            ? Math.floor(this.elapsedTime * 14) % 2 === 0
+              ? this.sprites.spikeWarn
+              : this.sprites.spikeOff
+            : this.sprites.spikeOff;
+      ctx.drawImage(img, trap.x, trap.y);
+    }
+
+    // Flames
+    for (const f of snap.flames) {
+      const r = 4 + (Math.floor(this.elapsedTime * 12 + f.x) % 2);
+      ctx.fillStyle = 'rgba(232, 106, 36, 0.72)';
+      ctx.fillRect(Math.round(f.x - r), Math.round(f.y - r / 2), r * 2, r);
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.85)';
+      ctx.fillRect(Math.round(f.x - r / 2), Math.round(f.y - r / 2), r, Math.max(2, r - 1));
+    }
+
+    // Shockwaves
+    for (const sw of this.shockwaves) {
+      const alpha = Math.max(0.2, sw.life / sw.duration);
+      ctx.strokeStyle = `rgba(247, 207, 79, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(Math.round(sw.x), Math.round(sw.y), Math.round(sw.radius), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Torches
+    const torchFrame = Math.floor(this.elapsedTime * 9) % 4;
+    for (const t of TORCH_POSITIONS) {
+      const flicker = Math.round(Math.sin(this.elapsedTime * 11 + t.x) * 2);
+      ctx.drawImage(this.sprites.torch[torchFrame], Math.round(t.x - 8), Math.round(t.y - 6));
+      const rOuter = 26 + flicker;
+      const rMid = 16 + Math.round(flicker * 0.5);
+      ctx.fillStyle = 'rgba(232, 106, 36, 0.09)';
+      ctx.fillRect(t.x - rOuter, t.y + 4 - rOuter + 6, rOuter * 2, (rOuter - 6) * 2);
+      ctx.fillRect(t.x - rOuter + 6, t.y + 4 - rOuter, (rOuter - 6) * 2, rOuter * 2);
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.10)';
+      ctx.fillRect(t.x - rMid, t.y + 2 - rMid + 4, rMid * 2, (rMid - 4) * 2);
+      ctx.fillRect(t.x - rMid + 4, t.y + 2 - rMid, (rMid - 4) * 2, rMid * 2);
+    }
+
+    // Pickups
+    for (const pk of snap.pickups) {
+      const bob = Math.round(Math.sin(pk.phase) * 1.4);
+      const sx = Math.round(pk.x - 4);
+      const sy = Math.round(pk.y - 4 + bob);
+      if (pk.kind === 'coin') {
+        ctx.drawImage(this.sprites.coin[Math.floor(this.elapsedTime * 8 + pk.phase) % 2], sx, sy);
+      } else if (pk.kind === 'xp') {
+        ctx.drawImage(this.sprites.xpGem[Math.floor(this.elapsedTime * 7 + pk.phase) % 2], sx, sy);
+      } else {
+        ctx.drawImage(this.sprites.heart, sx, sy);
+      }
+    }
+
+    // Afterimages
+    for (const ai of this.afterimages) {
+      ctx.save();
+      ctx.globalAlpha = (ai.life / ai.maxLife) * 0.4;
+      ctx.drawImage(this.getHeroIdleSprite(ai.facing).flash, Math.round(ai.x - 8), Math.round(ai.y - 10));
+      ctx.restore();
+    }
+
+    // Depth-sorted world drawables
+    const drawList: { y: number; draw: () => void }[] = [];
+
+    for (const pillar of snap.pillars) {
+      drawList.push({
+        y: pillar.y + pillar.h,
+        draw: () => {
+          ctx.fillStyle = 'rgba(13, 8, 20, 0.48)';
+          ctx.fillRect(pillar.x - 1, pillar.y + pillar.h - 2, pillar.w + 2, 5);
+          ctx.drawImage(this.sprites.pillar, pillar.x, pillar.y - 2);
+        },
+      });
+    }
+
+    for (const prop of snap.props) {
+      drawList.push({
+        y: prop.y + 14,
+        draw: () => {
+          const v =
+            prop.kind === 'crate'
+              ? prop.hp <= 1 ? this.sprites.crateCracked : this.sprites.crate
+              : prop.hp <= 1 ? this.sprites.potCracked : this.sprites.pot;
+          ctx.drawImage(prop.flash ? v.flash : v.canvas, prop.x - 1, prop.y - 2);
+        },
+      });
+    }
+
+    for (const e of snap.enemies) {
+      const interp = this.interpEnemies.get(e.id) ?? { x: e.x, y: e.y };
+      drawList.push({
+        y: interp.y + (e.kind === 'boss' ? 8 : 4),
+        draw: () => {
+          if (e.dying) ctx.globalAlpha = 0.5;
+          const flash = e.flash || (e.state === 'telegraph' && Math.floor(this.elapsedTime * 18) % 2 === 0);
+          if (e.kind === 'slime') {
+            const v = this.sprites.slime[Math.sin(e.hopPhase) > 0.15 ? 0 : 1];
+            const hop = Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
+            ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 8), Math.round(interp.y - 10 - hop));
+          } else if (e.kind === 'miniSlime') {
+            const v = this.sprites.miniSlime[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
+            ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 4), Math.round(interp.y - 5));
+          } else if (e.kind === 'skeleton') {
+            const v = e.state === 'telegraph'
+              ? this.sprites.skeletonDraw
+              : this.sprites.skeleton[Math.floor(this.elapsedTime * 6 + e.id) % 2];
+            ctx.save();
+            ctx.translate(Math.round(interp.x), Math.round(interp.y - 3));
+            if (e.facingLeft) ctx.scale(-1, 1);
+            ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
+            ctx.restore();
+          } else if (e.kind === 'bat') {
+            const hover = Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2);
+            const v = this.sprites.bat[Math.floor(this.elapsedTime * 12 + e.id) % 2];
+            ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 8), Math.round(interp.y - 9 + hover));
+          } else {
+            const v = e.state === 'telegraph' || e.state === 'recover'
+              ? this.sprites.bossSlam
+              : this.sprites.boss[Math.floor(this.elapsedTime * 4.5) % 2];
+            ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 12), Math.round(interp.y - 14));
+          }
+          ctx.globalAlpha = 1;
+        },
+      });
+    }
+
+    for (const p of snap.players) {
+      const interp = this.interpPlayers.get(p.id) ?? { x: p.x, y: p.y, walkDist: 0 };
+      drawList.push({
+        y: interp.y + 4,
+        draw: () => {
+          const heroSet = getHeroSpritesForSlot(p.slot);
+          const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
+          let variant: SpriteVariant;
+          if (p.moving && !p.downed && !p.dashing) {
+            const wf = Math.floor(interp.walkDist / 4.2) % 4;
+            variant =
+              p.facing === 'up' ? heroSet.up[wf]
+                : p.facing === 'left' ? heroSet.sideFlip[wf]
+                  : p.facing === 'right' ? heroSet.side[wf]
+                    : heroSet.down[wf];
+          } else {
+            variant =
+              p.facing === 'up' ? heroSet.upIdle[idleFrame]
+                : p.facing === 'left' ? heroSet.sideIdleFlip[idleFrame]
+                  : p.facing === 'right' ? heroSet.sideIdle[idleFrame]
+                    : heroSet.downIdle[idleFrame];
+          }
+
+          ctx.fillStyle = 'rgba(13, 8, 20, 0.52)';
+          ctx.fillRect(Math.round(interp.x - 5), Math.round(interp.y + 3), 10, 3);
+
+          if (p.downed) {
+            ctx.globalAlpha = Math.floor(this.elapsedTime * 6) % 2 === 0 ? 0.35 : 0.65;
+          } else if (p.invuln && !p.dashing && Math.floor(this.elapsedTime * 22) % 2 === 0) {
+            ctx.globalAlpha = 0.45;
+          }
+
+          ctx.drawImage(
+            p.flash ? variant.flash : variant.canvas,
+            Math.round(interp.x - 8),
+            Math.round(interp.y - 11)
+          );
+          ctx.globalAlpha = 1;
+
+          // Distinct colored player tag above each hero
+          const tagColor = PLAYER_SLOT_COLORS[p.slot % PLAYER_SLOT_COLORS.length];
+          const label = p.downed ? 'HELP' : p.name.slice(0, 6);
+          this.drawMiniText(ctx, label, Math.round(interp.x), Math.round(interp.y - 18), p.downed ? PALETTE_HEX.gold : tagColor, true);
+
+          if (p.downed && p.reviveProgress > 0) {
+            ctx.fillStyle = PALETTE_HEX.ink;
+            ctx.fillRect(Math.round(interp.x - 7), Math.round(interp.y - 21), 14, 3);
+            ctx.fillStyle = PALETTE_HEX.slime;
+            ctx.fillRect(Math.round(interp.x - 6), Math.round(interp.y - 20), Math.round(12 * p.reviveProgress), 1);
+          }
+        },
+      });
+    }
+
+    drawList.sort((a, b) => a.y - b.y);
+    for (const item of drawList) item.draw();
+
+    // Slash arcs, lightning, bone arrows
+    for (const sl of this.slashes) this.drawSlashArc(ctx, sl);
+    for (const b of this.bolts) {
+      ctx.strokeStyle = PALETTE_HEX.cyan;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      b.points.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(Math.round(pt.x), Math.round(pt.y));
+        else ctx.lineTo(Math.round(pt.x), Math.round(pt.y));
+      });
+      ctx.stroke();
+    }
+    for (const pr of snap.projectiles) {
+      ctx.save();
+      ctx.translate(Math.round(pr.x), Math.round(pr.y));
+      ctx.rotate(pr.angle);
+      ctx.drawImage(this.sprites.arrow, -4, -3);
+      ctx.restore();
+    }
+
+    // Particles & embers & floating numbers
+    for (const p of this.particles) {
+      if (!p.active) continue;
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+    for (const emb of this.ambientEmbers) {
+      ctx.fillStyle = Math.sin(this.elapsedTime * 8 + emb.x) > 0 ? 'rgba(247, 207, 79, 0.55)' : 'rgba(232, 106, 36, 0.45)';
+      ctx.fillRect(Math.round(emb.x), Math.round(emb.y), 1, 1);
+    }
+    for (const f of this.floatTexts) {
+      if (!f.active) continue;
+      ctx.globalAlpha = Math.max(0, Math.min(1, (f.life / f.maxLife) * 1.4));
+      this.drawMiniText(ctx, f.text, Math.round(f.x), Math.round(f.y), f.color, true);
+    }
+    ctx.globalAlpha = 1;
+
+    if (snap.waveBannerTimer > 0) {
+      ctx.globalAlpha = Math.min(1, snap.waveBannerTimer * 2);
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.72)';
+      ctx.fillRect(96, 36, 128, 16);
+      ctx.fillStyle = snap.isBossWave ? PALETTE_HEX.crimson : PALETTE_HEX.gold;
+      ctx.fillRect(96, 36, 128, 1);
+      ctx.fillRect(96, 51, 128, 1);
+      this.drawMiniText(ctx, snap.waveBannerText, 160, 41, snap.isBossWave ? PALETTE_HEX.gold : PALETTE_HEX.bone, true);
+      ctx.globalAlpha = 1;
+    }
+  }
+
   private emitHud(): void {
+    if (this.isCoop && this.netSnapshot) {
+      const snap = this.netSnapshot;
+      const self = snap.players.find((p) => p.id === this.coopPlayerId) ?? snap.players[0];
+      const boss = snap.enemies.find((e) => e.kind === 'boss' && !e.dying);
+      this.onHudUpdate({
+        mode: this.mode,
+        hp: self ? self.hp : 0,
+        maxHp: self ? self.maxHp : 8,
+        xp: snap.xp,
+        xpToNext: snap.xpToNext,
+        level: snap.level,
+        wave: snap.wave,
+        enemiesRemaining: snap.enemiesRemaining,
+        coins: snap.teamCoins,
+        kills: snap.teamKills,
+        score: snap.teamScore,
+        highScore: Math.max(this.highScore, snap.teamScore),
+        bestWave: Math.max(this.bestWave, snap.wave),
+        muted: this.audio.isMuted(),
+        crt: this.crt,
+        isBossWave: snap.isBossWave,
+        bossName: 'CRYPT KNIGHT',
+        bossHp: boss ? boss.hp : 0,
+        bossMaxHp: boss ? boss.maxHp : 0,
+        dashReadyRatio: 1,
+        upgradeChoices: this.upgradeChoices,
+        selectedUpgradeIndex: this.selectedUpgradeIndex,
+        activeUpgrades: snap.activeUpgrades,
+        endReason: this.endReason,
+        isCoop: true,
+        coopStatus: this.coopStatus,
+        coopError: this.coopError,
+        coopRoomCode: snap.roomCode,
+        coopPlayerId: this.coopPlayerId,
+        coopSlot: this.coopSlot,
+        coopPlayers: snap.players.map((p) => ({
+          id: p.id,
+          slot: p.slot,
+          name: p.name,
+          hp: p.hp,
+          maxHp: p.maxHp,
+          downed: p.downed,
+          color: PLAYER_SLOT_COLORS[p.slot % PLAYER_SLOT_COLORS.length],
+        })),
+      });
+      return;
+    }
+
     const boss = this.enemies.find((e) => e.kind === 'boss' && e.dyingTimer <= 0);
     const livingEnemies =
       this.enemies.filter((e) => e.dyingTimer <= 0).length + this.pendingSpawns.length;
@@ -2487,6 +3237,13 @@ export class EmberCryptEngine {
       selectedUpgradeIndex: this.selectedUpgradeIndex,
       activeUpgrades: this.stats.upgrades,
       endReason: this.endReason,
+      isCoop: this.isCoop,
+      coopStatus: this.coopStatus,
+      coopError: this.coopError,
+      coopRoomCode: this.coopRoomCode,
+      coopPlayerId: this.coopPlayerId,
+      coopSlot: this.coopSlot,
+      coopPlayers: [],
     });
   }
 }
