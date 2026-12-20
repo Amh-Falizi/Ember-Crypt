@@ -1,5 +1,6 @@
 import { MusicTrack, RetroAudio } from './audio';
 import { PALETTE_HEX } from './palette';
+import { TitleSceneRenderer } from './titleScene';
 import {
   addXp,
   applyEliteModifiers,
@@ -167,6 +168,7 @@ export interface HudSnapshot {
   selectedUpgradeIndex: number;
   activeUpgrades: Partial<Record<UpgradeId, number>>;
   endReason: 'defeat' | null;
+  startingRun?: boolean;
   // Co-op multiplayer metadata
   isCoop: boolean;
   coopStatus: 'idle' | 'connecting' | 'connected' | 'error';
@@ -365,9 +367,12 @@ export class EmberCryptEngine {
   private wipeProgress = 0;
   private wipeSwapped = false;
   private wipeSide: DoorSide = 'north';
+  private wipeKind: 'door' | 'solo_start' | 'coop_start' = 'door';
   private pendingDoorTransition: ChamberDoorDef | null = null;
+  private titleScene: TitleSceneRenderer;
   private audio: RetroAudio;
-  private currentMusicTrack: MusicTrack = 'char_knight';
+  private currentMusicTrack: MusicTrack = 'menu';
+  private titleView: 'main' | 'class_select' | 'coop_lobby' = 'main';
   private onHudUpdate: (snapshot: HudSnapshot) => void;
 
   private rafId: number | null = null;
@@ -473,13 +478,6 @@ export class EmberCryptEngine {
   private virtualMoveX = 0;
   private virtualMoveY = 0;
 
-  // Title attract-mode decorative slimes
-  private titleSlimes = [
-    { x: 96, y: 104, phase: 0 },
-    { x: 224, y: 98, phase: 2.1 },
-    { x: 196, y: 132, phase: 4.0 },
-  ];
-
   // Cached DOM body dataset mirror
   private lastBodyState = '';
 
@@ -524,11 +522,13 @@ export class EmberCryptEngine {
     this.audio = new RetroAudio(records.muted, records.musicMuted);
 
     this.roomBg = this.buildRoomBackground();
+    this.titleScene = new TitleSceneRenderer();
     this.initPools();
     this.initAmbientEmbers();
     this.resetTitleLayout();
 
     this.syncBodyState();
+    this.syncMusicState();
     this.attachEvents();
     this.emitHud();
   }
@@ -1035,6 +1035,7 @@ export class EmberCryptEngine {
     this.ws = socket;
 
     socket.onopen = () => {
+      if (this.ws !== socket) return;
       this.sendWs({
         type: 'join',
         create: Boolean(opts.create),
@@ -1045,6 +1046,7 @@ export class EmberCryptEngine {
     };
 
     socket.onmessage = (ev) => {
+      if (this.ws !== socket) return;
       let msg: ServerMessage;
       try {
         msg = JSON.parse(String(ev.data)) as ServerMessage;
@@ -1065,6 +1067,13 @@ export class EmberCryptEngine {
         this.coopSlot = msg.slot;
         this.coopRoomCode = msg.roomCode;
         this.mode = 'playing';
+        if (!this.prefersReducedMotion()) {
+          this.wipeActive = true;
+          this.wipeProgress = 0.5;
+          this.wipeSwapped = true;
+          this.wipeSide = 'north';
+          this.wipeKind = 'coop_start';
+        }
         this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
         this.keysHeld.clear();
         this.syncBodyState();
@@ -1096,6 +1105,7 @@ export class EmberCryptEngine {
     };
 
     socket.onerror = () => {
+      if (this.ws !== socket) return;
       if (this.coopStatus !== 'connected') {
         this.coopStatus = 'error';
         this.coopError = 'CANNOT CONNECT TO SERVER';
@@ -1104,13 +1114,30 @@ export class EmberCryptEngine {
     };
 
     socket.onclose = () => {
-      if (this.isCoop && this.coopStatus === 'connected') {
+      if (this.ws !== socket) return;
+      this.ws = null;
+      if (!this.isCoop) return;
+      if (this.coopStatus === 'connected') {
         this.coopStatus = 'error';
         this.coopError = 'DISCONNECTED FROM ROOM';
         this.mode = 'title';
         this.isCoop = false;
+        this.coopRoomCode = '';
+        this.coopPlayerId = '';
+        this.netSlashQueued = false;
+        this.netDashQueued = false;
+        this.upgradeChoices = [];
+        this.coopAttackAnims.clear();
+        this.interpPlayers.clear();
+        this.interpEnemies.clear();
+        this.netSnapshot = null;
         this.syncMusicState();
         this.syncBodyState();
+        this.emitHud();
+      } else if (this.coopStatus === 'connecting') {
+        this.coopStatus = 'error';
+        this.coopError = 'CONNECTION CLOSED';
+        this.isCoop = false;
         this.emitHud();
       }
     };
@@ -1132,12 +1159,13 @@ export class EmberCryptEngine {
             sweep: ev.sweep,
           });
           if (ev.playerId) {
-            const p = this.netSnapshot?.players.find((pl) => pl.id === ev.playerId);
-            const dur = p?.classId === 'rogue' ? 0.14 : 0.26;
+            const classId =
+              ev.classId ?? this.netSnapshot?.players.find((pl) => pl.id === ev.playerId)?.classId;
+            const dur = classId === 'rogue' ? 0.14 : 0.26;
             this.coopAttackAnims.set(ev.playerId, {
               timer: dur,
               duration: dur,
-              hand: p?.classId === 'rogue' ? ev.handIndex : undefined,
+              hand: classId === 'rogue' ? ev.handIndex : undefined,
             });
           }
           this.audio.sfxSwing();
@@ -1297,6 +1325,13 @@ export class EmberCryptEngine {
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
           break;
         case 'chamber_enter':
+          this.interpPlayers.clear();
+          this.interpEnemies.clear();
+          this.coopAttackAnims.clear();
+          this.slashes = [];
+          this.shockwaves = [];
+          this.afterimages = [];
+          this.bolts = [];
           this.ensureRoomBackground(ev.biome, ev.shape);
           this.wipeActive = true;
           this.wipeProgress = 0.5;
@@ -1394,9 +1429,6 @@ export class EmberCryptEngine {
     }
 
     if (this.mode === 'title') {
-      if (!this.modalOpen && (code === 'Enter' || code === 'Space')) {
-        this.startNewRun();
-      }
       return;
     }
 
@@ -1513,9 +1545,25 @@ export class EmberCryptEngine {
     }
   };
 
+  private handleFirstInteraction = (): void => {
+    if (this.audio.isRunning()) {
+      window.removeEventListener('pointerdown', this.handleFirstInteraction);
+      window.removeEventListener('keydown', this.handleFirstInteraction);
+      return;
+    }
+    this.audio.unlock();
+    this.syncMusicState();
+    if (this.audio.isRunning()) {
+      window.removeEventListener('pointerdown', this.handleFirstInteraction);
+      window.removeEventListener('keydown', this.handleFirstInteraction);
+    }
+  };
+
   private attachEvents(): void {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('pointerdown', this.handleFirstInteraction, { passive: true });
+    window.addEventListener('keydown', this.handleFirstInteraction, { passive: true });
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
   }
@@ -1523,6 +1571,8 @@ export class EmberCryptEngine {
   private detachEvents(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('pointerdown', this.handleFirstInteraction);
+    window.removeEventListener('keydown', this.handleFirstInteraction);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
   }
@@ -1530,6 +1580,46 @@ export class EmberCryptEngine {
   // Public UI / Touch controls API
   public setModalOpen(open: boolean): void {
     this.modalOpen = open;
+  }
+
+  public setTitleView(view: 'main' | 'class_select' | 'coop_lobby'): void {
+    if (this.titleView === view) return;
+    this.titleView = view;
+    if (this.mode === 'title') {
+      this.syncMusicState();
+    }
+  }
+
+  public playMenuClick(): void {
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+  }
+
+  private prefersReducedMotion(): boolean {
+    return (
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  }
+
+  public beginSoloRunWithWipe(): void {
+    if (this.mode !== 'title' || this.wipeActive) return;
+    if (this.prefersReducedMotion()) {
+      this.startNewRun(false);
+      return;
+    }
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    this.keysHeld.clear();
+    this.wipeActive = true;
+    this.wipeProgress = 0;
+    this.wipeSwapped = false;
+    this.wipeSide = 'north';
+    this.wipeKind = 'solo_start';
+    this.emitHud();
   }
 
   private isCoopHost(): boolean {
@@ -1541,7 +1631,7 @@ export class EmberCryptEngine {
     );
   }
 
-  public startNewRun(): void {
+  public startNewRun(preserveOpeningWipe = false): void {
     if (this.isCoop && this.coopStatus === 'connected') {
       if (!this.isCoopHost()) return;
       this.audio.unlock();
@@ -1610,9 +1700,16 @@ export class EmberCryptEngine {
     this.bolts = [];
     this.clearPools();
     this.pendingForcedBossKind = undefined;
-    this.wipeActive = false;
-    this.wipeProgress = 0;
-    this.wipeSwapped = false;
+    if (preserveOpeningWipe) {
+      this.wipeActive = true;
+      this.wipeProgress = Math.max(0.5, this.wipeProgress);
+      this.wipeSwapped = true;
+    } else {
+      this.wipeActive = false;
+      this.wipeProgress = 0;
+      this.wipeSwapped = false;
+      this.wipeKind = 'door';
+    }
     this.pendingDoorTransition = null;
     this.setChamberState('crypt', 'hall', 'south');
 
@@ -1656,9 +1753,12 @@ export class EmberCryptEngine {
     this.upgradeChoices = [];
     this.wipeActive = false;
     this.wipeProgress = 0;
+    this.wipeSwapped = false;
+    this.wipeKind = 'door';
     this.pendingDoorTransition = null;
     this.setChamberState('crypt', 'hall', 'south');
     this.resetTitleLayout();
+    this.titleView = 'main';
     this.mode = 'title';
     this.syncMusicState();
     this.audio.sfxMenuClick();
@@ -1698,6 +1798,9 @@ export class EmberCryptEngine {
     this.stats = createInitialStats(next);
     this.audio.unlock();
     this.audio.sfxMenuClick();
+    if (this.mode === 'title' && this.titleView === 'class_select') {
+      this.syncMusicState();
+    }
     this.persistRecords();
     this.emitHud();
   }
@@ -1813,8 +1916,16 @@ export class EmberCryptEngine {
   private syncMusicState(forceTrack?: MusicTrack): void {
     const classTrack = this.classIdToMusicTrack(this.selectedClass);
     if (this.mode === 'title') {
-      this.currentMusicTrack = classTrack;
-      this.audio.setMusicState(false, classTrack, false, 1);
+      if (this.titleView === 'class_select') {
+        this.currentMusicTrack = classTrack;
+        this.audio.setMusicState(true, classTrack, true, 1);
+      } else if (this.titleView === 'coop_lobby') {
+        this.currentMusicTrack = 'menu';
+        this.audio.setMusicState(true, 'menu', true, 1);
+      } else {
+        this.currentMusicTrack = 'menu';
+        this.audio.setMusicState(true, 'menu', false, 1);
+      }
       return;
     }
 
@@ -2178,8 +2289,22 @@ export class EmberCryptEngine {
     this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.8);
 
     if (this.mode === 'title') {
-      for (const s of this.titleSlimes) {
-        s.phase += dt * 3.2;
+      this.titleScene.update(dt, this.prefersReducedMotion());
+      if (this.wipeActive) {
+        this.wipeProgress += dt / CHAMBER_WIPE_SECONDS;
+        if (!this.wipeSwapped && this.wipeProgress >= 0.5) {
+          this.wipeSwapped = true;
+          if (this.wipeKind === 'solo_start') {
+            this.startNewRun(true);
+            return;
+          }
+        }
+        if (this.wipeProgress >= 1) {
+          this.wipeActive = false;
+          this.wipeProgress = 0;
+          this.wipeSwapped = false;
+          this.wipeKind = 'door';
+        }
       }
       return;
     }
@@ -2225,8 +2350,11 @@ export class EmberCryptEngine {
         this.wipeActive = false;
         this.wipeProgress = 0;
         this.wipeSwapped = false;
+        this.wipeKind = 'door';
       }
-      return;
+      if (!this.isCoop) {
+        return;
+      }
     }
 
     if (this.isCoop) {
@@ -2369,6 +2497,17 @@ export class EmberCryptEngine {
     this.py = spawn.y;
     this.knockX = 0;
     this.knockY = 0;
+    this.dashTimer = 0;
+    this.dashDirX = 0;
+    this.dashDirY = 0;
+    this.dashBuffer = 0;
+    this.slashBuffer = 0;
+    this.pendingSlashes = [];
+    this.attackAnimTimer = 0;
+    this.attackAnimHand = undefined;
+    this.slashes = [];
+    this.afterimages = [];
+    this.bolts = [];
     this.invulnTimer = Math.max(this.invulnTimer, 0.9);
     this.beginWave(this.wave + 1);
   }
@@ -3761,6 +3900,15 @@ export class EmberCryptEngine {
     ctx.fillRect(0, 0, GAME_W, GAME_H);
     ctx.translate(ox, oy);
 
+    if (this.mode === 'title') {
+      this.titleScene.render(ctx, this.elapsedTime, this.prefersReducedMotion());
+      if (this.wipeActive) {
+        this.drawChamberWipe(ctx);
+      }
+      ctx.restore();
+      return;
+    }
+
     if (this.isCoop && this.netSnapshot) {
       this.renderCoop(ctx, this.netSnapshot);
       ctx.restore();
@@ -3962,21 +4110,6 @@ export class EmberCryptEngine {
           ctx.drawImage(prop.flashTimer > 0 ? v.flash : v.canvas, prop.x - 1, prop.y - 2);
         },
       });
-    }
-
-    if (this.mode === 'title') {
-      for (const s of this.titleSlimes) {
-        drawList.push({
-          y: s.y,
-          draw: () => {
-            const fr = Math.sin(s.phase) > 0 ? 0 : 1;
-            const hop = Math.round(Math.max(0, Math.sin(s.phase)) * 3);
-            ctx.fillStyle = 'rgba(13, 8, 20, 0.45)';
-            ctx.fillRect(Math.round(s.x - 5), Math.round(s.y + 2), 10, 3);
-            ctx.drawImage(this.sprites.slime[fr].canvas, Math.round(s.x - 8), Math.round(s.y - 10 - hop));
-          },
-        });
-      }
     }
 
     for (const e of this.enemies) {
@@ -5100,6 +5233,7 @@ export class EmberCryptEngine {
       selectedUpgradeIndex: this.selectedUpgradeIndex,
       activeUpgrades: this.stats.upgrades,
       endReason: this.endReason,
+      startingRun: this.mode === 'title' && this.wipeActive && this.wipeKind === 'solo_start',
       isCoop: this.isCoop,
       coopStatus: this.coopStatus,
       coopError: this.coopError,

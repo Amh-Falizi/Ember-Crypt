@@ -287,7 +287,10 @@ export class CoopRoom {
     while (usedSlots.has(slot) && slot < MAX_PLAYERS_PER_ROOM) slot += 1;
 
     const classId = sanitizeClassId(rawClassId);
-    const baseMaxHp = Math.min(16, CLASS_DEFS[classId].maxHp + this.bonusMaxHp);
+    const baseMaxHp = Math.min(
+      CLASS_DEFS[classId].maxHpCap,
+      CLASS_DEFS[classId].maxHp + this.bonusMaxHp
+    );
     const rawSpawn = SPAWN_OFFSETS[slot % SPAWN_OFFSETS.length];
     const spawn = resolveWorldObstacles(rawSpawn.x, rawSpawn.y, 5, this.getSolidObstacles());
     const player: ServerPlayer = {
@@ -388,6 +391,8 @@ export class CoopRoom {
       p.maxHp = Math.min(cap, CLASS_DEFS[p.classId].maxHp + this.bonusMaxHp);
       if (picked.id === 'max_heart' && !p.downed) {
         p.hp = Math.min(p.maxHp, p.hp + 2);
+      } else {
+        p.hp = Math.min(p.maxHp, p.hp);
       }
       p.invulnTimer = Math.max(p.invulnTimer, 0.5);
     }
@@ -770,6 +775,12 @@ export class CoopRoom {
       p.y = baseSpawn.y + offY;
       p.knockX = 0;
       p.knockY = 0;
+      p.dashTimer = 0;
+      p.dashDirX = 0;
+      p.dashDirY = 0;
+      p.dashBuffer = 0;
+      p.slashBuffer = 0;
+      p.pendingSlashes = [];
       p.invulnTimer = Math.max(p.invulnTimer, 0.9);
       idx += 1;
     }
@@ -1131,6 +1142,7 @@ export class CoopRoom {
         color: slashColor,
         sweep: spec.sweep,
         playerId: p.id,
+        classId: p.classId,
         handIndex: spec.handIndex,
       });
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import { HudSnapshot } from '../game/engine';
 import { CLASS_DEFS, CLASS_ORDER, ClassId } from '../game/rules';
+import { HeroPreviewCanvas } from './HeroPreviewCanvas';
 import {
   EmberCryptLogo,
   PixelClassIcon,
@@ -77,42 +78,38 @@ const ClassSelectorRow: React.FC<{
 interface TitleOverlayProps {
   hud: HudSnapshot;
   coopAvailable?: boolean;
-  onStart: () => void;
+  onPlay: () => void;
   onOpenCoop: () => void;
-  onSelectClass: (id: ClassId) => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hud,
   coopAvailable = true,
-  onStart,
+  onPlay,
   onOpenCoop,
-  onSelectClass,
 }) => (
-  <div className="absolute inset-0 flex flex-col items-center justify-between py-6 px-4 sm:py-9 bg-[#0d0814]/60 pointer-events-auto">
+  <div className="absolute inset-0 flex flex-col items-center justify-between py-6 px-4 sm:py-8 bg-gradient-to-b from-[#0d0814]/52 via-transparent to-[#0d0814]/72 pointer-events-auto">
     {/* Top record readout */}
-    <div className="flex items-center gap-6 text-[10px] sm:text-xs text-[#f4eedc]/95 pixel-text-shadow tabular-nums">
+    <div className="flex items-center gap-4 text-[10px] sm:text-xs text-[#f4eedc]/95 pixel-text-shadow tabular-nums">
       <span>BEST WAVE {hud.bestWave > 0 ? hud.bestWave : '—'}</span>
-      <span aria-hidden="true" className="text-[#6b5d7a]">
+      <span aria-hidden="true" className="text-[#9ea2b8]">
         ·
       </span>
       <span className="text-[#f7cf4f]">HIGH {hud.highScore}</span>
     </div>
 
-    {/* Centerpiece Title, Class Picker & Start Action */}
-    <div className="flex flex-col items-center gap-3.5 sm:gap-5 max-w-xl w-full -mt-1">
-      <EmberCryptLogo className="w-[260px] sm:w-[400px] h-auto" />
+    {/* Centerpiece Logo & Primary Actions floating over the crypt entrance */}
+    <div className="flex flex-col items-center gap-5 sm:gap-6 max-w-md w-full -mt-2">
+      <EmberCryptLogo className="w-[270px] sm:w-[420px] h-auto" />
 
-      <ClassSelectorRow selected={hud.selectedClass} onSelect={onSelectClass} />
-
-      <div className="flex flex-wrap items-center justify-center gap-3">
+      <div className="flex flex-col sm:flex-row items-center justify-center gap-3 w-full sm:w-auto">
         <button
           type="button"
           data-start="true"
-          onClick={onStart}
-          className="pixel-btn px-7 py-3 sm:px-8 sm:py-3.5 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+          onClick={onPlay}
+          className="pixel-btn w-52 sm:w-auto px-9 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
         >
-          Start Solo
+          Play
         </button>
 
         <button
@@ -120,23 +117,137 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           onClick={onOpenCoop}
           disabled={!coopAvailable}
           title={coopAvailable ? 'Online Co-op' : 'Co-op requires the online server'}
-          className="pixel-btn-secondary px-6 py-3 sm:px-7 sm:py-3.5 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6] disabled:opacity-50"
+          className="pixel-btn-secondary w-52 sm:w-auto px-7 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6] disabled:opacity-50"
         >
           {coopAvailable ? 'Co-op' : 'Co-op (Offline)'}
         </button>
       </div>
 
       <p className="text-[9px] sm:text-[10px] text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
-        PRESS ENTER OR SPACE TO START
+        PRESS ENTER TO PLAY
       </p>
     </div>
 
     {/* Single flat borderless control hint line */}
-    <div className="text-[8px] sm:text-[10px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
+    <div className="text-[8px] sm:text-[9px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
       WASD/ARROWS MOVE · SPACE/Z ATTACK · SHIFT/X DASH · ESC PAUSE · M SFX · N MUSIC
     </div>
   </div>
 );
+
+interface ClassSelectModalProps {
+  selectedClass: ClassId;
+  onSelectClass: (id: ClassId) => void;
+  onStartRun: () => void;
+  onBack: () => void;
+}
+
+export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
+  selectedClass,
+  onSelectClass,
+  onStartRun,
+  onBack,
+}) => {
+  const def = CLASS_DEFS[selectedClass];
+  const fullSlots = Math.ceil(def.maxHp / 2);
+  const speedPct = Math.round(def.speedMult * 100);
+  const atkLabel = def.attackStyle === 'melee' ? 'MELEE' : 'RANGED';
+
+  return (
+    <div
+      className="absolute inset-0 flex items-center justify-center p-3 sm:p-5 bg-[#0d0814]/56 pointer-events-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Choose Hero Class"
+    >
+      <div className="pixel-panel-gold w-full max-w-2xl p-4 sm:p-6 flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-xs sm:text-base text-[#f7cf4f] pixel-text-shadow">
+            CHOOSE HERO
+          </h2>
+          <button
+            type="button"
+            onClick={onBack}
+            className="pixel-btn-secondary px-3 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38b6d6]"
+          >
+            Back
+          </button>
+        </div>
+
+        {/* Live Animated Hero Spotlight + Unboxed Stat Readout */}
+        <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6 px-2 py-2">
+          <div className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 flex items-center justify-center bg-[#120c1c] shadow-[inset_0_0_0_2px_#463959]">
+            <HeroPreviewCanvas classId={selectedClass} className="w-20 h-20 sm:w-24 sm:h-24" />
+          </div>
+
+          <div className="flex-1 flex flex-col items-center sm:items-start gap-2.5 text-center sm:text-left min-w-0">
+            <div className="flex flex-col gap-1">
+              <span
+                className="text-sm sm:text-lg pixel-text-shadow leading-none"
+                style={{ color: def.accent }}
+              >
+                {def.name}
+              </span>
+              <span className="text-[8px] sm:text-[9px] text-[#d6cfe3] tracking-wide">
+                {def.weapon} · {def.role} · {atkLabel}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1" aria-label={`${def.maxHp / 2} starting hearts`}>
+              {Array.from({ length: fullSlots }).map((_, i) => {
+                const rem = def.maxHp - i * 2;
+                const heartState = rem >= 2 ? 'full' : rem === 1 ? 'half' : 'empty';
+                return (
+                  <PixelHeart
+                    key={i}
+                    state={heartState}
+                    className="w-4 h-4 sm:w-5 sm:h-5"
+                  />
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-[8px] sm:text-[9px] text-[#9ea2b8] tabular-nums">
+              <span>
+                DMG <strong className="text-[#f4eedc] font-normal">{def.baseDamage}</strong>
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline text-[#463959]">
+                ·
+              </span>
+              <span>
+                SPD <strong className="text-[#f4eedc] font-normal">{speedPct}%</strong>
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline text-[#463959]">
+                ·
+              </span>
+              <span>
+                CD <strong className="text-[#f4eedc] font-normal">{def.attackCooldown.toFixed(2)}s</strong>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 4-Class Selection Strip */}
+        <ClassSelectorRow selected={selectedClass} onSelect={onSelectClass} />
+
+        {/* Start Action & Quiet Control Hint */}
+        <div className="flex flex-col items-center gap-2.5 pt-1">
+          <button
+            type="button"
+            data-start="true"
+            onClick={onStartRun}
+            className="pixel-btn w-full sm:w-64 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+          >
+            Start Run
+          </button>
+          <p className="text-[7px] sm:text-[8px] text-[#9ea2b8] text-center">
+            ARROWS SELECT · ENTER START · ESC BACK
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 interface CoopLobbyModalProps {
   hud: HudSnapshot;

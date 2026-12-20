@@ -160,6 +160,7 @@ export type NetEvent =
       color: string;
       sweep?: number;
       playerId?: string;
+      classId?: ClassId;
       handIndex?: number;
     }
   | { type: 'hit'; x: number; y: number; amount: number; color: string; heavy: boolean }

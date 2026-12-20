@@ -4,6 +4,7 @@
  */
 
 export type MusicTrack =
+  | 'menu'
   | 'char_knight'
   | 'char_rogue'
   | 'char_mage'
@@ -12,7 +13,7 @@ export type MusicTrack =
   | 'boss_magma_golem'
   | 'boss_bone_lich';
 
-type DrumStyle = 'heroic' | 'groove' | 'shimmer' | 'jig' | 'march' | 'stomp' | 'toccata';
+type DrumStyle = 'ambient' | 'heroic' | 'groove' | 'shimmer' | 'jig' | 'march' | 'stomp' | 'toccata';
 
 interface TrackDef {
   stepMs: number;
@@ -35,6 +36,45 @@ const OPEN_FILTER_HZ = 1480;
 const DUCKED_FILTER_HZ = 420;
 
 const TRACKS: Record<MusicTrack, TrackDef> = {
+  // Menu: Crypt Threshold — slow, eerie torch-lit D minor entrance theme (290ms/step): Dm -> Bb -> Gm -> A7
+  menu: {
+    stepMs: 290,
+    drumStyle: 'ambient',
+    bassVol: 0.11,
+    bassSawVol: 0.022,
+    leadVol: 0.036,
+    leadType: 'triangle',
+    arpVol: 0.018,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      73.42, 0, 0, 0, 0, 0, 0, 0,
+      73.42, 0, 0, 0, 87.31, 0, 0, 0,
+      58.27, 0, 0, 0, 0, 0, 0, 0,
+      58.27, 0, 0, 0, 65.41, 0, 0, 0,
+      49.0, 0, 0, 0, 0, 0, 0, 0,
+      49.0, 0, 0, 0, 58.27, 0, 0, 0,
+      55.0, 0, 0, 0, 0, 0, 0, 0,
+      69.3, 0, 0, 0, 55.0, 0, 0, 0,
+    ],
+    lead: [
+      293.66, 0, 0, 0, 0, 0, 0, 0,
+      261.63, 0, 0, 0, 220.0, 0, 0, 0,
+      233.08, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 220.0, 0, 0, 0,
+      196.0, 0, 0, 0, 233.08, 0, 0, 0,
+      220.0, 0, 0, 0, 0, 0, 0, 0,
+      277.18, 0, 0, 0, 0, 0, 220.0, 0,
+      261.63, 0, 0, 0, 293.66, 0, 0, 0,
+    ],
+    arpChords: [
+      [146.83, 174.61, 220.0, 293.66], // Dm low
+      [116.54, 146.83, 174.61, 233.08], // Bb low
+      [98.0, 116.54, 146.83, 196.0], // Gm low
+      [110.0, 138.59, 164.81, 196.0], // A7 low
+    ],
+  },
+
   // Knight: Iron Vigil — solemn, heavy D minor crypt dirge (228ms/step): Dm -> Bb -> Gm -> A
   char_knight: {
     stepMs: 228,
@@ -320,7 +360,7 @@ export class RetroAudio {
   private musicStep = 0;
   private musicActive = false;
   private musicDucked = false;
-  private musicTrack: MusicTrack = 'char_knight';
+  private musicTrack: MusicTrack = 'menu';
   private musicIntensityLevel = 1;
 
   constructor(initialMuted = false, initialMusicMuted = false) {
@@ -367,6 +407,10 @@ export class RetroAudio {
     return Math.max(92, Math.round(baseMs / tempoMult));
   }
 
+  public isRunning(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running');
+  }
+
   public unlock(): void {
     try {
       if (!this.ctx) {
@@ -384,7 +428,19 @@ export class RetroAudio {
         this.musicGain.connect(this.ctx.destination);
       }
       if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        void this.ctx
+          .resume()
+          .then(() => {
+            if (this.musicActive && !this.musicMuted) {
+              this.applyDucking(true);
+              if (this.musicTimer === null) {
+                this.startMusicLoop();
+              }
+            }
+          })
+          .catch(() => {
+            // Ignore blocked resume errors
+          });
       }
       this.applyDucking(true);
     } catch {
@@ -520,10 +576,23 @@ export class RetroAudio {
       // Track-specific chiptune drum groove
       this.playMusicDrums(trackDef.drumStyle, stepInBar, bar);
     };
+    if (this.ctx && this.ctx.state === 'running' && this.musicActive && !this.musicMuted) {
+      tick();
+    }
     this.musicTimer = window.setInterval(tick, stepMs);
   }
 
   private playMusicDrums(style: DrumStyle, stepInBar: number, bar: number): void {
+    if (style === 'ambient') {
+      // Sparse distant crypt boom and faint torch-draft hush
+      if (stepInBar === 0) {
+        this.playMusicTone(76, 'triangle', 0.24, 0.075, 28);
+      } else if (bar % 2 === 1 && stepInBar === 8) {
+        this.playMusicNoise(0.11, 0.012, 480);
+      }
+      return;
+    }
+
     if (style === 'heroic') {
       // Heavy war-drum crypt march
       if (stepInBar === 0 || stepInBar === 8) {

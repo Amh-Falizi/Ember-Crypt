@@ -430,19 +430,109 @@ test('CoopRoom attaches playerId and handIndex to slash and player shoot events'
   const mageShoot = events.find((e) => e.type === 'shoot' && e.playerId === 'm1');
   assert.ok(firstSlash && firstSlash.type === 'slash');
   assert.equal(firstSlash.playerId, 'r1');
+  assert.equal(firstSlash.classId, 'rogue');
   assert.equal(firstSlash.handIndex, 0);
   assert.ok(mageShoot && mageShoot.type === 'shoot');
 
   let secondSlashHand: number | undefined;
+  let secondSlashClass: string | undefined;
   for (let i = 0; i < 4; i++) {
     room.step(1 / 30);
     const next = room.drainEvents().find((e) => e.type === 'slash' && e.playerId === 'r1');
     if (next && next.type === 'slash') {
       secondSlashHand = next.handIndex;
+      secondSlashClass = next.classId;
       break;
     }
   }
   assert.equal(secondSlashHand, 1);
+  assert.equal(secondSlashClass, 'rogue');
 });
 
+test('CoopRoom caps mid-run joiner HP to per-class maxHpCap when bonusMaxHp is active', () => {
+  const room = new CoopRoom('HCAP');
+  const roomAny = room as unknown as { bonusMaxHp: number };
+  roomAny.bonusMaxHp = 8;
 
+  const mage = room.addPlayer('m1', 'Merlin', 'mage')!;
+  const archer = room.addPlayer('a1', 'Robin', 'archer')!;
+  const rogue = room.addPlayer('r1', 'Shade', 'rogue')!;
+  const knight = room.addPlayer('k1', 'Arthur', 'knight')!;
+
+  assert.equal(mage.maxHp, 6);
+  assert.equal(mage.hp, 6);
+  assert.equal(archer.maxHp, 8);
+  assert.equal(archer.hp, 8);
+  assert.equal(rogue.maxHp, 10);
+  assert.equal(rogue.hp, 10);
+  assert.equal(knight.maxHp, 14);
+  assert.equal(knight.hp, 14);
+});
+
+test('CoopRoom clears pendingSlashes, dashTimer, and input buffers across chamber doors', () => {
+  const room = new CoopRoom('DCLR');
+  const rogue = room.addPlayer('r1', 'Shade', 'rogue')!;
+
+  const roomAny = room as unknown as {
+    wave: number;
+    pendingSpawns: unknown[];
+    enemies: unknown[];
+    waveClearDelay: number;
+    players: Map<
+      string,
+      {
+        dashTimer: number;
+        dashDirX: number;
+        dashDirY: number;
+        dashBuffer: number;
+        slashBuffer: number;
+        pendingSlashes: unknown[];
+      }
+    >;
+  };
+
+  roomAny.wave = 2;
+  roomAny.pendingSpawns = [];
+  roomAny.enemies = [];
+  roomAny.waveClearDelay = 1.2;
+  room.step(1 / 30);
+
+  const openSnap = room.getSnapshot();
+  assert.equal(openSnap.doorsOpen, true);
+
+  // Queue a Rogue attack (leaves a pending second dagger slash) and dash state right as entering the door
+  const pState = roomAny.players.get('r1')!;
+  pState.dashTimer = 0.12;
+  pState.dashDirX = 1;
+  pState.dashDirY = 0;
+  pState.dashBuffer = 0.1;
+  pState.slashBuffer = 0.1;
+  pState.pendingSlashes.push({
+    timer: 0.05,
+    angleOffset: 0.2,
+    color: '#38b6d6',
+    damage: 12,
+    handIndex: 1,
+  });
+
+  const chosen = openSnap.doors[0];
+  rogue.x = chosen.triggerX;
+  rogue.y = chosen.triggerY;
+  room.drainEvents();
+  room.step(1 / 30);
+
+  assert.equal(pState.dashTimer, 0);
+  assert.equal(pState.dashDirX, 0);
+  assert.equal(pState.dashDirY, 0);
+  assert.equal(pState.dashBuffer, 0);
+  assert.equal(pState.slashBuffer, 0);
+  assert.equal(pState.pendingSlashes.length, 0);
+
+  // Stepping forward in the new room must not fire the stale second slash
+  room.drainEvents();
+  for (let i = 0; i < 4; i++) {
+    room.step(1 / 30);
+  }
+  const staleSlashes = room.drainEvents().filter((e) => e.type === 'slash');
+  assert.equal(staleSlashes.length, 0);
+});

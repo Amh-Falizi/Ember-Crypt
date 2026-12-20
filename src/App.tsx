@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ClassSelectModal,
   CoopLobbyModal,
   GameOverModal,
   PauseModal,
@@ -16,7 +17,7 @@ import {
 } from './components/PixelIcons';
 import { TouchControls } from './components/TouchControls';
 import { EmberCryptEngine, HudSnapshot } from './game/engine';
-import { CLASS_DEFS, loadRecords } from './game/rules';
+import { CLASS_DEFS, CLASS_ORDER, loadRecords } from './game/rules';
 
 const INITIAL_RECORDS = loadRecords();
 
@@ -63,6 +64,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<EmberCryptEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [titleStep, setTitleStep] = useState<'main' | 'class_select'>('main');
   const [showCoopLobby, setShowCoopLobby] = useState(false);
 
   useEffect(() => {
@@ -88,8 +90,69 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    engineRef.current?.setModalOpen(showCoopLobby && hud.mode === 'title');
-  }, [showCoopLobby, hud.mode]);
+    engineRef.current?.setModalOpen(
+      hud.mode === 'title' && (showCoopLobby || titleStep === 'class_select')
+    );
+    engineRef.current?.setTitleView(
+      showCoopLobby ? 'coop_lobby' : titleStep
+    );
+  }, [showCoopLobby, titleStep, hud.mode]);
+
+  useEffect(() => {
+    if (hud.mode !== 'title') return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const target = e.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      const code = e.code;
+
+      if (showCoopLobby) {
+        if (code === 'Escape') {
+          e.preventDefault();
+          setShowCoopLobby(false);
+          setTitleStep('main');
+          engineRef.current?.returnToTitle();
+        }
+        return;
+      }
+
+      if (titleStep === 'main') {
+        if ((code === 'Enter' || code === 'Space') && !(target instanceof HTMLButtonElement)) {
+          e.preventDefault();
+          engineRef.current?.playMenuClick();
+          setTitleStep('class_select');
+        }
+        return;
+      }
+
+      // titleStep === 'class_select'
+      if (code === 'Escape') {
+        e.preventDefault();
+        engineRef.current?.playMenuClick();
+        setTitleStep('main');
+      } else if (code === 'ArrowLeft' || key === 'a') {
+        e.preventDefault();
+        const cur = CLASS_ORDER.indexOf(hud.selectedClass);
+        const next = CLASS_ORDER[(cur + CLASS_ORDER.length - 1) % CLASS_ORDER.length];
+        engineRef.current?.setSelectedClass(next);
+      } else if (code === 'ArrowRight' || key === 'd') {
+        e.preventDefault();
+        const cur = CLASS_ORDER.indexOf(hud.selectedClass);
+        const next = CLASS_ORDER[(cur + 1) % CLASS_ORDER.length];
+        engineRef.current?.setSelectedClass(next);
+      } else if ((code === 'Enter' || code === 'Space') && !(target instanceof HTMLButtonElement)) {
+        e.preventDefault();
+        engineRef.current?.beginSoloRunWithWipe();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hud.mode, hud.selectedClass, showCoopLobby, titleStep]);
 
   const coopAvailable =
     typeof window !== 'undefined' &&
@@ -336,17 +399,34 @@ export default function App() {
           )}
 
           {/* Screens & Modals */}
-          {hud.mode === 'title' && !showCoopLobby && (
+          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'main' && (
             <TitleOverlay
               hud={hud}
               coopAvailable={coopAvailable}
-              onStart={() => engineRef.current?.startNewRun()}
-              onOpenCoop={() => setShowCoopLobby(true)}
-              onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
+              onPlay={() => {
+                engineRef.current?.playMenuClick();
+                setTitleStep('class_select');
+              }}
+              onOpenCoop={() => {
+                engineRef.current?.playMenuClick();
+                setShowCoopLobby(true);
+              }}
             />
           )}
 
-          {hud.mode === 'title' && showCoopLobby && (
+          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'class_select' && (
+            <ClassSelectModal
+              selectedClass={hud.selectedClass}
+              onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
+              onStartRun={() => engineRef.current?.beginSoloRunWithWipe()}
+              onBack={() => {
+                engineRef.current?.playMenuClick();
+                setTitleStep('main');
+              }}
+            />
+          )}
+
+          {hud.mode === 'title' && !hud.startingRun && showCoopLobby && (
             <CoopLobbyModal
               hud={hud}
               coopAvailable={coopAvailable}
@@ -355,6 +435,7 @@ export default function App() {
               onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
               onClose={() => {
                 setShowCoopLobby(false);
+                setTitleStep('main');
                 engineRef.current?.returnToTitle();
               }}
             />
@@ -382,6 +463,7 @@ export default function App() {
               onRestart={() => engineRef.current?.startNewRun()}
               onTitle={() => {
                 setShowCoopLobby(false);
+                setTitleStep('main');
                 engineRef.current?.returnToTitle();
               }}
             />
@@ -395,13 +477,14 @@ export default function App() {
               onRestart={() => engineRef.current?.startNewRun()}
               onTitle={() => {
                 setShowCoopLobby(false);
+                setTitleStep('main');
                 engineRef.current?.returnToTitle();
               }}
             />
           )}
 
           {/* Subtle top-right CRT/Mute buttons on Title screen too */}
-          {hud.mode === 'title' && (
+          {hud.mode === 'title' && !hud.startingRun && (
             <div className="absolute top-2 right-2 sm:top-3.5 sm:right-3.5 flex items-center gap-1.5 pointer-events-auto z-20">
               <button
                 type="button"
