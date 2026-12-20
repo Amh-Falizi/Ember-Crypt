@@ -324,11 +324,11 @@ test('all four character classes have distinct weapon stats and sanitize safely'
   assert.ok(CLASS_DEFS.mage.maxHp < CLASS_DEFS.archer.maxHp);
   assert.ok(CLASS_DEFS.archer.maxHp < CLASS_DEFS.rogue.maxHp);
   assert.ok(CLASS_DEFS.rogue.maxHp < CLASS_DEFS.knight.maxHp);
-  // Damage ordering: Mage (25) > Archer (14) > Rogue (12 per dagger) > Knight (10)
-  assert.equal(mage.slashDamage, 25);
-  assert.equal(archer.slashDamage, 14);
-  assert.equal(rogue.slashDamage, 12);
-  assert.equal(knight.slashDamage, 10);
+  // Damage ordering: Mage (28) > Archer (18) > Rogue (15 per dagger) > Knight (14)
+  assert.equal(mage.slashDamage, 28);
+  assert.equal(archer.slashDamage, 18);
+  assert.equal(rogue.slashDamage, 15);
+  assert.equal(knight.slashDamage, 14);
   assert.ok(mage.slashDamage > archer.slashDamage);
   assert.ok(archer.slashDamage > rogue.slashDamage);
   assert.ok(rogue.slashDamage > knight.slashDamage);
@@ -345,8 +345,8 @@ test('all four character classes have distinct weapon stats and sanitize safely'
   assert.equal(knight.dualArc, false);
   assert.equal(mage.projectilePierce, 1);
   assert.ok(archer.projectileSpeed > mage.projectileSpeed);
-  assert.equal(ARROW_DROP_START_DIST, 40);
-  assert.equal(ARROW_MAX_DIST, 72);
+  assert.equal(ARROW_DROP_START_DIST, 64);
+  assert.equal(ARROW_MAX_DIST, 108);
   assert.equal(archer.projectileMaxDist, ARROW_MAX_DIST);
 });
 

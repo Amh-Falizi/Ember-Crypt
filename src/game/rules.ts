@@ -22,8 +22,8 @@ export const BOSS_KINDS: readonly BossKind[] = ['crypt_knight', 'magma_golem', '
 
 export const TWIN_SLASH_DELAY = 0.1;
 export const ROGUE_HAND_DELAY = 0.055;
-export const ARROW_DROP_START_DIST = 40;
-export const ARROW_MAX_DIST = 72;
+export const ARROW_DROP_START_DIST = 64;
+export const ARROW_MAX_DIST = 108;
 export const ARROW_DROP_GRAVITY = 260;
 export const ARROW_MAX_DROP = 12;
 export const ROGUE_DAGGER_SPREAD = 0.36;
@@ -202,7 +202,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     speedMult: 1.0,
     dashCooldownMult: 1.0,
     attackStyle: 'melee',
-    baseDamage: 10,
+    baseDamage: 14,
     attackCooldown: 0.27,
     slashRadius: 24,
     slashHalfArc: Math.PI * 0.48,
@@ -221,7 +221,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     speedMult: 1.28,
     dashCooldownMult: 0.68,
     attackStyle: 'melee',
-    baseDamage: 12,
+    baseDamage: 15,
     attackCooldown: 0.22,
     slashRadius: 16,
     slashHalfArc: ROGUE_DAGGER_HALF_ARC,
@@ -240,7 +240,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     speedMult: 0.94,
     dashCooldownMult: 1.08,
     attackStyle: 'projectile',
-    baseDamage: 25,
+    baseDamage: 28,
     attackCooldown: 0.48,
     slashRadius: 18,
     slashColor: '#38b6d6',
@@ -260,7 +260,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     speedMult: 1.08,
     dashCooldownMult: 0.94,
     attackStyle: 'projectile',
-    baseDamage: 14,
+    baseDamage: 18,
     attackCooldown: 0.3,
     slashRadius: 18,
     slashColor: '#f7cf4f',
@@ -1016,9 +1016,9 @@ export function computeEnemyHpScale(
 ): number {
   const w = Math.max(1, Math.floor(wave));
   const lvl = Math.max(1, Math.floor(playerLevel));
-  const waveScale = 1 + (w - 1) * 0.14;
-  const levelScale = 1 + (lvl - 1) * 0.11;
-  const bossBonus = isBoss ? 1 + (lvl - 1) * 0.08 : 1;
+  const waveScale = 1 + (w - 1) * 0.11;
+  const levelScale = 1 + (lvl - 1) * 0.05;
+  const bossBonus = isBoss ? 1 + (lvl - 1) * 0.04 : 1;
   return waveScale * levelScale * bossBonus;
 }
 
@@ -1086,7 +1086,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
   switch (kind) {
     case 'slime':
       return {
-        hp: Math.round(42 * hpScale),
+        hp: Math.round(32 * hpScale),
         speed: 26 * speedScale,
         radius: 6,
         xp: 14,
@@ -1096,7 +1096,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
       };
     case 'miniSlime':
       return {
-        hp: Math.round(22 * hpScale),
+        hp: Math.round(18 * hpScale),
         speed: 36 * speedScale,
         radius: 4,
         xp: 8,
@@ -1106,7 +1106,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
       };
     case 'skeleton':
       return {
-        hp: Math.round(48 * hpScale),
+        hp: Math.round(40 * hpScale),
         speed: 22 * speedScale,
         radius: 6,
         xp: 20,
@@ -1116,7 +1116,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
       };
     case 'bat':
       return {
-        hp: Math.round(32 * hpScale),
+        hp: Math.round(26 * hpScale),
         speed: 44 * speedScale,
         radius: 5,
         xp: 18,
@@ -1126,7 +1126,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
       };
     case 'boss':
       return {
-        hp: Math.round(340 * hpScale),
+        hp: Math.round(310 * hpScale),
         speed: 28 * Math.min(1.28, speedScale),
         radius: 10,
         xp: 120,
