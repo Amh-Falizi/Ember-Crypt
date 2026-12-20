@@ -213,6 +213,7 @@ const SPAWN_OFFSETS = [
 export class CoopRoom {
   public readonly roomCode: string;
   private players = new Map<string, ServerPlayer>();
+  private hostPlayerId: string | null = null;
   private enemies: ServerEnemy[] = [];
   private pillars: PillarDef[] = [];
   private spikes: SpikeDef[] = [];
@@ -324,11 +325,40 @@ export class CoopRoom {
     };
 
     this.players.set(id, player);
+    if (!this.hostPlayerId) {
+      this.hostPlayerId = id;
+    }
     return player;
   }
 
   public removePlayer(id: string): void {
     this.players.delete(id);
+    if (this.hostPlayerId === id) {
+      let nextHost: ServerPlayer | null = null;
+      for (const candidate of this.players.values()) {
+        if (!nextHost || candidate.slot < nextHost.slot) {
+          nextHost = candidate;
+        }
+      }
+      this.hostPlayerId = nextHost ? nextHost.id : null;
+    }
+  }
+
+  public isHost(id: string): boolean {
+    return this.hostPlayerId !== null && this.hostPlayerId === id;
+  }
+
+  public getHostId(): string | null {
+    return this.hostPlayerId;
+  }
+
+  public getPendingLevelUpEvent(): NetEvent | null {
+    if (this.upgradeBannerChoices.length === 0) return null;
+    return {
+      type: 'levelup',
+      level: this.stats.level,
+      choices: this.upgradeBannerChoices,
+    };
   }
 
   public setPlayerInput(id: string, dx: number, dy: number, slash: boolean, dash: boolean): void {
@@ -342,6 +372,7 @@ export class CoopRoom {
 
   public applyUpgradeChoice(index: number): void {
     if (this.upgradeBannerChoices.length === 0) return;
+    if (!Number.isInteger(index) || index < 0 || index >= this.upgradeBannerChoices.length) return;
     const picked = this.upgradeBannerChoices[index];
     if (!picked) return;
     this.stats = applyUpgrade(this.stats, picked.id);
@@ -973,6 +1004,8 @@ export class CoopRoom {
           x: p.x,
           y: p.y,
           facing: p.facing,
+          classId: p.classId,
+          slot: p.slot,
         });
       }
 
@@ -1051,7 +1084,11 @@ export class CoopRoom {
           maxDist: derived.projectileMaxDist,
         });
       }
-      this.pendingEvents.push({ type: 'shoot', style: derived.projectileStyle });
+      this.pendingEvents.push({
+        type: 'shoot',
+        style: derived.projectileStyle,
+        playerId: p.id,
+      });
       return;
     }
 
@@ -1093,6 +1130,8 @@ export class CoopRoom {
         radius: derived.slashRadius,
         color: slashColor,
         sweep: spec.sweep,
+        playerId: p.id,
+        handIndex: spec.handIndex,
       });
 
       for (let i = this.props.length - 1; i >= 0; i--) {
@@ -1985,7 +2024,20 @@ export class CoopRoom {
             const res = addXp(this.stats, pk.value);
             this.stats = res.next;
             if (res.leveledUp && this.upgradeBannerChoices.length === 0) {
-              this.upgradeBannerChoices = rollUpgradeChoices(this.stats.upgrades, Math.random, 3);
+              const allPlayersAtHpCap =
+                this.players.size > 0 &&
+                Array.from(this.players.values()).every(
+                  (pl) => pl.maxHp >= CLASS_DEFS[pl.classId].maxHpCap
+                );
+              this.upgradeBannerChoices = allPlayersAtHpCap
+                ? rollUpgradeChoices(
+                    this.stats.upgrades,
+                    Math.random,
+                    3,
+                    'knight',
+                    CLASS_DEFS.knight.maxHpCap
+                  )
+                : rollUpgradeChoices(this.stats.upgrades, Math.random, 3);
               this.upgradeTimer = 0;
               this.pendingEvents.push({
                 type: 'levelup',
@@ -2018,6 +2070,11 @@ export class CoopRoom {
   public getSnapshot(): NetRoomSnapshot {
     const players: NetPlayerState[] = [];
     for (const p of this.players.values()) {
+      const derived = computeDerivedCombat(this.stats.upgrades, p.classId);
+      const dashReadyRatio =
+        derived.dashCooldown <= 0
+          ? 1
+          : Math.max(0, Math.min(1, 1 - p.dashCooldown / derived.dashCooldown));
       players.push({
         id: p.id,
         slot: p.slot,
@@ -2037,12 +2094,14 @@ export class CoopRoom {
         flash: p.flashTimer > 0,
         kills: p.kills,
         coins: p.coins,
+        dashReadyRatio: Math.round(dashReadyRatio * 100) / 100,
       });
     }
     players.sort((a, b) => a.slot - b.slot);
 
     return {
       roomCode: this.roomCode,
+      hostPlayerId: this.hostPlayerId ?? '',
       phase: this.phase,
       elapsedTime: Math.round(this.elapsedTime * 100) / 100,
       spikeElapsed: Math.max(0, Math.round((this.elapsedTime - this.layoutStartTime) * 100) / 100),

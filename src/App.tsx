@@ -55,6 +55,7 @@ const INITIAL_HUD: HudSnapshot = {
   coopRoomCode: '',
   coopPlayerId: '',
   coopSlot: 0,
+  coopIsHost: false,
   coopPlayers: [],
 };
 
@@ -85,6 +86,15 @@ export default function App() {
       engineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    engineRef.current?.setModalOpen(showCoopLobby && hud.mode === 'title');
+  }, [showCoopLobby, hud.mode]);
+
+  const coopAvailable =
+    typeof window !== 'undefined' &&
+    window.location.protocol !== 'file:' &&
+    Boolean(window.location.host);
 
   const totalHearts = Math.ceil(hud.maxHp / 2);
   const xpPercent =
@@ -329,6 +339,7 @@ export default function App() {
           {hud.mode === 'title' && !showCoopLobby && (
             <TitleOverlay
               hud={hud}
+              coopAvailable={coopAvailable}
               onStart={() => engineRef.current?.startNewRun()}
               onOpenCoop={() => setShowCoopLobby(true)}
               onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
@@ -338,6 +349,7 @@ export default function App() {
           {hud.mode === 'title' && showCoopLobby && (
             <CoopLobbyModal
               hud={hud}
+              coopAvailable={coopAvailable}
               onCreate={(name) => engineRef.current?.startCoop({ create: true, name })}
               onJoin={(roomCode, name) => engineRef.current?.startCoop({ roomCode, name })}
               onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
@@ -351,6 +363,8 @@ export default function App() {
           {hud.mode === 'upgrade' && (
             <UpgradeModal
               hud={hud}
+              isCoop={hud.isCoop}
+              isHost={!hud.isCoop || hud.coopIsHost}
               onSelect={(idx) => engineRef.current?.chooseUpgrade(idx)}
               onHover={(idx) => engineRef.current?.selectUpgradeIndex(idx)}
             />
@@ -360,6 +374,8 @@ export default function App() {
             <PauseModal
               muted={hud.muted}
               musicMuted={hud.musicMuted}
+              isCoop={hud.isCoop}
+              isHost={!hud.isCoop || hud.coopIsHost}
               onToggleSfx={() => engineRef.current?.toggleMute()}
               onToggleMusic={() => engineRef.current?.toggleMusicMute()}
               onResume={() => engineRef.current?.togglePause()}
@@ -374,6 +390,8 @@ export default function App() {
           {hud.mode === 'gameover' && (
             <GameOverModal
               hud={hud}
+              isCoop={hud.isCoop}
+              isHost={!hud.isCoop || hud.coopIsHost}
               onRestart={() => engineRef.current?.startNewRun()}
               onTitle={() => {
                 setShowCoopLobby(false);

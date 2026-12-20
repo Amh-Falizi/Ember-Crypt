@@ -669,8 +669,8 @@ export function resolveProjectileAngles(
 ): number[] {
   const level = Math.max(0, Math.floor(twinSlashLevel));
   if (level <= 0) return [baseAngle];
-  if (level === 1) return [baseAngle - 0.11, baseAngle + 0.11];
-  return [baseAngle, baseAngle - 0.22, baseAngle + 0.22];
+  if (level === 1) return [baseAngle - 0.11, baseAngle + 0.11].slice(0, MAX_PLAYER_PROJECTILES);
+  return [baseAngle, baseAngle - 0.22, baseAngle + 0.22].slice(0, MAX_PLAYER_PROJECTILES);
 }
 
 export function computeDerivedCombat(

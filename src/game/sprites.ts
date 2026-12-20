@@ -2089,6 +2089,710 @@ export interface HeroSpriteSet {
   upIdle: SpriteVariant[];
   sideIdle: SpriteVariant[];
   sideIdleFlip: SpriteVariant[];
+  // 20x20 two-frame directional attack sprites (padded 2px on each side around the 16x16 body)
+  attackDown: SpriteVariant[];
+  attackUp: SpriteVariant[];
+  attackSide: SpriteVariant[];
+  attackSideFlip: SpriteVariant[];
+}
+
+interface AttackPoseDef {
+  dx: number;
+  dy: number;
+  /** Compact pixel list [x, y, paletteKey] on a 20x20 canvas */
+  pixels: Array<[number, number, string]>;
+}
+
+const ATK_SIZE = 20;
+
+function drawSpriteLayer(
+  ctx: CanvasRenderingContext2D,
+  matrix: string[],
+  offsetX: number,
+  offsetY: number,
+  flipX: boolean,
+  flashColor?: string,
+  colorOverrides?: Record<string, string>
+): void {
+  const h = matrix.length;
+  const w = matrix[0].length;
+  for (let y = 0; y < h; y++) {
+    const row = matrix[y];
+    for (let x = 0; x < w; x++) {
+      const ch = row[flipX ? w - 1 - x : x];
+      const baseColor = colorOverrides?.[ch] ?? PALETTE[ch];
+      if (!baseColor) continue;
+      ctx.fillStyle = flashColor ?? baseColor;
+      ctx.fillRect(offsetX + x, offsetY + y, 1, 1);
+    }
+  }
+}
+
+function drawOverlayPixels(
+  ctx: CanvasRenderingContext2D,
+  pixels: Array<[number, number, string]>,
+  flipX: boolean,
+  flashColor?: string,
+  colorOverrides?: Record<string, string>
+): void {
+  for (const [px, py, ch] of pixels) {
+    const baseColor = colorOverrides?.[ch] ?? PALETTE[ch];
+    if (!baseColor) continue;
+    ctx.fillStyle = flashColor ?? baseColor;
+    const x = flipX ? ATK_SIZE - 1 - px : px;
+    ctx.fillRect(x, py, 1, 1);
+  }
+}
+
+/** Draw an outlined pixel blade/staff line from (x0,y0) to (x1,y1) for crisp weapon poses */
+function buildBladeOverlay(
+  points: Array<[number, number, string]>,
+  outline = true
+): Array<[number, number, string]> {
+  if (!outline) return points;
+  const occupied = new Set<string>();
+  for (const [x, y] of points) {
+    occupied.add(`${x},${y}`);
+  }
+  const out: Array<[number, number, string]> = [];
+  const seenOutline = new Set<string>();
+  const dirs: Array<[number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  for (const [x, y] of points) {
+    for (const [dx, dy] of dirs) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || nx >= ATK_SIZE || ny < 0 || ny >= ATK_SIZE) continue;
+      const key = `${nx},${ny}`;
+      if (!occupied.has(key) && !seenOutline.has(key)) {
+        seenOutline.add(key);
+        out.push([nx, ny, 'k']);
+      }
+    }
+  }
+  return [...out, ...points];
+}
+
+function buildAttackVariant(
+  baseMatrix: string[],
+  pose: AttackPoseDef,
+  flipX = false,
+  colorOverrides?: Record<string, string>,
+  underlay = false
+): SpriteVariant {
+  const renderOne = (flashColor?: string): HTMLCanvasElement => {
+    const [canvas, ctx] = makeCanvas(ATK_SIZE, ATK_SIZE);
+    const bodyX = 2 + (flipX ? -pose.dx : pose.dx);
+    const bodyY = 2 + pose.dy;
+    if (underlay) {
+      drawOverlayPixels(ctx, pose.pixels, flipX, flashColor, colorOverrides);
+      drawSpriteLayer(ctx, baseMatrix, bodyX, bodyY, flipX, flashColor, colorOverrides);
+    } else {
+      drawSpriteLayer(ctx, baseMatrix, bodyX, bodyY, flipX, flashColor, colorOverrides);
+      drawOverlayPixels(ctx, pose.pixels, flipX, flashColor, colorOverrides);
+    }
+    return canvas;
+  };
+  return {
+    canvas: renderOne(undefined),
+    flash: renderOne(PALETTE['w']),
+    width: ATK_SIZE,
+    height: ATK_SIZE,
+  };
+}
+
+// ============================================================
+// ATTACK POSES (20x20, body anchored at +2,+2 with subtle lunge)
+// ============================================================
+const KNIGHT_ATTACK_POSES: Record<'down' | 'up' | 'side', [AttackPoseDef, AttackPoseDef]> = {
+  down: [
+    // Frame 0: heavy cleave down-left with gleaming broadsword
+    {
+      dx: -1,
+      dy: 1,
+      pixels: buildBladeOverlay([
+        [5, 11, 'b'],
+        [4, 12, 'y'],
+        [5, 12, 'y'],
+        [6, 12, 'y'],
+        [4, 13, 'w'],
+        [5, 13, 'a'],
+        [3, 14, 'w'],
+        [4, 14, 'a'],
+        [2, 15, 'w'],
+        [3, 15, 'a'],
+        [1, 16, 'w'],
+        [2, 16, 'l'],
+        [1, 17, 'w'],
+        [0, 17, 'y'],
+      ]),
+    },
+    // Frame 1: sweeping follow-through down-right
+    {
+      dx: 1,
+      dy: 1,
+      pixels: buildBladeOverlay([
+        [14, 11, 'b'],
+        [13, 12, 'y'],
+        [14, 12, 'y'],
+        [15, 12, 'y'],
+        [14, 13, 'a'],
+        [15, 13, 'w'],
+        [15, 14, 'a'],
+        [16, 14, 'w'],
+        [16, 15, 'a'],
+        [17, 15, 'w'],
+        [17, 16, 'l'],
+        [18, 16, 'w'],
+        [18, 17, 'w'],
+        [19, 17, 'y'],
+      ]),
+    },
+  ],
+  up: [
+    // Frame 0: overhead thrust up-right
+    {
+      dx: 1,
+      dy: -1,
+      pixels: buildBladeOverlay([
+        [14, 8, 'b'],
+        [13, 7, 'y'],
+        [14, 7, 'y'],
+        [15, 7, 'y'],
+        [14, 6, 'a'],
+        [15, 6, 'w'],
+        [15, 5, 'a'],
+        [16, 5, 'w'],
+        [16, 4, 'l'],
+        [17, 4, 'w'],
+        [17, 3, 'w'],
+        [18, 2, 'w'],
+        [18, 1, 'y'],
+      ]),
+    },
+    // Frame 1: sweeping follow-through up-left
+    {
+      dx: -1,
+      dy: -1,
+      pixels: buildBladeOverlay([
+        [5, 8, 'b'],
+        [4, 7, 'y'],
+        [5, 7, 'y'],
+        [6, 7, 'y'],
+        [4, 6, 'w'],
+        [5, 6, 'a'],
+        [3, 5, 'w'],
+        [4, 5, 'a'],
+        [2, 4, 'w'],
+        [3, 4, 'l'],
+        [2, 3, 'w'],
+        [1, 2, 'w'],
+        [1, 1, 'y'],
+      ]),
+    },
+  ],
+  side: [
+    // Frame 0: forward horizontal cleave
+    {
+      dx: 1,
+      dy: 0,
+      pixels: buildBladeOverlay([
+        [12, 10, 'b'],
+        [13, 9, 'y'],
+        [13, 10, 'y'],
+        [13, 11, 'y'],
+        [14, 9, 'w'],
+        [14, 10, 'a'],
+        [15, 9, 'w'],
+        [15, 10, 'a'],
+        [16, 9, 'w'],
+        [16, 10, 'a'],
+        [17, 9, 'w'],
+        [17, 10, 'l'],
+        [18, 9, 'w'],
+        [18, 10, 'w'],
+        [19, 9, 'y'],
+      ]),
+    },
+    // Frame 1: low diagonal follow-through
+    {
+      dx: 1,
+      dy: 1,
+      pixels: buildBladeOverlay([
+        [12, 11, 'b'],
+        [13, 11, 'y'],
+        [13, 12, 'y'],
+        [14, 12, 'w'],
+        [14, 13, 'a'],
+        [15, 13, 'w'],
+        [15, 14, 'a'],
+        [16, 14, 'w'],
+        [16, 15, 'l'],
+        [17, 15, 'w'],
+        [18, 16, 'w'],
+        [19, 16, 'y'],
+      ]),
+    },
+  ],
+};
+
+const ROGUE_ATTACK_POSES: Record<'down' | 'up' | 'side', [AttackPoseDef, AttackPoseDef]> = {
+  down: [
+    // Frame 0: right-hand dagger thrust down-right, left tucked
+    {
+      dx: 1,
+      dy: 1,
+      pixels: buildBladeOverlay([
+        // Tucked left dagger
+        [3, 10, 'b'],
+        [2, 9, 'a'],
+        [1, 9, 'l'],
+        // Lunging right dagger
+        [15, 12, 'b'],
+        [15, 13, 'y'],
+        [16, 13, 'w'],
+        [16, 14, 'w'],
+        [17, 15, 'a'],
+        [17, 16, 'w'],
+        [18, 17, 'w'],
+      ]),
+    },
+    // Frame 1: left-hand dagger thrust down-left, right tucked
+    {
+      dx: -1,
+      dy: 1,
+      pixels: buildBladeOverlay([
+        // Tucked right dagger
+        [16, 10, 'b'],
+        [17, 9, 'a'],
+        [18, 9, 'l'],
+        // Lunging left dagger
+        [4, 12, 'b'],
+        [4, 13, 'y'],
+        [3, 13, 'w'],
+        [3, 14, 'w'],
+        [2, 15, 'a'],
+        [2, 16, 'w'],
+        [1, 17, 'w'],
+      ]),
+    },
+  ],
+  up: [
+    // Frame 0: right-hand dagger lunge up-right
+    {
+      dx: 1,
+      dy: -1,
+      pixels: buildBladeOverlay([
+        [3, 9, 'b'],
+        [2, 10, 'a'],
+        [1, 10, 'l'],
+        [15, 7, 'b'],
+        [15, 6, 'y'],
+        [16, 5, 'w'],
+        [16, 4, 'a'],
+        [17, 3, 'w'],
+        [17, 2, 'w'],
+      ]),
+    },
+    // Frame 1: left-hand dagger lunge up-left
+    {
+      dx: -1,
+      dy: -1,
+      pixels: buildBladeOverlay([
+        [16, 9, 'b'],
+        [17, 10, 'a'],
+        [18, 10, 'l'],
+        [4, 7, 'b'],
+        [4, 6, 'y'],
+        [3, 5, 'w'],
+        [3, 4, 'a'],
+        [2, 3, 'w'],
+        [2, 2, 'w'],
+      ]),
+    },
+  ],
+  side: [
+    // Frame 0: upper forward dagger stab + lower rear dagger tucked
+    {
+      dx: 1,
+      dy: 0,
+      pixels: buildBladeOverlay([
+        // Back dagger tucked
+        [3, 12, 'b'],
+        [2, 12, 'a'],
+        [1, 13, 'l'],
+        // Front high dagger lunge
+        [14, 9, 'b'],
+        [15, 8, 'y'],
+        [15, 9, 'w'],
+        [16, 8, 'a'],
+        [17, 8, 'w'],
+        [18, 8, 'w'],
+        [19, 8, 'w'],
+      ]),
+    },
+    // Frame 1: lower forward dagger cross-slash + upper rear tucked
+    {
+      dx: 1,
+      dy: 1,
+      pixels: buildBladeOverlay([
+        // Back dagger tucked
+        [3, 9, 'b'],
+        [2, 8, 'a'],
+        [1, 8, 'l'],
+        // Front low dagger lunge
+        [14, 12, 'b'],
+        [15, 12, 'y'],
+        [16, 12, 'a'],
+        [17, 12, 'w'],
+        [18, 13, 'w'],
+        [19, 13, 'w'],
+      ]),
+    },
+  ],
+};
+
+const MAGE_ATTACK_POSES: Record<'down' | 'up' | 'side', [AttackPoseDef, AttackPoseDef]> = {
+  down: [
+    // Frame 0: bright arcane burst flared from staff crystal
+    {
+      dx: 0,
+      dy: 1,
+      pixels: [
+        ...buildBladeOverlay([
+          [15, 10, 'b'],
+          [15, 11, 'b'],
+          [16, 12, 'b'],
+          [16, 13, 'c'],
+        ]),
+        [16, 14, 'w'],
+        [15, 14, 'c'],
+        [17, 14, 'c'],
+        [16, 15, 'c'],
+        [14, 13, 'c'],
+        [18, 13, 'c'],
+        [14, 15, 'c'],
+        [18, 15, 'c'],
+        [16, 16, 'w'],
+        // Left palm spark
+        [3, 12, 'c'],
+        [3, 13, 'w'],
+      ],
+    },
+    // Frame 1: fading recoil sparkle
+    {
+      dx: 0,
+      dy: 0,
+      pixels: [
+        ...buildBladeOverlay([
+          [15, 9, 'b'],
+          [15, 10, 'b'],
+          [16, 11, 'b'],
+        ]),
+        [16, 12, 'c'],
+        [16, 13, 'w'],
+        [15, 13, 'c'],
+        [17, 13, 'c'],
+        [14, 15, 'c'],
+        [18, 15, 'c'],
+      ],
+    },
+  ],
+  up: [
+    // Frame 0: staff thrust high with flaring cyan star
+    {
+      dx: 0,
+      dy: -1,
+      pixels: [
+        ...buildBladeOverlay([
+          [15, 7, 'b'],
+          [15, 6, 'b'],
+          [16, 5, 'b'],
+        ]),
+        [16, 3, 'w'],
+        [15, 3, 'c'],
+        [17, 3, 'c'],
+        [16, 2, 'c'],
+        [16, 4, 'c'],
+        [14, 2, 'c'],
+        [18, 2, 'c'],
+        [16, 1, 'w'],
+        [3, 6, 'c'],
+        [3, 5, 'w'],
+      ],
+    },
+    // Frame 1: fading settle sparkles
+    {
+      dx: 0,
+      dy: 0,
+      pixels: [
+        ...buildBladeOverlay([
+          [15, 7, 'b'],
+          [16, 6, 'b'],
+        ]),
+        [16, 4, 'c'],
+        [15, 4, 'c'],
+        [17, 4, 'w'],
+        [15, 2, 'c'],
+      ],
+    },
+  ],
+  side: [
+    // Frame 0: staff thrust straight forward erupting arcane orb
+    {
+      dx: 1,
+      dy: 0,
+      pixels: [
+        ...buildBladeOverlay([
+          [12, 10, 'b'],
+          [13, 10, 'b'],
+          [14, 10, 'b'],
+          [15, 9, 'b'],
+        ]),
+        [17, 8, 'w'],
+        [16, 8, 'c'],
+        [18, 8, 'c'],
+        [17, 7, 'c'],
+        [17, 9, 'c'],
+        [16, 7, 'c'],
+        [18, 7, 'c'],
+        [16, 9, 'c'],
+        [18, 9, 'c'],
+        [19, 8, 'w'],
+        [17, 6, 'w'],
+      ],
+    },
+    // Frame 1: slight recoil with drifting arcane sparks
+    {
+      dx: 0,
+      dy: 0,
+      pixels: [
+        ...buildBladeOverlay([
+          [12, 10, 'b'],
+          [13, 9, 'b'],
+          [14, 8, 'b'],
+        ]),
+        [15, 7, 'c'],
+        [16, 7, 'w'],
+        [17, 6, 'c'],
+        [18, 8, 'c'],
+        [16, 5, 'c'],
+      ],
+    },
+  ],
+};
+
+const ARCHER_ATTACK_POSES: Record<'down' | 'up' | 'side', [AttackPoseDef, AttackPoseDef]> = {
+  down: [
+    // Frame 0: bow drawn downward with nocked white arrow
+    {
+      dx: 0,
+      dy: 0,
+      pixels: [
+        ...buildBladeOverlay([
+          [6, 15, 'b'],
+          [7, 16, 'n'],
+          [8, 17, 'n'],
+          [9, 17, 'n'],
+          [10, 17, 'n'],
+          [11, 17, 'n'],
+          [12, 16, 'n'],
+          [13, 15, 'b'],
+        ]),
+        // Taut string
+        [7, 14, 'w'],
+        [8, 13, 'w'],
+        [11, 13, 'w'],
+        [12, 14, 'w'],
+        // Nocked arrow pointing down
+        [9, 13, 'w'],
+        [9, 14, 'n'],
+        [9, 15, 'n'],
+        [9, 16, 'n'],
+        [9, 17, 'a'],
+        [9, 18, 'w'],
+        [9, 19, 'a'],
+      ],
+    },
+    // Frame 1: bow released, flat quivering string
+    {
+      dx: 0,
+      dy: -1,
+      pixels: [
+        ...buildBladeOverlay([
+          [6, 15, 'b'],
+          [7, 16, 'n'],
+          [8, 17, 'n'],
+          [9, 17, 'n'],
+          [10, 17, 'n'],
+          [11, 17, 'n'],
+          [12, 16, 'n'],
+          [13, 15, 'b'],
+        ]),
+        [7, 15, 'w'],
+        [8, 15, 'w'],
+        [9, 15, 'w'],
+        [10, 15, 'w'],
+        [11, 15, 'w'],
+        [12, 15, 'w'],
+        [9, 19, 'w'],
+      ],
+    },
+  ],
+  up: [
+    // Frame 0: bow drawn upward with nocked arrow
+    {
+      dx: 0,
+      dy: 0,
+      pixels: [
+        ...buildBladeOverlay([
+          [6, 4, 'b'],
+          [7, 3, 'n'],
+          [8, 2, 'n'],
+          [9, 2, 'n'],
+          [10, 2, 'n'],
+          [11, 2, 'n'],
+          [12, 3, 'n'],
+          [13, 4, 'b'],
+        ]),
+        [9, 0, 'a'],
+        [9, 1, 'w'],
+        [9, 2, 'a'],
+        [9, 3, 'n'],
+        [9, 4, 'n'],
+        [9, 5, 'w'],
+      ],
+    },
+    // Frame 1: bow released upward
+    {
+      dx: 0,
+      dy: 1,
+      pixels: [
+        ...buildBladeOverlay([
+          [6, 4, 'b'],
+          [7, 3, 'n'],
+          [8, 2, 'n'],
+          [9, 2, 'n'],
+          [10, 2, 'n'],
+          [11, 2, 'n'],
+          [12, 3, 'n'],
+          [13, 4, 'b'],
+        ]),
+        [7, 4, 'w'],
+        [8, 4, 'w'],
+        [9, 4, 'w'],
+        [10, 4, 'w'],
+        [11, 4, 'w'],
+        [12, 4, 'w'],
+        [9, 0, 'w'],
+      ],
+    },
+  ],
+  side: [
+    // Frame 0: full side draw with taut string & nocked arrow
+    {
+      dx: 0,
+      dy: 0,
+      pixels: [
+        ...buildBladeOverlay([
+          [15, 5, 'b'],
+          [16, 6, 'n'],
+          [17, 7, 'n'],
+          [17, 8, 'n'],
+          [17, 9, 'n'],
+          [17, 10, 'n'],
+          [17, 11, 'n'],
+          [16, 12, 'n'],
+          [15, 13, 'b'],
+        ]),
+        // Pulled bowstring
+        [14, 6, 'w'],
+        [13, 7, 'w'],
+        [12, 8, 'w'],
+        [12, 10, 'w'],
+        [13, 11, 'w'],
+        [14, 12, 'w'],
+        // Nocked arrow pointing right
+        [12, 9, 'w'],
+        [13, 9, 'n'],
+        [14, 9, 'n'],
+        [15, 9, 'n'],
+        [16, 9, 'n'],
+        [17, 9, 'a'],
+        [18, 9, 'w'],
+        [19, 9, 'a'],
+      ],
+    },
+    // Frame 1: released bowstring with twang glint
+    {
+      dx: -1,
+      dy: 0,
+      pixels: [
+        ...buildBladeOverlay([
+          [15, 5, 'b'],
+          [16, 6, 'n'],
+          [17, 7, 'n'],
+          [17, 8, 'n'],
+          [17, 9, 'n'],
+          [17, 10, 'n'],
+          [17, 11, 'n'],
+          [16, 12, 'n'],
+          [15, 13, 'b'],
+        ]),
+        // Rebounded straight string
+        [15, 6, 'w'],
+        [15, 7, 'w'],
+        [15, 8, 'w'],
+        [15, 9, 'w'],
+        [15, 10, 'w'],
+        [15, 11, 'w'],
+        [15, 12, 'w'],
+        // Release spark
+        [19, 8, 'w'],
+        [19, 10, 'w'],
+      ],
+    },
+  ],
+};
+
+function buildAttackFrames(
+  classId: ClassId,
+  downBase: string[],
+  upBase: string[],
+  sideBase: string[],
+  ov?: Record<string, string>
+): Pick<HeroSpriteSet, 'attackDown' | 'attackUp' | 'attackSide' | 'attackSideFlip'> {
+  const poses =
+    classId === 'rogue'
+      ? ROGUE_ATTACK_POSES
+      : classId === 'mage'
+        ? MAGE_ATTACK_POSES
+        : classId === 'archer'
+          ? ARCHER_ATTACK_POSES
+          : KNIGHT_ATTACK_POSES;
+  const upUnderlay = classId === 'archer' || classId === 'knight';
+  return {
+    attackDown: [
+      buildAttackVariant(downBase, poses.down[0], false, ov),
+      buildAttackVariant(downBase, poses.down[1], false, ov),
+    ],
+    attackUp: [
+      buildAttackVariant(upBase, poses.up[0], false, ov, upUnderlay),
+      buildAttackVariant(upBase, poses.up[1], false, ov, upUnderlay),
+    ],
+    attackSide: [
+      buildAttackVariant(sideBase, poses.side[0], false, ov),
+      buildAttackVariant(sideBase, poses.side[1], false, ov),
+    ],
+    attackSideFlip: [
+      buildAttackVariant(sideBase, poses.side[0], true, ov),
+      buildAttackVariant(sideBase, poses.side[1], true, ov),
+    ],
+  };
 }
 
 const SLOT_CAPE_OVERRIDES: Array<Record<string, string> | undefined> = [
@@ -2137,6 +2841,7 @@ function buildClassHeroSet(
       upIdle: [u0, u1],
       sideIdle: [s0, s1],
       sideIdleFlip: [s0f, s1f],
+      ...buildAttackFrames('rogue', ROGUE_DOWN_0, ROGUE_UP_0, ROGUE_SIDE_0, ov),
     };
   }
   if (classId === 'mage') {
@@ -2165,6 +2870,7 @@ function buildClassHeroSet(
       upIdle: [u0, u1],
       sideIdle: [s0, s1],
       sideIdleFlip: [s0f, s1f],
+      ...buildAttackFrames('mage', MAGE_DOWN_0, MAGE_UP_0, MAGE_SIDE_0, ov),
     };
   }
   if (classId === 'archer') {
@@ -2193,6 +2899,7 @@ function buildClassHeroSet(
       upIdle: [u0, u1],
       sideIdle: [s0, s1],
       sideIdleFlip: [s0f, s1f],
+      ...buildAttackFrames('archer', ARCHER_DOWN_0, ARCHER_UP_0, ARCHER_SIDE_0, ov),
     };
   }
 
@@ -2225,6 +2932,7 @@ function buildClassHeroSet(
     upIdle: [buildVariant(HERO_UP_0, false, ov), buildVariant(HERO_UP_1, false, ov)],
     sideIdle: [buildVariant(HERO_SIDE_0, false, ov), buildVariant(HERO_SIDE_1, false, ov)],
     sideIdleFlip: [buildVariant(HERO_SIDE_0, true, ov), buildVariant(HERO_SIDE_1, true, ov)],
+    ...buildAttackFrames('knight', HERO_DOWN_0, HERO_UP_0, HERO_SIDE_0, ov),
   };
 }
 
@@ -2244,6 +2952,7 @@ export function getHeroSpritesForClassAndSlot(classId: ClassId, slot: number): H
       upIdle: b.heroUpIdle,
       sideIdle: b.heroSideIdle,
       sideIdleFlip: b.heroSideIdleFlip,
+      ...buildAttackFrames('knight', HERO_DOWN_0, HERO_UP_0, HERO_SIDE_0, undefined),
     };
     cachedHeroSets[key] = set;
     return set;

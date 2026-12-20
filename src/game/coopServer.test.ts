@@ -323,3 +323,126 @@ test('CoopRoom syncs biome, roomShape, shifting blocks, and opens glowing doors 
   assert.equal(nextSnap.roomShape, chosen.targetShape);
   assert.equal(nextSnap.wave, 3);
 });
+
+test('CoopRoom assigns host to first player and promotes lowest remaining slot on disconnect', () => {
+  const room = new CoopRoom('HOST');
+  room.addPlayer('p1', 'One', 'knight');
+  room.addPlayer('p2', 'Two', 'rogue');
+  room.addPlayer('p3', 'Three', 'mage');
+
+  assert.equal(room.getHostId(), 'p1');
+  assert.equal(room.isHost('p1'), true);
+  assert.equal(room.isHost('p2'), false);
+  assert.equal(room.getSnapshot().hostPlayerId, 'p1');
+
+  room.removePlayer('p1');
+  assert.equal(room.getHostId(), 'p2');
+  assert.equal(room.isHost('p2'), true);
+  assert.equal(room.getSnapshot().hostPlayerId, 'p2');
+
+  room.removePlayer('p2');
+  assert.equal(room.getHostId(), 'p3');
+  room.removePlayer('p3');
+  assert.equal(room.getHostId(), null);
+  assert.equal(room.getSnapshot().hostPlayerId, '');
+});
+
+test('CoopRoom syncs dashReadyRatio and emits classId and slot on dash events', () => {
+  const room = new CoopRoom('DASH');
+  room.addPlayer('p1', 'Lead', 'knight');
+  room.addPlayer('p2', 'Shade', 'rogue');
+
+  assert.equal(room.getSnapshot().players[1].dashReadyRatio, 1);
+  room.drainEvents();
+  room.setPlayerInput('p2', 1, 0, false, true);
+  room.step(1 / 30);
+
+  const dashEv = room.drainEvents().find((e) => e.type === 'dash');
+  assert.ok(dashEv && dashEv.type === 'dash');
+  assert.equal(dashEv.playerId, 'p2');
+  assert.equal(dashEv.classId, 'rogue');
+  assert.equal(dashEv.slot, 1);
+
+  const p2Snap = room.getSnapshot().players.find((p) => p.id === 'p2')!;
+  assert.ok(p2Snap.dashReadyRatio < 1, 'Expected dashReadyRatio to drop below 1 on cooldown');
+});
+
+test('CoopRoom filters max_heart when all players are capped and exposes pending level-up event', () => {
+  const room = new CoopRoom('LCAP');
+  const knight = room.addPlayer('k1', 'Arthur', 'knight')!;
+  const mage = room.addPlayer('m1', 'Merlin', 'mage')!;
+  knight.maxHp = 14;
+  mage.maxHp = 6;
+
+  assert.equal(room.getPendingLevelUpEvent(), null);
+
+  const roomAny = room as unknown as {
+    bonusMaxHp: number;
+    stats: { xp: number; xpToNext: number; level: number };
+    pickups: Array<{ id: number; kind: 'xp'; x: number; y: number; vx: number; vy: number; value: number; phase: number }>;
+  };
+  roomAny.bonusMaxHp = 6;
+  roomAny.stats.xp = roomAny.stats.xpToNext - 1;
+
+  // Run multiple times to confirm max_heart never rolls while everyone is capped
+  for (let trial = 0; trial < 12; trial++) {
+    roomAny.stats.xp = roomAny.stats.xpToNext - 1;
+    roomAny.pickups.push({
+      id: 9000 + trial,
+      kind: 'xp',
+      x: knight.x,
+      y: knight.y,
+      vx: 0,
+      vy: 0,
+      value: 10,
+      phase: 0,
+    });
+    room.step(1 / 30);
+    const pending = room.getPendingLevelUpEvent();
+    assert.ok(pending && pending.type === 'levelup');
+    assert.equal(
+      pending.choices.some((c) => c.id === 'max_heart'),
+      false,
+      'max_heart must not roll when all players are at maxHpCap'
+    );
+    // Non-integer index must be ignored
+    room.applyUpgradeChoice(1.5);
+    assert.ok(room.getPendingLevelUpEvent() !== null);
+    room.applyUpgradeChoice(0);
+    assert.equal(room.getPendingLevelUpEvent(), null);
+  }
+});
+
+test('CoopRoom attaches playerId and handIndex to slash and player shoot events', () => {
+  const room = new CoopRoom('ANIM');
+  room.addPlayer('r1', 'Shade', 'rogue');
+  room.addPlayer('m1', 'Merlin', 'mage');
+  room.drainEvents();
+
+  room.setPlayerInput('r1', 1, 0, true, false);
+  room.setPlayerInput('m1', 1, 0, true, false);
+  room.step(1 / 30);
+  room.setPlayerInput('r1', 0, 0, false, false);
+  room.setPlayerInput('m1', 0, 0, false, false);
+
+  const events = room.drainEvents();
+  const firstSlash = events.find((e) => e.type === 'slash');
+  const mageShoot = events.find((e) => e.type === 'shoot' && e.playerId === 'm1');
+  assert.ok(firstSlash && firstSlash.type === 'slash');
+  assert.equal(firstSlash.playerId, 'r1');
+  assert.equal(firstSlash.handIndex, 0);
+  assert.ok(mageShoot && mageShoot.type === 'shoot');
+
+  let secondSlashHand: number | undefined;
+  for (let i = 0; i < 4; i++) {
+    room.step(1 / 30);
+    const next = room.drainEvents().find((e) => e.type === 'slash' && e.playerId === 'r1');
+    if (next && next.type === 'slash') {
+      secondSlashHand = next.handIndex;
+      break;
+    }
+  }
+  assert.equal(secondSlashHand, 1);
+});
+
+

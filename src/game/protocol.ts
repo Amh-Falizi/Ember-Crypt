@@ -56,6 +56,7 @@ export interface NetPlayerState {
   flash: boolean;
   kills: number;
   coins: number;
+  dashReadyRatio: number;
 }
 
 export interface NetEnemyState {
@@ -111,6 +112,7 @@ export interface NetFlameState {
 
 export interface NetRoomSnapshot {
   roomCode: string;
+  hostPlayerId: string;
   phase: 'playing' | 'gameover';
   elapsedTime: number;
   spikeElapsed: number;
@@ -157,17 +159,27 @@ export type NetEvent =
       radius: number;
       color: string;
       sweep?: number;
+      playerId?: string;
+      handIndex?: number;
     }
   | { type: 'hit'; x: number; y: number; amount: number; color: string; heavy: boolean }
   | { type: 'kill'; x: number; y: number; kind: EnemyKind }
   | { type: 'crate'; x: number; y: number; kind: 'crate' | 'pot' }
   | { type: 'hurt'; playerId: string; x: number; y: number; amount: number }
-  | { type: 'dash'; playerId: string; x: number; y: number; facing: 'down' | 'up' | 'left' | 'right' }
+  | {
+      type: 'dash';
+      playerId: string;
+      x: number;
+      y: number;
+      facing: 'down' | 'up' | 'left' | 'right';
+      classId: ClassId;
+      slot: number;
+    }
   | { type: 'pickup'; kind: 'coin' | 'xp' | 'heart'; x: number; y: number }
   | { type: 'lightning'; points: { x: number; y: number }[] }
   | { type: 'slam'; x: number; y: number; maxRadius: number }
   | { type: 'arrow' }
-  | { type: 'shoot'; style: ProjectileStyle }
+  | { type: 'shoot'; style: ProjectileStyle; playerId?: string }
   | { type: 'summon'; x: number; y: number }
   | { type: 'boss_spawn'; bossKind: BossKind; name: string }
   | { type: 'wave'; wave: number; isBoss: boolean }

@@ -14,36 +14,40 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onAttack,
   onDash,
 }) => {
-  const heldDirs = useRef(new Set<string>());
+  const activePointers = useRef(new Map<number, string>());
 
   const emitDir = () => {
     let dx = 0;
     let dy = 0;
-    if (heldDirs.current.has('left')) dx -= 1;
-    if (heldDirs.current.has('right')) dx += 1;
-    if (heldDirs.current.has('up')) dy -= 1;
-    if (heldDirs.current.has('down')) dy += 1;
-    onMove(dx, dy);
+    for (const dir of activePointers.current.values()) {
+      if (dir === 'left') dx -= 1;
+      if (dir === 'right') dx += 1;
+      if (dir === 'up') dy -= 1;
+      if (dir === 'down') dy += 1;
+    }
+    onMove(Math.max(-1, Math.min(1, dx)), Math.max(-1, Math.min(1, dy)));
+  };
+
+  const releasePointer = (e: React.PointerEvent) => {
+    if (activePointers.current.delete(e.pointerId)) {
+      emitDir();
+    }
   };
 
   const bindDir = (dir: string) => ({
-    onPointerDown: (e: React.PointerEvent) => {
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
-      heldDirs.current.add(dir);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable in synthetic events
+      }
+      activePointers.current.set(e.pointerId, dir);
       emitDir();
     },
-    onPointerUp: () => {
-      heldDirs.current.delete(dir);
-      emitDir();
-    },
-    onPointerLeave: () => {
-      heldDirs.current.delete(dir);
-      emitDir();
-    },
-    onPointerCancel: () => {
-      heldDirs.current.delete(dir);
-      emitDir();
-    },
+    onPointerUp: releasePointer,
+    onPointerCancel: releasePointer,
+    onLostPointerCapture: releasePointer,
   });
 
   return (

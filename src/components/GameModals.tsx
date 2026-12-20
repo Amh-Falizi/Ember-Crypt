@@ -76,6 +76,7 @@ const ClassSelectorRow: React.FC<{
 
 interface TitleOverlayProps {
   hud: HudSnapshot;
+  coopAvailable?: boolean;
   onStart: () => void;
   onOpenCoop: () => void;
   onSelectClass: (id: ClassId) => void;
@@ -83,6 +84,7 @@ interface TitleOverlayProps {
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hud,
+  coopAvailable = true,
   onStart,
   onOpenCoop,
   onSelectClass,
@@ -116,9 +118,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <button
           type="button"
           onClick={onOpenCoop}
-          className="pixel-btn-secondary px-6 py-3 sm:px-7 sm:py-3.5 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
+          disabled={!coopAvailable}
+          title={coopAvailable ? 'Online Co-op' : 'Co-op requires the online server'}
+          className="pixel-btn-secondary px-6 py-3 sm:px-7 sm:py-3.5 text-xs sm:text-sm tracking-wider uppercase focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6] disabled:opacity-50"
         >
-          Co-op
+          {coopAvailable ? 'Co-op' : 'Co-op (Offline)'}
         </button>
       </div>
 
@@ -129,13 +133,14 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
     {/* Single flat borderless control hint line */}
     <div className="text-[8px] sm:text-[10px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
-      WASD/ARROWS MOVE · SPACE/Z ATTACK · SHIFT/X DASH · ESC PAUSE · M MUTE
+      WASD/ARROWS MOVE · SPACE/Z ATTACK · SHIFT/X DASH · ESC PAUSE · M SFX · N MUSIC
     </div>
   </div>
 );
 
 interface CoopLobbyModalProps {
   hud: HudSnapshot;
+  coopAvailable?: boolean;
   onCreate: (name: string) => void;
   onJoin: (code: string, name: string) => void;
   onSelectClass: (id: ClassId) => void;
@@ -144,6 +149,7 @@ interface CoopLobbyModalProps {
 
 export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
   hud,
+  coopAvailable = true,
   onCreate,
   onJoin,
   onSelectClass,
@@ -195,10 +201,14 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
         <button
           type="button"
           onClick={() => onCreate(name)}
-          disabled={hud.coopStatus === 'connecting'}
+          disabled={!coopAvailable || hud.coopStatus === 'connecting'}
           className="pixel-btn w-full py-3 text-[11px] disabled:opacity-60"
         >
-          {hud.coopStatus === 'connecting' ? 'Connecting...' : 'Create Room'}
+          {!coopAvailable
+            ? 'Server Required'
+            : hud.coopStatus === 'connecting'
+              ? 'Connecting...'
+              : 'Create Room'}
         </button>
 
         <div className="flex items-center gap-2 text-[8px] text-[#6b5d7a]">
@@ -210,7 +220,7 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (cleanCode.length >= 2) onJoin(cleanCode, name);
+            if (coopAvailable && cleanCode.length >= 2) onJoin(cleanCode, name);
           }}
           className="flex gap-2"
         >
@@ -221,16 +231,23 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
             onChange={(e) => setRoomCode(e.target.value)}
             placeholder="CODE"
             aria-label="Room Code"
-            className="flex-1 bg-[#120c1c] px-3 py-2.5 text-[11px] uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#38b6d6]"
+            disabled={!coopAvailable}
+            className="flex-1 bg-[#120c1c] px-3 py-2.5 text-[11px] uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#38b6d6] disabled:opacity-50"
           />
           <button
             type="submit"
-            disabled={cleanCode.length < 2 || hud.coopStatus === 'connecting'}
+            disabled={!coopAvailable || cleanCode.length < 2 || hud.coopStatus === 'connecting'}
             className="pixel-btn-secondary px-5 py-2.5 text-[10px] disabled:opacity-50"
           >
             Join
           </button>
         </form>
+
+        {!coopAvailable && (
+          <p className="text-[9px] text-[#ff6b81] text-center">
+            CO-OP REQUIRES ONLINE SERVER
+          </p>
+        )}
 
         {hud.coopError && (
           <p className="text-[9px] text-[#ff6b81] text-center">{hud.coopError}</p>
@@ -246,81 +263,97 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
 
 interface UpgradeModalProps {
   hud: HudSnapshot;
+  isCoop?: boolean;
+  isHost?: boolean;
   onSelect: (index: number) => void;
   onHover: (index: number) => void;
 }
 
 export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   hud,
+  isCoop = false,
+  isHost = true,
   onSelect,
   onHover,
-}) => (
-  <div
-    className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/72 pointer-events-auto"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Level Up Upgrades"
-  >
-    <div className="pixel-panel-gold w-full max-w-2xl p-5 sm:p-6 flex flex-col items-center gap-5">
-      <div className="flex flex-col items-center gap-2 text-center">
-        <span className="text-[10px] text-[#38b6d6] tracking-widest">
-          LEVEL {hud.level}
-        </span>
-        <h2 className="text-base sm:text-lg text-[#f7cf4f] pixel-text-shadow">
-          CHOOSE AN UPGRADE
-        </h2>
-      </div>
+}) => {
+  const canPick = !isCoop || isHost;
+  return (
+    <div
+      className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/72 pointer-events-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Level Up Upgrades"
+    >
+      <div className="pixel-panel-gold w-full max-w-2xl p-5 sm:p-6 flex flex-col items-center gap-5">
+        <div className="flex flex-col items-center gap-2 text-center">
+          <span className="text-[10px] text-[#38b6d6] tracking-widest">
+            LEVEL {hud.level}
+          </span>
+          <h2 className="text-base sm:text-lg text-[#f7cf4f] pixel-text-shadow">
+            {canPick ? 'CHOOSE AN UPGRADE' : 'HOST CHOOSES AN UPGRADE'}
+          </h2>
+        </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 w-full">
-        {hud.upgradeChoices.map((u, idx) => {
-          const selected = idx === hud.selectedUpgradeIndex;
-          const currentLvl = hud.activeUpgrades[u.id] ?? 0;
-          return (
-            <button
-              key={u.id}
-              type="button"
-              onMouseEnter={() => onHover(idx)}
-              onClick={() => onSelect(idx)}
-              className={`flex flex-col items-center text-center p-4 gap-3 cursor-pointer transition-transform ${
-                selected
-                  ? 'bg-[#36254b] -translate-y-1 shadow-[0_0_0_2px_#0d0814,0_0_0_4px_#f7cf4f,inset_0_2px_0_0_#ffe380]'
-                  : 'bg-[#1c1428] shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#463959] hover:bg-[#2a1d3b]'
-              }`}
-            >
-              <div className="flex items-center justify-between w-full text-[9px] text-[#9ea2b8]">
-                <span className="text-[#f7cf4f]">[{idx + 1}]</span>
-                <span>LV {currentLvl + 1}</span>
-              </div>
-
-              <div className="my-1">
-                <PixelUpgradeIcon id={u.id} className="w-9 h-9" />
-              </div>
-
-              <div
-                className="text-[10px] leading-snug pixel-text-shadow"
-                style={{ color: u.accent }}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 w-full">
+          {hud.upgradeChoices.map((u, idx) => {
+            const selected = canPick && idx === hud.selectedUpgradeIndex;
+            const currentLvl = hud.activeUpgrades[u.id] ?? 0;
+            return (
+              <button
+                key={u.id}
+                type="button"
+                disabled={!canPick}
+                onMouseEnter={() => {
+                  if (canPick) onHover(idx);
+                }}
+                onClick={() => {
+                  if (canPick) onSelect(idx);
+                }}
+                className={`flex flex-col items-center text-center p-4 gap-3 transition-transform ${
+                  canPick ? 'cursor-pointer' : 'cursor-default opacity-80'
+                } ${
+                  selected
+                    ? 'bg-[#36254b] -translate-y-1 shadow-[0_0_0_2px_#0d0814,0_0_0_4px_#f7cf4f,inset_0_2px_0_0_#ffe380]'
+                    : `bg-[#1c1428] shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#463959] ${canPick ? 'hover:bg-[#2a1d3b]' : ''}`
+                }`}
               >
-                {u.name}
-              </div>
+                <div className="flex items-center justify-between w-full text-[9px] text-[#9ea2b8]">
+                  <span className="text-[#f7cf4f]">[{idx + 1}]</span>
+                  <span>LV {currentLvl + 1}</span>
+                </div>
 
-              <div className="text-[8px] leading-relaxed text-[#f4eedc]/85">
-                {u.desc}
-              </div>
-            </button>
-          );
-        })}
+                <div className="my-1">
+                  <PixelUpgradeIcon id={u.id} className="w-9 h-9" />
+                </div>
+
+                <div
+                  className="text-[10px] leading-snug pixel-text-shadow"
+                  style={{ color: u.accent }}
+                >
+                  {u.name}
+                </div>
+
+                <div className="text-[8px] leading-relaxed text-[#f4eedc]/85">
+                  {u.desc}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="text-[9px] text-[#9ea2b8] text-center">
+          {canPick ? 'PRESS 1, 2, 3 OR ARROWS + ENTER' : 'WAITING FOR HOST TO PICK'}
+        </p>
       </div>
-
-      <p className="text-[9px] text-[#9ea2b8] text-center">
-        PRESS 1, 2, 3 OR ARROWS + ENTER
-      </p>
     </div>
-  </div>
-);
+  );
+};
 
 interface PauseModalProps {
   muted: boolean;
   musicMuted: boolean;
+  isCoop?: boolean;
+  isHost?: boolean;
   onToggleSfx: () => void;
   onToggleMusic: () => void;
   onResume: () => void;
@@ -331,6 +364,8 @@ interface PauseModalProps {
 export const PauseModal: React.FC<PauseModalProps> = ({
   muted,
   musicMuted,
+  isCoop = false,
+  isHost = true,
   onToggleSfx,
   onToggleMusic,
   onResume,
@@ -344,7 +379,14 @@ export const PauseModal: React.FC<PauseModalProps> = ({
     aria-label="Game Paused"
   >
     <div className="pixel-panel w-full max-w-sm p-6 flex flex-col items-center gap-5">
-      <h2 className="text-lg text-[#f7cf4f] pixel-text-shadow">PAUSED</h2>
+      <div className="flex flex-col items-center gap-1.5 text-center">
+        <h2 className="text-lg text-[#f7cf4f] pixel-text-shadow">
+          {isCoop ? 'MENU (LIVE)' : 'PAUSED'}
+        </h2>
+        {isCoop && (
+          <p className="text-[8px] text-[#38b6d6]">CO-OP STAYS LIVE</p>
+        )}
+      </div>
 
       <div className="flex flex-col gap-3 w-full">
         <button
@@ -379,16 +421,17 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         <button
           type="button"
           onClick={onRestart}
-          className="pixel-btn-secondary w-full py-3 text-[11px]"
+          disabled={isCoop && !isHost}
+          className="pixel-btn-secondary w-full py-3 text-[11px] disabled:opacity-50"
         >
-          Restart Run
+          {isCoop && !isHost ? 'Restart (Host Only)' : 'Restart Run'}
         </button>
         <button
           type="button"
           onClick={onTitle}
           className="pixel-btn-secondary w-full py-3 text-[11px]"
         >
-          Title Screen
+          {isCoop ? 'Leave Room' : 'Title Screen'}
         </button>
       </div>
 
@@ -401,12 +444,16 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
 interface GameOverModalProps {
   hud: HudSnapshot;
+  isCoop?: boolean;
+  isHost?: boolean;
   onRestart: () => void;
   onTitle: () => void;
 }
 
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   hud,
+  isCoop = false,
+  isHost = true,
   onRestart,
   onTitle,
 }) => (
@@ -451,9 +498,10 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           type="button"
           data-start="true"
           onClick={onRestart}
-          className="pixel-btn flex-1 py-3 text-[11px]"
+          disabled={isCoop && !isHost}
+          className="pixel-btn flex-1 py-3 text-[11px] disabled:opacity-50"
         >
-          Play Again
+          {isCoop && !isHost ? 'Waiting for Host' : 'Play Again'}
         </button>
         <button
           type="button"
@@ -464,9 +512,15 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         </button>
       </div>
 
-      <p className="text-[8px] text-[#f7cf4f] animate-pixel-blink text-center">
-        PRESS ENTER OR SPACE TO RESTART
-      </p>
+      {!isCoop || isHost ? (
+        <p className="text-[8px] text-[#f7cf4f] animate-pixel-blink text-center">
+          PRESS ENTER OR SPACE TO RESTART
+        </p>
+      ) : (
+        <p className="text-[8px] text-[#9ea2b8] text-center">
+          WAITING FOR HOST TO RESTART
+        </p>
+      )}
     </div>
   </div>
 );

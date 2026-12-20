@@ -174,6 +174,7 @@ export interface HudSnapshot {
   coopRoomCode: string;
   coopPlayerId: string;
   coopSlot: number;
+  coopIsHost: boolean;
   coopPlayers: Array<{
     id: string;
     slot: number;
@@ -290,6 +291,8 @@ interface Afterimage {
   facing: 'down' | 'up' | 'left' | 'right';
   life: number;
   maxLife: number;
+  classId?: ClassId;
+  slot?: number;
 }
 
 interface FlamePatch {
@@ -419,6 +422,14 @@ export class EmberCryptEngine {
   private dashDirX = 0;
   private dashDirY = 0;
   private dashTrailTimer = 0;
+  private attackAnimTimer = 0;
+  private attackAnimDuration = 0.22;
+  private attackAnimHand: number | undefined = undefined;
+  private coopAttackAnims = new Map<
+    string,
+    { timer: number; duration: number; hand?: number }
+  >();
+  private modalOpen = false;
   private flameDropTimer = 0;
   private vampKillCounter = 0;
   private squashX = 1;
@@ -988,8 +999,11 @@ export class EmberCryptEngine {
     this.coopStatus = 'connecting';
     this.coopError = '';
     this.netSnapshot = null;
+    this.activeBossKind = undefined;
+    this.activeBossName = 'CRYPT KNIGHT';
     this.interpPlayers.clear();
     this.interpEnemies.clear();
+    this.coopAttackAnims.clear();
     this.slashes = [];
     this.pendingSlashes = [];
     this.shockwaves = [];
@@ -997,6 +1011,13 @@ export class EmberCryptEngine {
     this.bolts = [];
     this.clearPools();
     this.emitHud();
+
+    if (window.location.protocol === 'file:' || !window.location.host) {
+      this.coopStatus = 'error';
+      this.coopError = 'CO-OP REQUIRES ONLINE SERVER';
+      this.emitHud();
+      return;
+    }
 
     const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${wsProto}//${window.location.host}/ws`;
@@ -1110,6 +1131,15 @@ export class EmberCryptEngine {
             color: ev.color,
             sweep: ev.sweep,
           });
+          if (ev.playerId) {
+            const p = this.netSnapshot?.players.find((pl) => pl.id === ev.playerId);
+            const dur = p?.classId === 'rogue' ? 0.14 : 0.26;
+            this.coopAttackAnims.set(ev.playerId, {
+              timer: dur,
+              duration: dur,
+              hand: p?.classId === 'rogue' ? ev.handIndex : undefined,
+            });
+          }
           this.audio.sfxSwing();
           break;
         case 'hit':
@@ -1150,6 +1180,8 @@ export class EmberCryptEngine {
             facing: ev.facing,
             life: 0.18,
             maxLife: 0.18,
+            classId: ev.classId,
+            slot: ev.slot,
           });
           this.spawnBurst(ev.x, ev.y + 3, 5, PALETTE_HEX.bone, 34);
           if (ev.playerId === this.coopPlayerId) this.audio.sfxDash();
@@ -1187,6 +1219,10 @@ export class EmberCryptEngine {
           this.audio.sfxArrow();
           break;
         case 'shoot':
+          if (ev.playerId) {
+            const dur = ev.style === 'bolt' ? 0.22 : 0.2;
+            this.coopAttackAnims.set(ev.playerId, { timer: dur, duration: dur });
+          }
           if (ev.style === 'bolt') this.audio.sfxCastBolt();
           else if (ev.style === 'fireball') this.audio.sfxFireball();
           else if (ev.style === 'soul') this.audio.sfxCastBolt();
@@ -1301,6 +1337,17 @@ export class EmberCryptEngine {
           this.mode = 'playing';
           this.endReason = null;
           this.upgradeChoices = [];
+          this.activeBossKind = undefined;
+          this.activeBossName = 'CRYPT KNIGHT';
+          this.interpPlayers.clear();
+          this.interpEnemies.clear();
+          this.coopAttackAnims.clear();
+          this.slashes = [];
+          this.pendingSlashes = [];
+          this.shockwaves = [];
+          this.afterimages = [];
+          this.bolts = [];
+          this.clearPools();
           this.ensureRoomBackground('crypt', 'hall');
           this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
           this.syncBodyState();
@@ -1347,20 +1394,27 @@ export class EmberCryptEngine {
     }
 
     if (this.mode === 'title') {
-      if (code === 'Enter' || code === 'Space') {
+      if (!this.modalOpen && (code === 'Enter' || code === 'Space')) {
         this.startNewRun();
       }
       return;
     }
 
     if (this.mode === 'gameover') {
-      if (this.endBeatTimer <= 0 && (code === 'Enter' || code === 'Space')) {
+      if (
+        this.endBeatTimer <= 0 &&
+        (!this.isCoop || this.isCoopHost()) &&
+        (code === 'Enter' || code === 'Space')
+      ) {
         this.startNewRun();
       }
       return;
     }
 
     if (this.mode === 'upgrade') {
+      if (this.isCoop && !this.isCoopHost()) {
+        return;
+      }
       if (key === '1') {
         this.chooseUpgrade(0);
         return;
@@ -1398,7 +1452,7 @@ export class EmberCryptEngine {
     if (this.mode === 'paused') {
       if (code === 'Escape' || key === 'p' || code === 'Enter' || code === 'Space') {
         this.togglePause();
-      } else if (key === 'r') {
+      } else if (key === 'r' && (!this.isCoop || this.isCoopHost())) {
         this.startNewRun();
       }
       return;
@@ -1410,7 +1464,7 @@ export class EmberCryptEngine {
       return;
     }
 
-    if (key === 'r') {
+    if (key === 'r' && !this.isCoop) {
       this.startNewRun();
       return;
     }
@@ -1474,8 +1528,22 @@ export class EmberCryptEngine {
   }
 
   // Public UI / Touch controls API
+  public setModalOpen(open: boolean): void {
+    this.modalOpen = open;
+  }
+
+  private isCoopHost(): boolean {
+    return Boolean(
+      this.isCoop &&
+        this.coopPlayerId &&
+        this.netSnapshot &&
+        this.netSnapshot.hostPlayerId === this.coopPlayerId
+    );
+  }
+
   public startNewRun(): void {
     if (this.isCoop && this.coopStatus === 'connected') {
+      if (!this.isCoopHost()) return;
       this.audio.unlock();
       this.audio.sfxMenuClick();
       this.sendWs({ type: 'restart' });
@@ -1525,6 +1593,9 @@ export class EmberCryptEngine {
     this.dashCooldown = 0;
     this.dashBuffer = 0;
     this.dashTimer = 0;
+    this.attackAnimTimer = 0;
+    this.attackAnimHand = undefined;
+    this.coopAttackAnims.clear();
     this.squashX = 1;
     this.squashY = 1;
 
@@ -1558,6 +1629,11 @@ export class EmberCryptEngine {
       this.syncMusicState();
       this.audio.sfxMenuClick();
       this.keysHeld.clear();
+      if (this.isCoop) {
+        this.netSlashQueued = false;
+        this.netDashQueued = false;
+        this.sendWs({ type: 'input', dx: 0, dy: 0, slash: false, dash: false });
+      }
       this.syncBodyState();
       this.emitHud();
     } else if (this.mode === 'paused') {
@@ -1575,6 +1651,7 @@ export class EmberCryptEngine {
     this.coopStatus = 'idle';
     this.coopError = '';
     this.coopRoomCode = '';
+    this.coopAttackAnims.clear();
     this.netSnapshot = null;
     this.upgradeChoices = [];
     this.wipeActive = false;
@@ -1628,6 +1705,7 @@ export class EmberCryptEngine {
   public chooseUpgrade(index: number): void {
     if (this.mode !== 'upgrade') return;
     if (this.isCoop) {
+      if (!this.isCoopHost()) return;
       this.sendWs({ type: 'upgrade', index });
       return;
     }
@@ -1648,6 +1726,7 @@ export class EmberCryptEngine {
 
   public selectUpgradeIndex(index: number): void {
     if (this.mode !== 'upgrade') return;
+    if (this.isCoop && !this.isCoopHost()) return;
     this.selectedUpgradeIndex = Math.max(0, Math.min(this.upgradeChoices.length - 1, index));
     this.emitHud();
   }
@@ -1660,13 +1739,21 @@ export class EmberCryptEngine {
   public triggerVirtualAttack(): void {
     if (this.mode !== 'playing') return;
     this.audio.unlock();
-    this.slashBuffer = 0.14;
+    if (this.isCoop) {
+      this.netSlashQueued = true;
+    } else {
+      this.slashBuffer = 0.14;
+    }
   }
 
   public triggerVirtualDash(): void {
     if (this.mode !== 'playing') return;
     this.audio.unlock();
-    this.dashBuffer = 0.14;
+    if (this.isCoop) {
+      this.netDashQueued = true;
+    } else {
+      this.dashBuffer = 0.14;
+    }
   }
 
   private persistRecords(): void {
@@ -2098,6 +2185,9 @@ export class EmberCryptEngine {
     }
 
     if (this.mode === 'paused' || this.mode === 'upgrade') {
+      if (this.isCoop) {
+        this.updateCoopClient(dt);
+      }
       return;
     }
 
@@ -2472,6 +2562,9 @@ export class EmberCryptEngine {
       }
       this.squashX = derived.projectileStyle === 'bolt' ? 1.18 : 1.1;
       this.squashY = derived.projectileStyle === 'bolt' ? 0.86 : 0.92;
+      this.attackAnimDuration = derived.projectileStyle === 'bolt' ? 0.22 : 0.2;
+      this.attackAnimTimer = this.attackAnimDuration;
+      this.attackAnimHand = undefined;
       if (derived.projectileStyle === 'bolt') {
         this.audio.sfxCastBolt();
         this.spawnBurst(
@@ -2511,6 +2604,9 @@ export class EmberCryptEngine {
     this.audio.sfxSwing();
     this.squashX = derived.dualArc ? 1.12 : 1.15;
     this.squashY = derived.dualArc ? 0.9 : 0.88;
+    this.attackAnimDuration = derived.dualArc ? 0.14 : 0.26;
+    this.attackAnimTimer = this.attackAnimDuration;
+    this.attackAnimHand = derived.dualArc ? handIndex : undefined;
 
     const allStrikes = getMeleeStrikeSpecs(this.px, this.py, baseAngle, this.selectedClass);
     const strikes =
@@ -3599,6 +3695,14 @@ export class EmberCryptEngine {
   }
 
   private updateEffects(dt: number): void {
+    if (this.attackAnimTimer > 0) {
+      this.attackAnimTimer = Math.max(0, this.attackAnimTimer - dt);
+      if (this.attackAnimTimer === 0) this.attackAnimHand = undefined;
+    }
+    for (const [id, anim] of this.coopAttackAnims) {
+      anim.timer -= dt;
+      if (anim.timer <= 0) this.coopAttackAnims.delete(id);
+    }
     for (let i = this.slashes.length - 1; i >= 0; i--) {
       this.slashes[i].timer -= dt;
       if (this.slashes[i].timer <= 0) this.slashes.splice(i, 1);
@@ -4163,8 +4267,12 @@ export class EmberCryptEngine {
     }
   }
 
-  private getHeroIdleSprite(facing: 'down' | 'up' | 'left' | 'right'): SpriteVariant {
-    const heroSet = getHeroSpritesForClassAndSlot(this.selectedClass, 0);
+  private getHeroIdleSprite(
+    facing: 'down' | 'up' | 'left' | 'right',
+    classId: ClassId = this.selectedClass,
+    slot = 0
+  ): SpriteVariant {
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot);
     const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
     if (facing === 'up') return heroSet.upIdle[idleFrame];
     if (facing === 'left') return heroSet.sideIdleFlip[idleFrame];
@@ -4245,7 +4353,19 @@ export class EmberCryptEngine {
 
     const heroSet = getHeroSpritesForClassAndSlot(this.selectedClass, 0);
     let variant: SpriteVariant;
-    if (moving && this.dashTimer <= 0) {
+    if (this.attackAnimTimer > 0) {
+      const progress = 1 - this.attackAnimTimer / Math.max(0.01, this.attackAnimDuration);
+      const af =
+        this.attackAnimHand !== undefined
+          ? this.attackAnimHand % 2
+          : progress < 0.52
+            ? 0
+            : 1;
+      if (this.facing === 'up') variant = heroSet.attackUp[af];
+      else if (this.facing === 'left') variant = heroSet.attackSideFlip[af];
+      else if (this.facing === 'right') variant = heroSet.attackSide[af];
+      else variant = heroSet.attackDown[af];
+    } else if (moving && this.dashTimer <= 0) {
       const wf = Math.floor(this.walkDist / 4.2) % 4;
       if (this.facing === 'up') variant = heroSet.up[wf];
       else if (this.facing === 'left') variant = heroSet.sideFlip[wf];
@@ -4256,13 +4376,15 @@ export class EmberCryptEngine {
     }
 
     const img = this.pFlashTimer > 0 ? variant.flash : variant.canvas;
+    const pad = variant.height > 16 ? (variant.height - 16) / 2 : 0;
     const dw = Math.round(variant.width * this.squashX);
     const dh = Math.round(variant.height * this.squashY);
+    const dPad = Math.round(pad * this.squashY);
 
     ctx.drawImage(
       img,
       Math.round(this.px - dw / 2),
-      Math.round(this.py + 5 - dh),
+      Math.round(this.py + 5 - dh + dPad),
       dw,
       dh
     );
@@ -4676,7 +4798,12 @@ export class EmberCryptEngine {
     for (const ai of this.afterimages) {
       ctx.save();
       ctx.globalAlpha = (ai.life / ai.maxLife) * 0.4;
-      ctx.drawImage(this.getHeroIdleSprite(ai.facing).flash, Math.round(ai.x - 8), Math.round(ai.y - 10));
+      const sprite = this.getHeroIdleSprite(
+        ai.facing,
+        ai.classId ?? this.selectedClass,
+        ai.slot ?? 0
+      );
+      ctx.drawImage(sprite.flash, Math.round(ai.x - 8), Math.round(ai.y - 10));
       ctx.restore();
     }
 
@@ -4766,8 +4893,21 @@ export class EmberCryptEngine {
         draw: () => {
           const heroSet = getHeroSpritesForClassAndSlot(p.classId ?? 'knight', p.slot);
           const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
+          const atkAnim = !p.downed ? this.coopAttackAnims.get(p.id) : undefined;
           let variant: SpriteVariant;
-          if (p.moving && !p.downed && !p.dashing) {
+          if (atkAnim) {
+            const progress = 1 - atkAnim.timer / Math.max(0.01, atkAnim.duration);
+            const af =
+              atkAnim.hand !== undefined ? atkAnim.hand % 2 : progress < 0.52 ? 0 : 1;
+            variant =
+              p.facing === 'up'
+                ? heroSet.attackUp[af]
+                : p.facing === 'left'
+                  ? heroSet.attackSideFlip[af]
+                  : p.facing === 'right'
+                    ? heroSet.attackSide[af]
+                    : heroSet.attackDown[af];
+          } else if (p.moving && !p.downed && !p.dashing) {
             const wf = Math.floor(interp.walkDist / 4.2) % 4;
             variant =
               p.facing === 'up' ? heroSet.up[wf]
@@ -4791,10 +4931,11 @@ export class EmberCryptEngine {
             ctx.globalAlpha = 0.45;
           }
 
+          const pad = variant.height > 16 ? (variant.height - 16) / 2 : 0;
           ctx.drawImage(
             p.flash ? variant.flash : variant.canvas,
-            Math.round(interp.x - 8),
-            Math.round(interp.y - 11)
+            Math.round(interp.x - variant.width / 2),
+            Math.round(interp.y + 5 - variant.height + pad)
           );
           ctx.globalAlpha = 1;
 
@@ -4893,7 +5034,7 @@ export class EmberCryptEngine {
         bossAccent: bossDef.accent,
         bossHp: boss ? boss.hp : 0,
         bossMaxHp: boss ? boss.maxHp : 0,
-        dashReadyRatio: 1,
+        dashReadyRatio: self ? self.dashReadyRatio : 1,
         selectedClass: this.selectedClass,
         upgradeChoices: this.upgradeChoices,
         selectedUpgradeIndex: this.selectedUpgradeIndex,
@@ -4905,6 +5046,7 @@ export class EmberCryptEngine {
         coopRoomCode: snap.roomCode,
         coopPlayerId: this.coopPlayerId,
         coopSlot: this.coopSlot,
+        coopIsHost: this.isCoopHost(),
         coopPlayers: snap.players.map((p) => ({
           id: p.id,
           slot: p.slot,
@@ -4964,6 +5106,7 @@ export class EmberCryptEngine {
       coopRoomCode: this.coopRoomCode,
       coopPlayerId: this.coopPlayerId,
       coopSlot: this.coopSlot,
+      coopIsHost: false,
       coopPlayers: [],
     });
   }

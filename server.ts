@@ -13,11 +13,20 @@ import {
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const MAX_WS_PAYLOAD_BYTES = 4096;
+const MAX_ROOMS = 64;
+const MAX_MESSAGES_PER_SEC = 60;
+const JOIN_COOLDOWN_MS = 1000;
+const HEARTBEAT_INTERVAL_MS = 30000;
 
 interface ClientConn {
   id: string;
   ws: WebSocket;
   roomCode: string | null;
+  isAlive: boolean;
+  msgWindowStart: number;
+  msgCount: number;
+  lastJoinAt: number;
 }
 
 function sendJson(ws: WebSocket, msg: ServerMessage): void {
@@ -28,31 +37,70 @@ function sendJson(ws: WebSocket, msg: ServerMessage): void {
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '16kb' }));
 
   const roomManager = new CoopRoomManager();
   const clients = new Map<string, ClientConn>();
+
+  const disconnectClient = (conn: ClientConn): void => {
+    if (conn.roomCode) {
+      const room = roomManager.getRoom(conn.roomCode);
+      room?.removePlayer(conn.id);
+      conn.roomCode = null;
+    }
+    clients.delete(conn.id);
+    roomManager.cleanupEmptyRooms();
+  };
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: roomManager.getRoomCount(), clients: clients.size });
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: MAX_WS_PAYLOAD_BYTES,
+  });
 
   wss.on('connection', (ws) => {
     const conn: ClientConn = {
       id: crypto.randomUUID(),
       ws,
       roomCode: null,
+      isAlive: true,
+      msgWindowStart: Date.now(),
+      msgCount: 0,
+      lastJoinAt: 0,
     };
     clients.set(conn.id, conn);
 
+    ws.on('pong', () => {
+      conn.isAlive = true;
+    });
+
     ws.on('message', (raw) => {
-      let msg: ClientMessage;
+      const now = Date.now();
+      if (now - conn.msgWindowStart >= 1000) {
+        conn.msgWindowStart = now;
+        conn.msgCount = 0;
+      }
+      conn.msgCount += 1;
+      if (conn.msgCount > MAX_MESSAGES_PER_SEC) {
+        return;
+      }
+
+      let parsed: unknown;
       try {
-        msg = JSON.parse(String(raw)) as ClientMessage;
+        parsed = JSON.parse(String(raw));
       } catch {
+        return;
+      }
+      if (typeof parsed !== 'object' || parsed === null) {
+        return;
+      }
+      const msg = parsed as Record<string, unknown>;
+      if (typeof msg.type !== 'string') {
         return;
       }
 
@@ -62,19 +110,34 @@ async function startServer() {
       }
 
       if (msg.type === 'join') {
+        if (now - conn.lastJoinAt < JOIN_COOLDOWN_MS) {
+          sendJson(ws, { type: 'error', message: 'PLEASE WAIT A MOMENT' });
+          return;
+        }
+        conn.lastJoinAt = now;
+
         // Leave previous room if any
         if (conn.roomCode) {
           const prev = roomManager.getRoom(conn.roomCode);
           prev?.removePlayer(conn.id);
           conn.roomCode = null;
+          roomManager.cleanupEmptyRooms();
         }
 
-        const requested = msg.create
+        const create = Boolean(msg.create);
+        const rawCode = typeof msg.roomCode === 'string' ? sanitizeRoomCode(msg.roomCode) : '';
+        const requested = create
           ? roomManager.generateRoomCode()
-          : sanitizeRoomCode(msg.roomCode ?? '') || roomManager.generateRoomCode();
+          : rawCode || roomManager.generateRoomCode();
+
+        if (!roomManager.getRoom(requested) && roomManager.getRoomCount() >= MAX_ROOMS) {
+          sendJson(ws, { type: 'error', message: 'SERVER FULL (TRY LATER)' });
+          return;
+        }
 
         const room = roomManager.getOrCreateRoom(requested);
-        const player = room.addPlayer(conn.id, msg.name, msg.classId);
+        const rawName = typeof msg.name === 'string' ? msg.name : undefined;
+        const player = room.addPlayer(conn.id, rawName, msg.classId);
         if (!player) {
           sendJson(ws, { type: 'error', message: 'ROOM FULL (MAX 4)' });
           return;
@@ -90,6 +153,10 @@ async function startServer() {
           classId: player.classId,
         });
         sendJson(ws, { type: 'state', snapshot: room.getSnapshot() });
+        const pendingLevelUp = room.getPendingLevelUpEvent();
+        if (pendingLevelUp) {
+          sendJson(ws, { type: 'events', events: [pendingLevelUp] });
+        }
         return;
       }
 
@@ -98,40 +165,44 @@ async function startServer() {
       if (!room) return;
 
       if (msg.type === 'input') {
-        room.setPlayerInput(
-          conn.id,
-          msg.dx,
-          msg.dy,
-          Boolean(msg.slash),
-          Boolean(msg.dash)
-        );
+        const dx = typeof msg.dx === 'number' && Number.isFinite(msg.dx) ? msg.dx : 0;
+        const dy = typeof msg.dy === 'number' && Number.isFinite(msg.dy) ? msg.dy : 0;
+        room.setPlayerInput(conn.id, dx, dy, Boolean(msg.slash), Boolean(msg.dash));
       } else if (msg.type === 'restart') {
+        if (!room.isHost(conn.id)) return;
         room.restartRun();
       } else if (msg.type === 'upgrade') {
-        room.applyUpgradeChoice(Math.floor(Number(msg.index) || 0));
+        if (!room.isHost(conn.id)) return;
+        const idx = typeof msg.index === 'number' && Number.isInteger(msg.index) ? msg.index : -1;
+        if (idx >= 0 && idx < 3) {
+          room.applyUpgradeChoice(idx);
+        }
       }
     });
 
-    ws.on('close', () => {
-      if (conn.roomCode) {
-        const room = roomManager.getRoom(conn.roomCode);
-        room?.removePlayer(conn.id);
-      }
-      clients.delete(conn.id);
-      roomManager.cleanupEmptyRooms();
-    });
-
-    ws.on('error', () => {
-      if (conn.roomCode) {
-        const room = roomManager.getRoom(conn.roomCode);
-        room?.removePlayer(conn.id);
-      }
-      clients.delete(conn.id);
-      roomManager.cleanupEmptyRooms();
-    });
+    ws.on('close', () => disconnectClient(conn));
+    ws.on('error', () => disconnectClient(conn));
   });
 
-  // Authoritative 30Hz simulation loop, 20Hz state broadcast
+  // Periodic heartbeat sweep to drop dead/half-open sockets
+  const heartbeatInterval = setInterval(() => {
+    for (const conn of clients.values()) {
+      if (!conn.isAlive) {
+        conn.ws.terminate();
+        disconnectClient(conn);
+        continue;
+      }
+      conn.isAlive = false;
+      try {
+        conn.ws.ping();
+      } catch {
+        conn.ws.terminate();
+        disconnectClient(conn);
+      }
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+
+  // Authoritative 30Hz simulation loop, 15Hz state broadcast
   let tickCount = 0;
   let lastTick = Date.now();
   const simInterval = setInterval(() => {
@@ -162,7 +233,10 @@ async function startServer() {
     }
   }, 33);
 
-  server.on('close', () => clearInterval(simInterval));
+  server.on('close', () => {
+    clearInterval(simInterval);
+    clearInterval(heartbeatInterval);
+  });
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
