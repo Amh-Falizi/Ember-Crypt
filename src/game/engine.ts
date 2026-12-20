@@ -144,6 +144,12 @@ const MINI_FONT: Record<string, string[]> = {
   Y: ['101', '101', '010', '010', '010'],
 };
 
+const DEFEAT_DURATION_SECONDS = 2.6;
+const DEFEAT_REDUCED_DURATION_SECONDS = 1.0;
+const DEFEAT_SKIP_AFTER_SECONDS = 0.6;
+const DEFEAT_REDUCED_SKIP_AFTER_SECONDS = 0.25;
+const GAMEOVER_REVEAL_SECONDS = 0.55;
+
 export interface HudSnapshot {
   mode: GameMode;
   hp: number;
@@ -179,6 +185,9 @@ export interface HudSnapshot {
   activeUpgrades: Partial<Record<UpgradeId, number>>;
   endReason: 'defeat' | null;
   startingRun?: boolean;
+  defeating?: boolean;
+  defeatProgress?: number;
+  defeatSkipReady?: boolean;
   // Co-op multiplayer metadata
   isCoop: boolean;
   coopStatus: 'idle' | 'connecting' | 'connected' | 'error';
@@ -227,6 +236,7 @@ interface EnemyEntity {
   aimY: number;
   facingLeft: boolean;
   dyingTimer: number;
+  spawnAnimTimer?: number;
   slashHitIds: number;
   lavaBurnTimer: number;
   isElite?: boolean;
@@ -305,6 +315,14 @@ interface Afterimage {
   maxLife: number;
   classId?: ClassId;
   slot?: number;
+}
+
+interface PropBreakAnim {
+  kind: 'crate' | 'pot';
+  x: number;
+  y: number;
+  timer: number;
+  duration: number;
 }
 
 interface FlamePatch {
@@ -454,11 +472,19 @@ export class EmberCryptEngine {
   private attackAnimTimer = 0;
   private attackAnimDuration = 0.22;
   private attackAnimHand: number | undefined = undefined;
+  private heroDeathTimer = 0;
+  private defeatActive = false;
+  private defeatElapsed = 0;
+  private defeatDuration = DEFEAT_DURATION_SECONDS;
+  private defeatSfxPlayed = false;
+  private gameOverRevealTimer = 0;
+  private propBreakAnims: PropBreakAnim[] = [];
   private coopAttackAnims = new Map<
     string,
     { timer: number; duration: number; hand?: number }
   >();
-  private modalOpen = false;
+  private coopBossSpawnTimers = new Map<number, number>();
+  private coopEnemyDeathTimers = new Map<number, number>();
   private flameDropTimer = 0;
   private vampKillCounter = 0;
   private squashX = 1;
@@ -1028,15 +1054,7 @@ export class EmberCryptEngine {
     this.netSnapshot = null;
     this.activeBossKind = undefined;
     this.activeBossName = 'CRYPT KNIGHT';
-    this.interpPlayers.clear();
-    this.interpEnemies.clear();
-    this.coopAttackAnims.clear();
-    this.slashes = [];
-    this.pendingSlashes = [];
-    this.shockwaves = [];
-    this.afterimages = [];
-    this.bolts = [];
-    this.clearPools();
+    this.resetCoopTransientState();
     this.emitHud();
 
     if (window.location.protocol === 'file:' || !window.location.host) {
@@ -1110,19 +1128,27 @@ export class EmberCryptEngine {
 
       if (msg.type === 'state') {
         this.netSnapshot = msg.snapshot;
-        if (msg.snapshot.phase === 'gameover' && this.mode !== 'gameover') {
-          this.mode = 'gameover';
-          this.endReason = 'defeat';
-          this.endBeatTimer = 0.4;
-          this.captureGameOverRun();
-          this.syncBodyState();
-        } else if (msg.snapshot.phase === 'playing' && this.mode === 'gameover') {
+        if (msg.snapshot.phase === 'gameover' && this.mode !== 'gameover' && !this.defeatActive) {
+          this.beginDefeatSequence(false);
+          return;
+        } else if (
+          msg.snapshot.phase === 'playing' &&
+          (this.mode === 'gameover' || this.defeatActive)
+        ) {
+          this.cancelDefeatSequence();
           this.mode = 'playing';
           this.endReason = null;
           this.savedRunId = null;
           this.lastRunSnapshot = null;
           this.upgradeChoices = [];
+          this.activeBossKind = undefined;
+          this.activeBossName = 'CRYPT KNIGHT';
+          this.resetCoopTransientState();
+          this.ensureRoomBackground('crypt', 'hall');
+          this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
           this.syncBodyState();
+          this.emitHud();
+          return;
         }
         this.syncMusicState();
         this.emitHud();
@@ -1148,6 +1174,7 @@ export class EmberCryptEngine {
       this.ws = null;
       if (!this.isCoop) return;
       if (this.coopStatus === 'connected') {
+        this.cancelDefeatSequence();
         this.coopStatus = 'error';
         this.coopError = 'DISCONNECTED FROM ROOM';
         this.mode = 'title';
@@ -1220,7 +1247,29 @@ export class EmberCryptEngine {
           break;
         }
         case 'crate':
-          this.spawnBurst(ev.x, ev.y, 10, ev.kind === 'crate' ? PALETTE_HEX.wood : PALETTE_HEX.ember, 55);
+          this.propBreakAnims.push({
+            kind: ev.kind,
+            x: ev.x - 7,
+            y: ev.y - 7,
+            timer: 0.28,
+            duration: 0.28,
+          });
+          this.spawnBurst(
+            ev.x,
+            ev.y,
+            10,
+            ev.kind === 'crate' ? PALETTE_HEX.wood : PALETTE_HEX.ember,
+            58,
+            2
+          );
+          this.spawnBurst(
+            ev.x,
+            ev.y,
+            6,
+            ev.kind === 'crate' ? PALETTE_HEX.woodDark : PALETTE_HEX.gold,
+            46,
+            1
+          );
           this.audio.sfxCrateBreak();
           break;
         case 'hurt':
@@ -1355,13 +1404,7 @@ export class EmberCryptEngine {
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
           break;
         case 'chamber_enter':
-          this.interpPlayers.clear();
-          this.interpEnemies.clear();
-          this.coopAttackAnims.clear();
-          this.slashes = [];
-          this.shockwaves = [];
-          this.afterimages = [];
-          this.bolts = [];
+          this.resetCoopTransientState();
           this.ensureRoomBackground(ev.biome, ev.shape);
           this.wipeActive = true;
           this.wipeProgress = 0.5;
@@ -1390,18 +1433,12 @@ export class EmberCryptEngine {
           this.emitHud();
           break;
         case 'gameover':
-          if (this.mode !== 'gameover') {
-            this.mode = 'gameover';
-            this.endReason = 'defeat';
-            this.endBeatTimer = 0.4;
-            this.captureGameOverRun();
-            this.syncMusicState();
-            this.audio.sfxGameOver();
-            this.syncBodyState();
-            this.emitHud();
+          if (this.mode !== 'gameover' && !this.defeatActive) {
+            this.beginDefeatSequence(false);
           }
           break;
         case 'restart':
+          this.cancelDefeatSequence();
           this.mode = 'playing';
           this.endReason = null;
           this.savedRunId = null;
@@ -1409,15 +1446,7 @@ export class EmberCryptEngine {
           this.upgradeChoices = [];
           this.activeBossKind = undefined;
           this.activeBossName = 'CRYPT KNIGHT';
-          this.interpPlayers.clear();
-          this.interpEnemies.clear();
-          this.coopAttackAnims.clear();
-          this.slashes = [];
-          this.pendingSlashes = [];
-          this.shockwaves = [];
-          this.afterimages = [];
-          this.bolts = [];
-          this.clearPools();
+          this.resetCoopTransientState();
           this.ensureRoomBackground('crypt', 'hall');
           this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
           this.syncBodyState();
@@ -1464,6 +1493,13 @@ export class EmberCryptEngine {
     }
 
     if (this.mode === 'title') {
+      return;
+    }
+
+    if (this.defeatActive) {
+      if (this.isDefeatSkipReady()) {
+        this.skipDefeatSequence();
+      }
       return;
     }
 
@@ -1594,9 +1630,17 @@ export class EmberCryptEngine {
     }
   };
 
+  private handlePointerDownSkip = (e: PointerEvent): void => {
+    if (!this.isDefeatSkipReady()) return;
+    if (e.target instanceof Element && e.target.closest('button')) return;
+    e.preventDefault();
+    this.skipDefeatSequence();
+  };
+
   private attachEvents(): void {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('pointerdown', this.handlePointerDownSkip, { passive: false });
     window.addEventListener('pointerdown', this.handleFirstInteraction, { passive: true });
     window.addEventListener('keydown', this.handleFirstInteraction, { passive: true });
     window.addEventListener('blur', this.handleBlur);
@@ -1606,15 +1650,106 @@ export class EmberCryptEngine {
   private detachEvents(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('pointerdown', this.handlePointerDownSkip);
     window.removeEventListener('pointerdown', this.handleFirstInteraction);
     window.removeEventListener('keydown', this.handleFirstInteraction);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
   }
 
+  private getDefeatDuration(): number {
+    return this.prefersReducedMotion()
+      ? DEFEAT_REDUCED_DURATION_SECONDS
+      : DEFEAT_DURATION_SECONDS;
+  }
+
+  private getDefeatProgress(): number {
+    if (!this.defeatActive) return 0;
+    return Math.max(0, Math.min(1, this.defeatElapsed / Math.max(0.01, this.defeatDuration)));
+  }
+
+  private isDefeatSkipReady(): boolean {
+    if (!this.defeatActive) return false;
+    const minDelay = this.prefersReducedMotion()
+      ? DEFEAT_REDUCED_SKIP_AFTER_SECONDS
+      : DEFEAT_SKIP_AFTER_SECONDS;
+    return this.defeatElapsed >= minDelay;
+  }
+
+  private beginDefeatSequence(isSolo: boolean): void {
+    if (this.defeatActive || this.mode === 'gameover') return;
+    this.defeatActive = true;
+    this.defeatElapsed = 0;
+    this.defeatDuration = this.getDefeatDuration();
+    this.hudEmitTimer = 0;
+    this.keysHeld.clear();
+    this.virtualMoveX = 0;
+    this.virtualMoveY = 0;
+    this.netSlashQueued = false;
+    this.netDashQueued = false;
+    this.slashBuffer = 0;
+    this.dashBuffer = 0;
+    this.upgradeChoices = [];
+    if (this.mode === 'paused' || this.mode === 'upgrade') {
+      this.mode = 'playing';
+    }
+    if (isSolo) {
+      this.heroDeathTimer = 1;
+      this.attackAnimTimer = 0;
+      this.dashTimer = 0;
+      this.spawnBurst(this.px, this.py, 18, PALETTE_HEX.crimson, 72, 2);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.65);
+    }
+    if (!this.defeatSfxPlayed) {
+      this.defeatSfxPlayed = true;
+      this.audio.sfxGameOver();
+    }
+    this.syncMusicState();
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  private finishDefeatSequence(): void {
+    this.defeatActive = false;
+    this.defeatElapsed = 0;
+    this.heroDeathTimer = 0;
+    this.mode = 'gameover';
+    this.endReason = 'defeat';
+    this.endBeatTimer = 0.55;
+    this.gameOverRevealTimer = this.prefersReducedMotion() ? 0.25 : GAMEOVER_REVEAL_SECONDS;
+    this.captureGameOverRun();
+    this.syncMusicState();
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  private cancelDefeatSequence(): void {
+    this.defeatActive = false;
+    this.defeatElapsed = 0;
+    this.defeatSfxPlayed = false;
+    this.heroDeathTimer = 0;
+    this.gameOverRevealTimer = 0;
+  }
+
+  private skipDefeatSequence(): void {
+    if (!this.isDefeatSkipReady()) return;
+    this.finishDefeatSequence();
+  }
+
   // Public UI / Touch controls API
-  public setModalOpen(open: boolean): void {
-    this.modalOpen = open;
+  private resetCoopTransientState(): void {
+    this.interpPlayers.clear();
+    this.interpEnemies.clear();
+    this.coopAttackAnims.clear();
+    this.coopBossSpawnTimers.clear();
+    this.coopEnemyDeathTimers.clear();
+    this.propBreakAnims = [];
+    this.slashes = [];
+    this.pendingSlashes = [];
+    this.shockwaves = [];
+    this.afterimages = [];
+    this.bolts = [];
+    this.clearPools();
   }
 
   public setTitleView(view: 'main' | 'class_select' | 'coop_lobby'): void {
@@ -1720,7 +1855,12 @@ export class EmberCryptEngine {
     this.dashTimer = 0;
     this.attackAnimTimer = 0;
     this.attackAnimHand = undefined;
+    this.heroDeathTimer = 0;
+    this.cancelDefeatSequence();
+    this.propBreakAnims = [];
     this.coopAttackAnims.clear();
+    this.coopBossSpawnTimers.clear();
+    this.coopEnemyDeathTimers.clear();
     this.squashX = 1;
     this.squashY = 1;
 
@@ -1758,6 +1898,7 @@ export class EmberCryptEngine {
   }
 
   public togglePause(): void {
+    if (this.defeatActive) return;
     if (this.mode === 'playing') {
       this.mode = 'paused';
       this.syncMusicState();
@@ -1781,6 +1922,7 @@ export class EmberCryptEngine {
 
   public returnToTitle(): void {
     this.closeSocket();
+    this.cancelDefeatSequence();
     this.isCoop = false;
     this.coopStatus = 'idle';
     this.coopError = '';
@@ -1879,7 +2021,7 @@ export class EmberCryptEngine {
   }
 
   public triggerVirtualAttack(): void {
-    if (this.mode !== 'playing') return;
+    if (this.mode !== 'playing' || this.defeatActive) return;
     this.audio.unlock();
     if (this.isCoop) {
       this.netSlashQueued = true;
@@ -1889,7 +2031,7 @@ export class EmberCryptEngine {
   }
 
   public triggerVirtualDash(): void {
-    if (this.mode !== 'playing') return;
+    if (this.mode !== 'playing' || this.defeatActive) return;
     this.audio.unlock();
     if (this.isCoop) {
       this.netDashQueued = true;
@@ -2038,6 +2180,11 @@ export class EmberCryptEngine {
         this.currentMusicTrack = 'menu';
         this.audio.setMusicState(true, 'menu', false, 1);
       }
+      return;
+    }
+
+    if (this.defeatActive) {
+      this.audio.setMusicState(false, this.currentMusicTrack, true, 1);
       return;
     }
 
@@ -2287,6 +2434,7 @@ export class EmberCryptEngine {
       aimY: this.py,
       facingLeft: false,
       dyingTimer: 0,
+      spawnAnimTimer: kind === 'boss' ? 0.65 : 0,
       slashHitIds: -1,
       lavaBurnTimer: 0,
       isElite: isElite || isChampion,
@@ -2435,6 +2583,7 @@ export class EmberCryptEngine {
 
     if (this.mode === 'gameover') {
       this.endBeatTimer = Math.max(0, this.endBeatTimer - dt);
+      this.gameOverRevealTimer = Math.max(0, this.gameOverRevealTimer - dt);
       this.gameOverScene.update(dt, this.prefersReducedMotion());
       return;
     }
@@ -2447,6 +2596,55 @@ export class EmberCryptEngine {
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      return;
+    }
+
+    if (this.defeatActive) {
+      const reduced = this.prefersReducedMotion();
+      this.defeatElapsed += dt;
+      const p = this.getDefeatProgress();
+      this.heroDeathTimer = Math.max(0, this.defeatDuration - this.defeatElapsed);
+
+      if (!reduced) {
+        const rampT = Math.min(1, Math.max(0, (p - 0.12) / 0.52));
+        const slowScale = 0.55 - 0.41 * (rampT * rampT * (3 - 2 * rampT));
+        const worldDt = dt * slowScale;
+
+        if (this.isCoop) {
+          this.updateCoopClient(worldDt);
+          this.updateEffects(worldDt);
+          this.updateParticles(worldDt);
+        } else {
+          this.px += this.knockX * worldDt;
+          this.py += this.knockY * worldDt;
+          this.knockX *= Math.pow(0.015, dt);
+          this.knockY *= Math.pow(0.015, dt);
+          const clamped = resolveWorldObstacles(
+            this.px,
+            this.py,
+            this.pRadius,
+            this.getSolidObstacles()
+          );
+          this.px = clamped.x;
+          this.py = clamped.y;
+          this.updateEnemies(worldDt);
+          this.updateProjectiles(worldDt);
+          this.updateShockwaves(worldDt);
+          this.updateEffects(worldDt);
+          this.updateParticles(worldDt);
+        }
+      }
+
+      if (this.defeatElapsed >= this.defeatDuration) {
+        this.finishDefeatSequence();
+        return;
+      }
+
+      this.hudEmitTimer += dt;
+      if (this.hudEmitTimer >= 0.05) {
+        this.hudEmitTimer = 0;
+        this.emitHud();
+      }
       return;
     }
 
@@ -2622,6 +2820,7 @@ export class EmberCryptEngine {
     this.pendingSlashes = [];
     this.attackAnimTimer = 0;
     this.attackAnimHand = undefined;
+    this.propBreakAnims = [];
     this.slashes = [];
     this.afterimages = [];
     this.bolts = [];
@@ -2988,13 +3187,29 @@ export class EmberCryptEngine {
     const cx = prop.x + prop.w / 2;
     const cy = prop.y + prop.h / 2;
     this.props.splice(index, 1);
+    this.propBreakAnims.push({
+      kind: prop.kind,
+      x: prop.x,
+      y: prop.y,
+      timer: 0.28,
+      duration: 0.28,
+    });
     this.audio.sfxCrateBreak();
     this.spawnBurst(
       cx,
       cy,
       10,
       prop.kind === 'crate' ? PALETTE_HEX.wood : PALETTE_HEX.ember,
-      58
+      58,
+      2
+    );
+    this.spawnBurst(
+      cx,
+      cy,
+      6,
+      prop.kind === 'crate' ? PALETTE_HEX.woodDark : PALETTE_HEX.gold,
+      46,
+      1
     );
 
     const roll = Math.random();
@@ -3033,7 +3248,7 @@ export class EmberCryptEngine {
 
     if (e.hp <= 0) {
       e.hp = 0;
-      e.dyingTimer = 0.24;
+      e.dyingTimer = e.kind === 'boss' ? 0.72 : 0.28;
       this.audio.sfxEnemyPop();
       this.onEnemyKilled(e);
       if (e.kind === 'boss') {
@@ -3133,7 +3348,7 @@ export class EmberCryptEngine {
   }
 
   private damagePlayer(amount: number, fromX: number, fromY: number): void {
-    if (this.invulnTimer > 0 || this.mode !== 'playing') return;
+    if (this.defeatActive || this.invulnTimer > 0 || this.mode !== 'playing') return;
 
     this.stats.hp = Math.max(0, this.stats.hp - amount);
     this.pFlashTimer = 0.18;
@@ -3150,13 +3365,9 @@ export class EmberCryptEngine {
     this.spawnFloatText(`-${amount}`, this.px, this.py - 10, PALETTE_HEX.crimson);
 
     if (this.stats.hp <= 0) {
-      this.mode = 'gameover';
-      this.endReason = 'defeat';
-      this.endBeatTimer = 0.5;
-      this.captureGameOverRun();
-      this.syncMusicState();
-      this.audio.sfxGameOver();
-      this.syncBodyState();
+      this.hitstopTimer = 0.14;
+      this.beginDefeatSequence(true);
+      return;
     }
 
     this.emitHud();
@@ -3306,13 +3517,23 @@ export class EmberCryptEngine {
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
+      if (e.spawnAnimTimer && e.spawnAnimTimer > 0) {
+        e.spawnAnimTimer = Math.max(0, e.spawnAnimTimer - dt);
+        continue;
+      }
       if (e.dyingTimer > 0) {
         e.dyingTimer -= dt;
         e.x += e.knockX * dt;
         e.y += e.knockY * dt;
         e.knockX *= Math.pow(0.004, dt);
         e.knockY *= Math.pow(0.004, dt);
+        if (e.kind === 'boss' && Math.random() < dt * 26) {
+          this.spawnBurst(e.x + (Math.random() - 0.5) * 16, e.y + (Math.random() - 0.5) * 14, 2, PALETTE_HEX.ember, 36);
+        }
         if (e.dyingTimer <= 0) {
+          if (e.kind === 'boss') {
+            this.spawnBurst(e.x, e.y, 26, PALETTE_HEX.gold, 80, 2);
+          }
           this.enemies.splice(i, 1);
         }
         continue;
@@ -3965,6 +4186,15 @@ export class EmberCryptEngine {
       this.bolts[i].life -= dt;
       if (this.bolts[i].life <= 0) this.bolts.splice(i, 1);
     }
+    for (let i = this.propBreakAnims.length - 1; i >= 0; i--) {
+      this.propBreakAnims[i].timer -= dt;
+      if (this.propBreakAnims[i].timer <= 0) this.propBreakAnims.splice(i, 1);
+    }
+    for (const [id, timer] of this.coopBossSpawnTimers) {
+      const next = timer - dt;
+      if (next <= 0) this.coopBossSpawnTimers.delete(id);
+      else this.coopBossSpawnTimers.set(id, next);
+    }
     for (const prop of this.props) {
       if (prop.flashTimer > 0) prop.flashTimer = Math.max(0, prop.flashTimer - dt);
     }
@@ -4023,12 +4253,16 @@ export class EmberCryptEngine {
     if (this.mode === 'gameover') {
       this.gameOverScene.render(ctx, this.elapsedTime, this.prefersReducedMotion());
       ctx.restore();
+      this.drawGameOverReveal(ctx);
       return;
     }
 
     if (this.isCoop && this.netSnapshot) {
       this.renderCoop(ctx, this.netSnapshot);
       ctx.restore();
+      if (this.defeatActive) {
+        this.drawDefeatOverlay(ctx, GAME_W / 2, GAME_H / 2);
+      }
       return;
     }
 
@@ -4118,7 +4352,8 @@ export class EmberCryptEngine {
         const frame = Math.floor(this.elapsedTime * 7 + pk.phase) % 2;
         ctx.drawImage(this.sprites.xpGem[frame], sx, sy);
       } else {
-        ctx.drawImage(this.sprites.heart, sx, sy);
+        const frame = Math.floor(this.elapsedTime * 4 + pk.phase) % 2;
+        ctx.drawImage(this.sprites.heartFrames[frame], sx, sy);
       }
     }
 
@@ -4127,8 +4362,13 @@ export class EmberCryptEngine {
       const alpha = (ai.life / ai.maxLife) * 0.45;
       ctx.save();
       ctx.globalAlpha = alpha;
-      const sprite = this.getHeroIdleSprite(ai.facing);
-      ctx.drawImage(sprite.flash, Math.round(ai.x - 8), Math.round(ai.y - 10));
+      const sprite = this.getHeroDashSprite(ai.facing);
+      const pad = sprite.height > 16 ? (sprite.height - 16) / 2 : 0;
+      ctx.drawImage(
+        sprite.flash,
+        Math.round(ai.x - sprite.width / 2),
+        Math.round(ai.y + 5 - sprite.height + pad)
+      );
       ctx.restore();
     }
 
@@ -4226,6 +4466,13 @@ export class EmberCryptEngine {
                 : this.sprites.pot;
           ctx.drawImage(prop.flashTimer > 0 ? v.flash : v.canvas, prop.x - 1, prop.y - 2);
         },
+      });
+    }
+
+    for (const pb of this.propBreakAnims) {
+      drawList.push({
+        y: pb.y + 12,
+        draw: () => this.drawPropBreakAnim(ctx, pb),
       });
     }
 
@@ -4327,6 +4574,82 @@ export class EmberCryptEngine {
     }
 
     ctx.restore();
+
+    if (this.defeatActive) {
+      this.drawDefeatOverlay(ctx, this.px, this.py);
+    }
+  }
+
+  private drawDefeatOverlay(
+    ctx: CanvasRenderingContext2D,
+    focusX: number,
+    focusY: number
+  ): void {
+    const p = this.getDefeatProgress();
+    if (p <= 0) return;
+
+    const reduced = this.prefersReducedMotion();
+    if (reduced) {
+      const fadeAlpha = Math.min(1, p * 1.15);
+      ctx.fillStyle = `rgba(201, 42, 62, ${(Math.sin(p * Math.PI) * 0.16).toFixed(3)})`;
+      ctx.fillRect(0, 0, GAME_W, GAME_H);
+      ctx.fillStyle = `rgba(13, 8, 20, ${fadeAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, GAME_W, GAME_H);
+      return;
+    }
+
+    // 1. Subtle overall dim so the fallen hero and red vignette stand out
+    const dimT = Math.min(1, Math.max(0, (p - 0.14) / 0.55));
+    const dimAlpha = dimT * 0.42;
+    if (dimAlpha > 0.01) {
+      ctx.fillStyle = `rgba(13, 8, 20, ${dimAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, GAME_W, GAME_H);
+    }
+
+    // 2. Closing crimson radial vignette focused on the hero (or center in co-op)
+    const vigT = Math.min(1, Math.max(0, (p - 0.04) / 0.62));
+    if (vigT > 0.01) {
+      const innerR = Math.round(78 - vigT * 42);
+      const outerR = Math.round(195 - vigT * 30);
+      const grad = ctx.createRadialGradient(
+        Math.round(focusX),
+        Math.round(focusY),
+        Math.max(12, innerR),
+        Math.round(focusX),
+        Math.round(focusY),
+        Math.max(80, outerR)
+      );
+      grad.addColorStop(0, 'rgba(201, 42, 62, 0)');
+      grad.addColorStop(0.55, `rgba(150, 22, 42, ${(vigT * 0.36).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(92, 12, 26, ${(vigT * 0.78).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, GAME_W, GAME_H);
+
+      // Stepped pixel border frame for crisp retro edge emphasis
+      const borderAlpha = vigT * 0.55;
+      ctx.fillStyle = `rgba(201, 42, 62, ${borderAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, GAME_W, 4);
+      ctx.fillRect(0, GAME_H - 4, GAME_W, 4);
+      ctx.fillRect(0, 0, 4, GAME_H);
+      ctx.fillRect(GAME_W - 4, 0, 4, GAME_H);
+    }
+
+    // 3. Smooth fade to full ink black before handing off to Game Over scene
+    const fadeT = Math.min(1, Math.max(0, (p - 0.56) / 0.42));
+    if (fadeT > 0.005) {
+      const eased = fadeT * fadeT * (3 - 2 * fadeT);
+      ctx.fillStyle = `rgba(13, 8, 20, ${eased.toFixed(3)})`;
+      ctx.fillRect(0, 0, GAME_W, GAME_H);
+    }
+  }
+
+  private drawGameOverReveal(ctx: CanvasRenderingContext2D): void {
+    if (this.gameOverRevealTimer <= 0) return;
+    const dur = this.prefersReducedMotion() ? 0.25 : GAMEOVER_REVEAL_SECONDS;
+    const t = Math.max(0, Math.min(1, this.gameOverRevealTimer / dur));
+    const eased = t * t;
+    ctx.fillStyle = `rgba(13, 8, 20, ${eased.toFixed(3)})`;
+    ctx.fillRect(0, 0, GAME_W, GAME_H);
   }
 
   private drawShiftBlockFloor(
@@ -4567,43 +4890,147 @@ export class EmberCryptEngine {
     }
   }
 
+  private getHeroDashSprite(
+    facing: 'down' | 'up' | 'left' | 'right',
+    classId: ClassId = this.selectedClass,
+    slot = 0
+  ): SpriteVariant {
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot);
+    if (facing === 'up') return heroSet.dashUp;
+    if (facing === 'left') return heroSet.dashSideFlip;
+    if (facing === 'right') return heroSet.dashSide;
+    return heroSet.dashDown;
+  }
+
+  private getHeroHurtSprite(
+    facing: 'down' | 'up' | 'left' | 'right',
+    classId: ClassId = this.selectedClass,
+    slot = 0
+  ): SpriteVariant {
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot);
+    if (facing === 'up') return heroSet.hurtUp;
+    if (facing === 'left') return heroSet.hurtSideFlip;
+    if (facing === 'right') return heroSet.hurtSide;
+    return heroSet.hurtDown;
+  }
+
+  private drawPropBreakAnim(ctx: CanvasRenderingContext2D, pb: PropBreakAnim): void {
+    const progress = 1 - Math.max(0, pb.timer / pb.duration);
+    const frame = progress < 0.45 ? 0 : 1;
+    const frames = pb.kind === 'crate' ? this.sprites.crateShatter : this.sprites.potShatter;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - progress * 0.9);
+    ctx.drawImage(frames[frame].canvas, Math.round(pb.x - 1), Math.round(pb.y - 2));
+    ctx.restore();
+  }
+
   private drawBossSprite(
     ctx: CanvasRenderingContext2D,
     bossKind: BossKind | undefined,
     state: 'idle' | 'telegraph' | 'attack' | 'recover',
     flash: boolean,
     x: number,
-    y: number
+    y: number,
+    dyingProgress = -1,
+    spawnTimer = 0
   ): void {
     const bk: BossKind = bossKind ?? 'crypt_knight';
-    const casting = state === 'telegraph' || state === 'recover';
     const frame = Math.floor(this.elapsedTime * 4.5) % 2;
+
+    if (spawnTimer > 0) {
+      const sp = 1 - Math.min(1, spawnTimer / 0.65);
+      const beamColor = bk === 'bone_lich' ? PALETTE_HEX.cyan : bk === 'magma_golem' ? PALETTE_HEX.ember : PALETTE_HEX.gold;
+      const bw = Math.max(4, Math.round((1 - sp) * 24));
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.15, (1 - sp) * 0.65);
+      ctx.fillStyle = beamColor;
+      ctx.fillRect(Math.round(x - bw / 2), Math.round(y - 64), bw, 76);
+      ctx.restore();
+
+      const dropY = Math.round((1 - sp * sp) * -28);
+      const scale = 0.6 + sp * 0.4;
+      const v =
+        bk === 'magma_golem'
+          ? this.sprites.magmaGolem[0]
+          : bk === 'bone_lich'
+            ? this.sprites.boneLich[0]
+            : this.sprites.boss[0];
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, 0.35 + sp * 0.65);
+      const dw = Math.round(24 * scale);
+      const dh = Math.round(24 * scale);
+      ctx.drawImage(sp < 0.35 ? v.flash : v.canvas, Math.round(x - dw / 2), Math.round(y + 10 - dh + dropY), dw, dh);
+      ctx.restore();
+      return;
+    }
+
+    if (dyingProgress >= 0) {
+      const shakeX = Math.round(Math.sin(this.elapsedTime * 55) * (1.8 * (1 - dyingProgress * 0.5)));
+      const v =
+        bk === 'magma_golem'
+          ? this.sprites.magmaGolemDefeat
+          : bk === 'bone_lich'
+            ? this.sprites.boneLichDefeat
+            : this.sprites.bossDefeat;
+      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(x - 12 + shakeX), Math.round(y - 14));
+      return;
+    }
+
     const v =
       bk === 'magma_golem'
-        ? casting ? this.sprites.magmaGolemCast : this.sprites.magmaGolem[frame]
+        ? state === 'telegraph'
+          ? this.sprites.magmaGolemWindup
+          : state === 'attack'
+            ? this.sprites.magmaGolemCast
+            : this.sprites.magmaGolem[frame]
         : bk === 'bone_lich'
-          ? casting ? this.sprites.boneLichCast : this.sprites.boneLich[frame]
-          : casting ? this.sprites.bossSlam : this.sprites.boss[frame];
-    ctx.drawImage(flash ? v.flash : v.canvas, Math.round(x - 12), Math.round(y - 14));
+          ? state === 'telegraph'
+            ? this.sprites.boneLichWindup
+            : state === 'attack'
+              ? this.sprites.boneLichCast
+              : this.sprites.boneLich[frame]
+          : state === 'telegraph'
+            ? this.sprites.bossWindup
+            : state === 'attack'
+              ? this.sprites.bossSlam
+              : this.sprites.boss[frame];
+
+    const recoverDrop = state === 'recover' ? 1 : 0;
+    ctx.drawImage(flash ? v.flash : v.canvas, Math.round(x - 12), Math.round(y - 14 + recoverDrop));
   }
 
   private drawHero(ctx: CanvasRenderingContext2D): void {
     // Flicker gently during i-frames
-    if (this.invulnTimer > 0 && this.dashTimer <= 0 && Math.floor(this.elapsedTime * 22) % 2 === 0) {
+    if (
+      this.heroDeathTimer <= 0 &&
+      this.invulnTimer > 0 &&
+      this.dashTimer <= 0 &&
+      Math.floor(this.elapsedTime * 22) % 2 === 0
+    ) {
       ctx.globalAlpha = 0.45;
     }
 
     // Contact shadow
     ctx.fillStyle = 'rgba(13, 8, 20, 0.55)';
-    ctx.fillRect(Math.round(this.px - 5), Math.round(this.py + 3), 10, 3);
+    ctx.fillRect(
+      Math.round(this.px - (this.heroDeathTimer > 0 ? 7 : 5)),
+      Math.round(this.py + 3),
+      this.heroDeathTimer > 0 ? 14 : 10,
+      3
+    );
 
     const moving =
       this.mode === 'playing' &&
+      this.heroDeathTimer <= 0 &&
       (Math.abs(this.getInputVector().x) > 0.05 || Math.abs(this.getInputVector().y) > 0.05);
 
     const heroSet = getHeroSpritesForClassAndSlot(this.selectedClass, 0);
     let variant: SpriteVariant;
-    if (this.attackAnimTimer > 0) {
+    if (this.heroDeathTimer > 0) {
+      variant = heroSet.downed;
+    } else if (this.dashTimer > 0) {
+      variant = this.getHeroDashSprite(this.facing);
+    } else if (this.attackAnimTimer > 0) {
       const progress = 1 - this.attackAnimTimer / Math.max(0.01, this.attackAnimDuration);
       const af =
         this.attackAnimHand !== undefined
@@ -4615,7 +5042,9 @@ export class EmberCryptEngine {
       else if (this.facing === 'left') variant = heroSet.attackSideFlip[af];
       else if (this.facing === 'right') variant = heroSet.attackSide[af];
       else variant = heroSet.attackDown[af];
-    } else if (moving && this.dashTimer <= 0) {
+    } else if (this.pFlashTimer > 0.06) {
+      variant = this.getHeroHurtSprite(this.facing);
+    } else if (moving) {
       const wf = Math.floor(this.walkDist / 4.2) % 4;
       if (this.facing === 'up') variant = heroSet.up[wf];
       else if (this.facing === 'left') variant = heroSet.sideFlip[wf];
@@ -4625,16 +5054,21 @@ export class EmberCryptEngine {
       variant = this.getHeroIdleSprite(this.facing);
     }
 
-    const img = this.pFlashTimer > 0 ? variant.flash : variant.canvas;
+    const img = this.pFlashTimer > 0 && this.heroDeathTimer <= 0 ? variant.flash : variant.canvas;
     const pad = variant.height > 16 ? (variant.height - 16) / 2 : 0;
     const dw = Math.round(variant.width * this.squashX);
     const dh = Math.round(variant.height * this.squashY);
     const dPad = Math.round(pad * this.squashY);
+    const deathDrop = this.defeatActive
+      ? Math.round(Math.min(1, this.defeatElapsed / 0.45) * 2)
+      : this.heroDeathTimer > 0
+        ? Math.round((1 - this.heroDeathTimer / 0.55) * 2)
+        : 0;
 
     ctx.drawImage(
       img,
       Math.round(this.px - dw / 2),
-      Math.round(this.py + 5 - dh + dPad),
+      Math.round(this.py + 5 - dh + dPad + deathDrop),
       dw,
       dh
     );
@@ -4716,53 +5150,81 @@ export class EmberCryptEngine {
   }
 
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity): void {
-    if (e.dyingTimer > 0) {
-      ctx.globalAlpha = Math.max(0, e.dyingTimer / 0.24);
+    const dyingDuration = e.kind === 'boss' ? 0.72 : 0.28;
+    const dyingProgress =
+      e.dyingTimer > 0 ? Math.max(0, Math.min(1, 1 - e.dyingTimer / dyingDuration)) : -1;
+    if (dyingProgress >= 0) {
+      ctx.globalAlpha = Math.max(0, 1 - dyingProgress * 0.92);
     }
 
     const flash = e.flashTimer > 0 || (e.state === 'telegraph' && Math.floor(this.elapsedTime * 18) % 2 === 0);
 
-    if (e.isElite || e.isChampion) {
+    if ((e.isElite || e.isChampion) && dyingProgress < 0) {
       this.drawEliteAura(ctx, e.x, e.y, Boolean(e.isChampion));
     }
 
     if (e.kind === 'slime') {
-      const f = Math.sin(e.hopPhase) > 0.15 ? 0 : 1;
-      const hop = Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
+      const distP = Math.hypot(this.px - e.x, this.py - e.y);
+      const lunging = dyingProgress < 0 && Math.sin(e.hopPhase) > 0.65 && distP < 56;
+      const hop = dyingProgress >= 0 ? 0 : Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
       ctx.fillStyle = 'rgba(13, 8, 20, 0.45)';
       ctx.fillRect(Math.round(e.x - 5), Math.round(e.y + 3), 10, 3);
-      const v = this.sprites.slime[f];
+      const v =
+        dyingProgress >= 0
+          ? this.sprites.slimeDeath[dyingProgress < 0.5 ? 0 : 1]
+          : lunging
+            ? this.sprites.slimeLunge
+            : this.sprites.slime[Math.sin(e.hopPhase) > 0.15 ? 0 : 1];
       ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 8), Math.round(e.y - 10 - hop));
     } else if (e.kind === 'miniSlime') {
-      const f = Math.sin(e.hopPhase) > 0.1 ? 0 : 1;
-      const hop = Math.round(Math.max(0, Math.sin(e.hopPhase)) * 2);
+      const distP = Math.hypot(this.px - e.x, this.py - e.y);
+      const lunging = dyingProgress < 0 && Math.sin(e.hopPhase) > 0.65 && distP < 44;
+      const hop = dyingProgress >= 0 ? 0 : Math.round(Math.max(0, Math.sin(e.hopPhase)) * 2);
       ctx.fillStyle = 'rgba(13, 8, 20, 0.4)';
       ctx.fillRect(Math.round(e.x - 3), Math.round(e.y + 2), 6, 2);
-      const v = this.sprites.miniSlime[f];
+      const v =
+        dyingProgress >= 0
+          ? this.sprites.miniSlimeDeath[dyingProgress < 0.5 ? 0 : 1]
+          : lunging
+            ? this.sprites.miniSlimeLunge
+            : this.sprites.miniSlime[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
       ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 4), Math.round(e.y - 5 - hop));
     } else if (e.kind === 'skeleton') {
       ctx.fillStyle = 'rgba(13, 8, 20, 0.48)';
       ctx.fillRect(Math.round(e.x - 5), Math.round(e.y + 4), 10, 3);
       const v =
-        e.state === 'telegraph'
-          ? this.sprites.skeletonDraw
-          : this.sprites.skeleton[Math.floor(this.elapsedTime * 6 + e.id) % 2];
+        dyingProgress >= 0
+          ? this.sprites.skeletonDeath[dyingProgress < 0.5 ? 0 : 1]
+          : e.state === 'telegraph'
+            ? this.sprites.skeletonDraw
+            : e.state === 'recover'
+              ? this.sprites.skeletonRelease
+              : this.sprites.skeleton[Math.floor(this.elapsedTime * 6 + e.id) % 2];
       ctx.save();
       ctx.translate(Math.round(e.x), Math.round(e.y - 3));
       if (e.facingLeft) ctx.scale(-1, 1);
       ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
       ctx.restore();
     } else if (e.kind === 'bat') {
-      const hover = Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2);
-      const f = Math.floor(this.elapsedTime * 12 + e.id) % 2;
+      const hover = dyingProgress >= 0 ? Math.round(dyingProgress * 6) : Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2);
+      const attacking = e.state === 'telegraph' || e.state === 'attack';
       ctx.fillStyle = 'rgba(13, 8, 20, 0.35)';
       ctx.fillRect(Math.round(e.x - 4), Math.round(e.y + 5), 8, 2);
-      const v = this.sprites.bat[f];
-      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 8), Math.round(e.y - 9 + hover));
+      const v =
+        dyingProgress >= 0
+          ? this.sprites.batDeath
+          : attacking
+            ? this.sprites.batAttack
+            : this.sprites.bat[Math.floor(this.elapsedTime * 12 + e.id) % 2];
+      ctx.save();
+      ctx.translate(Math.round(e.x), Math.round(e.y - 1 + hover));
+      if (dyingProgress >= 0) ctx.rotate(dyingProgress * 1.4);
+      ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
+      ctx.restore();
     } else if (e.kind === 'boss') {
       ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
       ctx.fillRect(Math.round(e.x - 9), Math.round(e.y + 7), 18, 4);
-      this.drawBossSprite(ctx, e.bossKind, e.state, flash, e.x, e.y);
+      this.drawBossSprite(ctx, e.bossKind, e.state, flash, e.x, e.y, dyingProgress, e.spawnAnimTimer ?? 0);
     }
 
     if ((e.isElite || e.isChampion) && e.kind !== 'boss' && e.dyingTimer <= 0) {
@@ -4846,7 +5308,11 @@ export class EmberCryptEngine {
   private updateCoopClient(dt: number): void {
     // Send player input at ~30Hz or immediately on slash/dash
     this.netSendTimer -= dt;
-    if (this.mode === 'playing' && (this.netSendTimer <= 0 || this.netSlashQueued || this.netDashQueued)) {
+    if (
+      this.mode === 'playing' &&
+      !this.defeatActive &&
+      (this.netSendTimer <= 0 || this.netSlashQueued || this.netDashQueued)
+    ) {
       this.netSendTimer = 0.033;
       const input = this.getInputVector();
       this.sendWs({
@@ -4890,12 +5356,27 @@ export class EmberCryptEngine {
         if (!interp) {
           interp = { x: e.x, y: e.y };
           this.interpEnemies.set(e.id, interp);
+          if (e.kind === 'boss' && !e.dying) {
+            this.coopBossSpawnTimers.set(e.id, 0.65);
+          }
+        }
+        if (e.dying) {
+          this.coopEnemyDeathTimers.set(
+            e.id,
+            (this.coopEnemyDeathTimers.get(e.id) ?? 0) + dt
+          );
+        } else {
+          this.coopEnemyDeathTimers.delete(e.id);
         }
         interp.x += (e.x - interp.x) * alpha;
         interp.y += (e.y - interp.y) * alpha;
       }
       for (const id of this.interpEnemies.keys()) {
-        if (!seenEnemies.has(id)) this.interpEnemies.delete(id);
+        if (!seenEnemies.has(id)) {
+          this.interpEnemies.delete(id);
+          this.coopBossSpawnTimers.delete(id);
+          this.coopEnemyDeathTimers.delete(id);
+        }
       }
     }
 
@@ -5040,7 +5521,8 @@ export class EmberCryptEngine {
       } else if (pk.kind === 'xp') {
         ctx.drawImage(this.sprites.xpGem[Math.floor(this.elapsedTime * 7 + pk.phase) % 2], sx, sy);
       } else {
-        ctx.drawImage(this.sprites.heart, sx, sy);
+        const frame = Math.floor(this.elapsedTime * 4 + pk.phase) % 2;
+        ctx.drawImage(this.sprites.heartFrames[frame], sx, sy);
       }
     }
 
@@ -5048,12 +5530,17 @@ export class EmberCryptEngine {
     for (const ai of this.afterimages) {
       ctx.save();
       ctx.globalAlpha = (ai.life / ai.maxLife) * 0.4;
-      const sprite = this.getHeroIdleSprite(
+      const sprite = this.getHeroDashSprite(
         ai.facing,
         ai.classId ?? this.selectedClass,
         ai.slot ?? 0
       );
-      ctx.drawImage(sprite.flash, Math.round(ai.x - 8), Math.round(ai.y - 10));
+      const pad = sprite.height > 16 ? (sprite.height - 16) / 2 : 0;
+      ctx.drawImage(
+        sprite.flash,
+        Math.round(ai.x - sprite.width / 2),
+        Math.round(ai.y + 5 - sprite.height + pad)
+      );
       ctx.restore();
     }
 
@@ -5093,40 +5580,81 @@ export class EmberCryptEngine {
       });
     }
 
+    for (const pb of this.propBreakAnims) {
+      drawList.push({
+        y: pb.y + 12,
+        draw: () => this.drawPropBreakAnim(ctx, pb),
+      });
+    }
+
     for (const e of snap.enemies) {
       const interp = this.interpEnemies.get(e.id) ?? { x: e.x, y: e.y };
       drawList.push({
         y: interp.y + (e.kind === 'boss' ? 8 : 4),
         draw: () => {
-          if (e.dying) ctx.globalAlpha = 0.5;
+          const dyingDur = e.kind === 'boss' ? 0.65 : 0.26;
+          const dyingProgress = e.dying
+            ? Math.min(1, (this.coopEnemyDeathTimers.get(e.id) ?? 0.08) / dyingDur)
+            : -1;
+          if (dyingProgress >= 0) {
+            ctx.globalAlpha = Math.max(0.15, 1 - dyingProgress * 0.8);
+          }
           const flash = e.flash || (e.state === 'telegraph' && Math.floor(this.elapsedTime * 18) % 2 === 0);
-          if (e.isElite || e.isChampion) {
+          if ((e.isElite || e.isChampion) && !e.dying) {
             this.drawEliteAura(ctx, interp.x, interp.y, Boolean(e.isChampion));
           }
           if (e.kind === 'slime') {
-            const v = this.sprites.slime[Math.sin(e.hopPhase) > 0.15 ? 0 : 1];
-            const hop = Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
+            const lunging = !e.dying && Math.sin(e.hopPhase) > 0.65;
+            const v =
+              dyingProgress >= 0
+                ? this.sprites.slimeDeath[dyingProgress < 0.5 ? 0 : 1]
+                : lunging
+                  ? this.sprites.slimeLunge
+                  : this.sprites.slime[Math.sin(e.hopPhase) > 0.15 ? 0 : 1];
+            const hop = e.dying ? 0 : Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
             ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 8), Math.round(interp.y - 10 - hop));
           } else if (e.kind === 'miniSlime') {
-            const v = this.sprites.miniSlime[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
+            const lunging = !e.dying && Math.sin(e.hopPhase) > 0.65;
+            const v =
+              dyingProgress >= 0
+                ? this.sprites.miniSlimeDeath[dyingProgress < 0.5 ? 0 : 1]
+                : lunging
+                  ? this.sprites.miniSlimeLunge
+                  : this.sprites.miniSlime[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
             ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 4), Math.round(interp.y - 5));
           } else if (e.kind === 'skeleton') {
-            const v = e.state === 'telegraph'
-              ? this.sprites.skeletonDraw
-              : this.sprites.skeleton[Math.floor(this.elapsedTime * 6 + e.id) % 2];
+            const v =
+              dyingProgress >= 0
+                ? this.sprites.skeletonDeath[dyingProgress < 0.5 ? 0 : 1]
+                : e.state === 'telegraph'
+                  ? this.sprites.skeletonDraw
+                  : e.state === 'recover'
+                    ? this.sprites.skeletonRelease
+                    : this.sprites.skeleton[Math.floor(this.elapsedTime * 6 + e.id) % 2];
             ctx.save();
             ctx.translate(Math.round(interp.x), Math.round(interp.y - 3));
             if (e.facingLeft) ctx.scale(-1, 1);
             ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
             ctx.restore();
           } else if (e.kind === 'bat') {
-            const hover = Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2);
-            const v = this.sprites.bat[Math.floor(this.elapsedTime * 12 + e.id) % 2];
-            ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 8), Math.round(interp.y - 9 + hover));
+            const hover = dyingProgress >= 0 ? Math.round(dyingProgress * 6) : Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2);
+            const attacking = e.state === 'telegraph' || e.state === 'attack';
+            const v =
+              dyingProgress >= 0
+                ? this.sprites.batDeath
+                : attacking
+                  ? this.sprites.batAttack
+                  : this.sprites.bat[Math.floor(this.elapsedTime * 12 + e.id) % 2];
+            ctx.save();
+            ctx.translate(Math.round(interp.x), Math.round(interp.y - 1 + hover));
+            if (dyingProgress >= 0) ctx.rotate(dyingProgress * 1.4);
+            ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
+            ctx.restore();
           } else {
             ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
             ctx.fillRect(Math.round(interp.x - 9), Math.round(interp.y + 7), 18, 4);
-            this.drawBossSprite(ctx, e.bossKind, e.state, flash, interp.x, interp.y);
+            const spawnT = this.coopBossSpawnTimers.get(e.id) ?? 0;
+            this.drawBossSprite(ctx, e.bossKind, e.state, flash, interp.x, interp.y, dyingProgress, spawnT);
           }
           if ((e.isElite || e.isChampion) && e.kind !== 'boss' && !e.dying) {
             this.drawEliteCrown(ctx, interp.x, interp.y, Boolean(e.isChampion));
@@ -5145,7 +5673,11 @@ export class EmberCryptEngine {
           const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
           const atkAnim = !p.downed ? this.coopAttackAnims.get(p.id) : undefined;
           let variant: SpriteVariant;
-          if (atkAnim) {
+          if (p.downed) {
+            variant = heroSet.downed;
+          } else if (p.dashing) {
+            variant = this.getHeroDashSprite(p.facing, p.classId ?? 'knight', p.slot);
+          } else if (atkAnim) {
             const progress = 1 - atkAnim.timer / Math.max(0.01, atkAnim.duration);
             const af =
               atkAnim.hand !== undefined ? atkAnim.hand % 2 : progress < 0.52 ? 0 : 1;
@@ -5157,7 +5689,9 @@ export class EmberCryptEngine {
                   : p.facing === 'right'
                     ? heroSet.attackSide[af]
                     : heroSet.attackDown[af];
-          } else if (p.moving && !p.downed && !p.dashing) {
+          } else if (p.flash) {
+            variant = this.getHeroHurtSprite(p.facing, p.classId ?? 'knight', p.slot);
+          } else if (p.moving) {
             const wf = Math.floor(interp.walkDist / 4.2) % 4;
             variant =
               p.facing === 'up' ? heroSet.up[wf]
@@ -5173,19 +5707,25 @@ export class EmberCryptEngine {
           }
 
           ctx.fillStyle = 'rgba(13, 8, 20, 0.52)';
-          ctx.fillRect(Math.round(interp.x - 5), Math.round(interp.y + 3), 10, 3);
+          ctx.fillRect(
+            Math.round(interp.x - (p.downed ? 7 : 5)),
+            Math.round(interp.y + 3),
+            p.downed ? 14 : 10,
+            3
+          );
 
           if (p.downed) {
-            ctx.globalAlpha = Math.floor(this.elapsedTime * 6) % 2 === 0 ? 0.35 : 0.65;
+            ctx.globalAlpha = Math.floor(this.elapsedTime * 5) % 2 === 0 ? 0.55 : 0.85;
           } else if (p.invuln && !p.dashing && Math.floor(this.elapsedTime * 22) % 2 === 0) {
             ctx.globalAlpha = 0.45;
           }
 
           const pad = variant.height > 16 ? (variant.height - 16) / 2 : 0;
+          const downedBob = p.downed ? Math.round(Math.sin(this.elapsedTime * 4) * 0.6) : 0;
           ctx.drawImage(
-            p.flash ? variant.flash : variant.canvas,
+            p.flash && !p.downed ? variant.flash : variant.canvas,
             Math.round(interp.x - variant.width / 2),
-            Math.round(interp.y + 5 - variant.height + pad)
+            Math.round(interp.y + 5 - variant.height + pad + downedBob)
           );
           ctx.globalAlpha = 1;
 
@@ -5300,6 +5840,9 @@ export class EmberCryptEngine {
         selectedUpgradeIndex: this.selectedUpgradeIndex,
         activeUpgrades: snap.activeUpgrades,
         endReason: this.endReason,
+        defeating: this.defeatActive,
+        defeatProgress: this.getDefeatProgress(),
+        defeatSkipReady: this.isDefeatSkipReady(),
         isCoop: true,
         coopStatus: this.coopStatus,
         coopError: this.coopError,
@@ -5371,6 +5914,9 @@ export class EmberCryptEngine {
       activeUpgrades: this.stats.upgrades,
       endReason: this.endReason,
       startingRun: this.mode === 'title' && this.wipeActive && this.wipeKind === 'solo_start',
+      defeating: this.defeatActive,
+      defeatProgress: this.getDefeatProgress(),
+      defeatSkipReady: this.isDefeatSkipReady(),
       isCoop: this.isCoop,
       coopStatus: this.coopStatus,
       coopError: this.coopError,

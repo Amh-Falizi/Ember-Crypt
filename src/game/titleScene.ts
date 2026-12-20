@@ -167,14 +167,49 @@ export class TitleSceneRenderer {
     ctx.fillStyle = PALETTE_HEX.stoneLight;
     ctx.fillRect(facadeLeft - 2, facadeTop, facadeW + 4, 1);
 
-    // Ornamental keystone crest at peak of gable
+    // Ornamental keystone crest at peak of gable (sword cross)
+    ctx.fillStyle = PALETTE_HEX.ink;
+    ctx.fillRect(149, 25, 22, 16);
     ctx.fillStyle = PALETTE_HEX.stoneSlate;
     ctx.fillRect(150, 26, 20, 14);
     ctx.fillStyle = PALETTE_HEX.stoneLight;
-    ctx.fillRect(151, 27, 18, 2);
-    ctx.fillStyle = PALETTE_HEX.gold;
-    ctx.fillRect(159, 30, 2, 7);
-    ctx.fillRect(157, 32, 6, 2);
+    ctx.fillRect(151, 26, 18, 1);
+    ctx.fillStyle = PALETTE_HEX.cryptDark;
+    ctx.fillRect(152, 27, 16, 12);
+
+    const crestColors: Record<string, string> = {
+      k: PALETTE_HEX.ink,
+      b: PALETTE_HEX.woodDark,
+      n: PALETTE_HEX.wood,
+      r: PALETTE_HEX.crimson,
+      y: PALETTE_HEX.gold,
+      w: PALETTE_HEX.bone,
+      a: PALETTE_HEX.steel,
+      l: PALETTE_HEX.stoneLight,
+    };
+    const crestArt: readonly string[] = [
+      '.....yy.....',
+      '....nyyn....',
+      '.....nb.....',
+      '.y...nb...y.',
+      '.yyyyrryyyy.',
+      '...nnwann...',
+      '....kwak....',
+      '....kwak....',
+      '....kwak....',
+      '....klak....',
+      '.....wa.....',
+    ];
+    for (let cy = 0; cy < crestArt.length; cy++) {
+      const row = crestArt[cy];
+      for (let cx = 0; cx < row.length; cx++) {
+        const ch = row[cx];
+        const col = crestColors[ch];
+        if (!col) continue;
+        ctx.fillStyle = col;
+        ctx.fillRect(154 + cx, 28 + cy, 1, 1);
+      }
+    }
 
     // 5. Recessed stone archway ring around dark portal
     const halfInner = ARCH_INNER_W / 2;
@@ -534,6 +569,20 @@ export class TitleSceneRenderer {
     ctx.fillRect(ARCH_CX - 28, 140, 56, 5);
     ctx.fillStyle = `rgba(232, 106, 36, ${(0.06 + intensity * 0.08).toFixed(2)})`;
     ctx.fillRect(ARCH_CX - 36, 145, 72, 5);
+
+    // Subtle firelight glint on the sword-cross keystone crest
+    ctx.fillStyle = `rgba(232, 106, 36, ${(0.04 + intensity * 0.08).toFixed(2)})`;
+    ctx.fillRect(153, 28, 14, 10);
+    if (!reducedMotion && intensity > 0.65) {
+      ctx.fillStyle = PALETTE_HEX.ember;
+      ctx.fillRect(159, 32, 2, 1);
+    }
+    if (!reducedMotion && intensity > 0.78) {
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(159, 28, 1, 1);
+      ctx.fillStyle = PALETTE_HEX.bone;
+      ctx.fillRect(159, 35, 1, 1);
+    }
 
     // Subtle drifting horizon mist behind the foreground landing
     for (const m of this.mist) {

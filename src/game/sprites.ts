@@ -18,16 +18,30 @@ export interface SpriteBank {
   heroSideIdle: SpriteVariant[];
   heroSideIdleFlip: SpriteVariant[];
   slime: SpriteVariant[];
+  slimeLunge: SpriteVariant;
+  slimeDeath: SpriteVariant[];
   miniSlime: SpriteVariant[];
+  miniSlimeLunge: SpriteVariant;
+  miniSlimeDeath: SpriteVariant[];
   skeleton: SpriteVariant[];
   skeletonDraw: SpriteVariant;
+  skeletonRelease: SpriteVariant;
+  skeletonDeath: SpriteVariant[];
   bat: SpriteVariant[];
+  batAttack: SpriteVariant;
+  batDeath: SpriteVariant;
   boss: SpriteVariant[];
+  bossWindup: SpriteVariant;
   bossSlam: SpriteVariant;
+  bossDefeat: SpriteVariant;
   magmaGolem: SpriteVariant[];
+  magmaGolemWindup: SpriteVariant;
   magmaGolemCast: SpriteVariant;
+  magmaGolemDefeat: SpriteVariant;
   boneLich: SpriteVariant[];
+  boneLichWindup: SpriteVariant;
   boneLichCast: SpriteVariant;
+  boneLichDefeat: SpriteVariant;
   floors: HTMLCanvasElement[];
   wallTop: HTMLCanvasElement;
   wallFront: HTMLCanvasElement;
@@ -35,8 +49,10 @@ export interface SpriteBank {
   pillar: HTMLCanvasElement;
   crate: SpriteVariant;
   crateCracked: SpriteVariant;
+  crateShatter: SpriteVariant[];
   pot: SpriteVariant;
   potCracked: SpriteVariant;
+  potShatter: SpriteVariant[];
   torch: HTMLCanvasElement[];
   spikeOff: HTMLCanvasElement;
   spikeWarn: HTMLCanvasElement;
@@ -44,6 +60,7 @@ export interface SpriteBank {
   lavaWarn: HTMLCanvasElement[];
   lava: HTMLCanvasElement[];
   heart: HTMLCanvasElement;
+  heartFrames: HTMLCanvasElement[];
   coin: HTMLCanvasElement[];
   xpGem: HTMLCanvasElement[];
   arrow: HTMLCanvasElement;
@@ -371,6 +388,63 @@ const SLIME_1 = [
   '................',
 ];
 
+const SLIME_LUNGE = [
+  '................',
+  '......kkkk......',
+  '.....kmmmmk.....',
+  '....kmwmmmmk....',
+  '...kmwmwmmmmk...',
+  '...kmmmmmmmmk...',
+  '...kmmkmmkmmk...',
+  '...kmmkmmkmmk...',
+  '...kmmmmmmmmk...',
+  '...kmmgmmgmmk...',
+  '...kggmmmmggk...',
+  '....kggggggk....',
+  '....kggggggk....',
+  '.....kkkkkk.....',
+  '................',
+  '................',
+];
+
+const SLIME_DEATH_0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '....kk....kk....',
+  '..kkmmkkkkmmkk..',
+  '.kmmmmmmmmmmmmk.',
+  'kmmgmmggggmmgmmk',
+  'kggggggggggggggk',
+  '.kkkkkkkkkkkkkk.',
+  '................',
+  '................',
+];
+
+const SLIME_DEATH_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '..k...kkkk...k..',
+  '.kmk.kmmmmk.kmk.',
+  'kggkggggggggkggk',
+  '.kk.kkkkkkkk.kk.',
+  '................',
+  '................',
+];
+
 const MINI_SLIME_0 = [
   '..kkkk..',
   '.kmmmmk.',
@@ -390,6 +464,39 @@ const MINI_SLIME_1 = [
   'kggggggk',
   'kggggggk',
   '.kkkkkk.',
+  '........',
+];
+
+const MINI_SLIME_LUNGE = [
+  '..kkkk..',
+  '.kmwmmk.',
+  '.kmkkmk.',
+  '.kmmmmk.',
+  '.kmmmmk.',
+  '.kggggk.',
+  '..kkkk..',
+  '........',
+];
+
+const MINI_SLIME_DEATH_0 = [
+  '........',
+  '........',
+  '........',
+  '........',
+  '.k.kk.k.',
+  'kmmggmmk',
+  '.kkkkkk.',
+  '........',
+];
+
+const MINI_SLIME_DEATH_1 = [
+  '........',
+  '........',
+  '........',
+  '........',
+  '........',
+  'k.kggk.k',
+  '..kkkk..',
   '........',
 ];
 
@@ -453,6 +560,63 @@ const SKELETON_DRAW = [
   '................',
 ];
 
+const SKELETON_RELEASE = [
+  '................',
+  '....kkkkkk......',
+  '...kwwwwwwk.....',
+  '..kwwaaaawwk....',
+  '..kwwkwwkwwk....',
+  '..kwwkwwkwwk.kb.',
+  '...kwawwawk.kbnk',
+  '..kvkwwwwkk.kwnk',
+  '.kvvkakkaak.kbnk',
+  '.kvvkwwwwkk.kbnk',
+  '..k..kawwak..kb.',
+  '....kw...wk.....',
+  '...ka.....ak....',
+  '...kw.....wk....',
+  '...kk.....kk....',
+  '................',
+];
+
+const SKELETON_DEATH_0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '.....kkkkkk.....',
+  '....kwwwwwwk....',
+  '...kwwkwwkwwk...',
+  '..kvkwawwawk....',
+  '.kvvkkakkaak.kb.',
+  '..kk.kw..wk.kbnk',
+  '..kkkkk..kkkkkk.',
+  '................',
+  '................',
+];
+
+const SKELETON_DEATH_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '....kkkkkk......',
+  '...kwwkwwkk.kkk.',
+  '..kwaaawkkakwwwk',
+  '.kkkkkkkkkkkkkkk',
+  '................',
+  '................',
+];
+
 // ============================================================
 // SHADOW BAT (16x16)
 // ============================================================
@@ -489,6 +653,44 @@ const BAT_1 = [
   'kvdk........kdvk',
   'kdk..........kdk',
   '.k............k.',
+  '................',
+  '................',
+  '................',
+];
+
+const BAT_ATTACK = [
+  '................',
+  '................',
+  '..kk........kk..',
+  '.kdk..kkkk..kdk.',
+  '.kvdkkdvvdkkdvk.',
+  '..kvvdvrwrdvvk..',
+  '...kvvrrorvvk...',
+  '...kdvvwwvvdk...',
+  '....kkdvvdkk....',
+  '.....kw..wk.....',
+  '......k..k......',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+];
+
+const BAT_DEATH = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '......kkkk......',
+  '.....kdvvdk.....',
+  '....kkdvvdkk....',
+  '....kvvddvvk....',
+  '....kdvrwvk.....',
+  '.....kdvvdk.....',
+  '......kddk......',
+  '......k..k......',
+  '................',
   '................',
   '................',
   '................',
@@ -551,6 +753,33 @@ const BOSS_1 = [
   '........................',
 ];
 
+const BOSS_WINDUP = [
+  '....kk..kkkk..kk....kpk.',
+  '...kywklaaaalkywk...kak.',
+  '...kwwkllwwllkwwk..kwwk.',
+  '....kwlaallllaalw..kwwk.',
+  '.....klaakkkaallk..kwwk.',
+  '.....klakkkkkkalk..kwwk.',
+  '.....klakyykkyylk..kyyk.',
+  '..kkkklakyykkyylk..kbk..',
+  '.kllallakllwwllkk.kbkk..',
+  'klaaalllkllrrllkllakkk..',
+  'klallkrrklloooolrklalk..',
+  'kllkkrrrrklaalkrrklllk..',
+  '.kk.krrorklaalkrork.kk..',
+  '....krrrklaaalkrrrk.....',
+  '....krrkllallallkrrk....',
+  '....krrkllkyyklkrrrk....',
+  '....k..kllallalk..k.....',
+  '.......kllk..kllk.......',
+  '.......kppk..kppk.......',
+  '.......kllk..kllk.......',
+  '.......kddk..kddk.......',
+  '.......kkkk..kkkk.......',
+  '........................',
+  '........................',
+];
+
 const BOSS_SLAM = [
   '....kk............kk....',
   '...koyk..kkkkkk..kyok...',
@@ -575,6 +804,33 @@ const BOSS_SLAM = [
   '.....kkkyyyyyyyykkk.....',
   '....kooyywwwwwwyyook....',
   '.....kkkkkkkkkkkkkk.....',
+  '........................',
+];
+
+const BOSS_DEFEAT = [
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '....kk............kk....',
+  '...kyyk..kkkkkk..kyyk...',
+  '..kllkklaaaaaalkkllkk...',
+  '..klllaallllaallalllk...',
+  '..krrkllkkkkkkllkrrkk...',
+  '.krrkllakookkoolakkrrk..',
+  '.krkllallllwwllallakrk..',
+  'kk.krrkllrrllrrlkrrk.kk.',
+  'k..krrkllkyyklkrrk..kpk.',
+  '...kddkllallallkddk.kak.',
+  '..kppk.kppk..kppk...kyk.',
+  '..kkkk.kkkk..kkkk..kbkk.',
+  '....................kkk.',
+  '........................',
   '........................',
 ];
 
@@ -635,6 +891,33 @@ const MAGMA_GOLEM_1 = [
   '........................',
 ];
 
+const MAGMA_GOLEM_WINDUP = [
+  '.kkkkk.kkkkkkkkkk.kkkkk.',
+  'koyyok.kddppppddk.koyyok',
+  'kdwodkkdppoorroppdkdowdk',
+  'kddpdkdpproyyyyorpdkpddk',
+  'kddpk.kdppkkooyookk.kpdk',
+  '.kkk..kdpkyykoykyyk..kkk',
+  '.....kkddkyykoykyykddkk.',
+  '....kddpddkkroooorkkddk.',
+  '...kddppddprooyyoorpddk.',
+  '...kdproodproywwyorpdk..',
+  '...kdroyodppoyyyyoppd...',
+  '...kdppddpkkooyyookkp...',
+  '...kddpddkppooyyooppk...',
+  '....kddpkpproyyorppkk...',
+  '.....kkkkddpoooopddk....',
+  '......kddproorpddk......',
+  '......kddppddppddk......',
+  '......kppk.kk.kppk......',
+  '......kdok....kodk......',
+  '......kppk....kppk......',
+  '.....kddok....koddk.....',
+  '.....kdddk....kdddk.....',
+  '.....kkkkk....kkkkk.....',
+  '........................',
+];
+
 const MAGMA_GOLEM_CAST = [
   '.......kkoyyyokk........',
   '.....kkdoyyyyyoddkk.....',
@@ -659,6 +942,33 @@ const MAGMA_GOLEM_CAST = [
   '....koyyok....koyyok....',
   '....kooyok....koyook....',
   '.....kkkk......kkkk.....',
+  '........................',
+];
+
+const MAGMA_GOLEM_DEFEAT = [
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '.......kkkkkkkkkk.......',
+  '.....kkddpppppdddkk.....',
+  '...kkdppoorrooppddkk....',
+  '..kddpproyoooyorppddk...',
+  '.kddppkkoorrrookkppddk..',
+  'kddpddkproooooopkddpddk.',
+  'kdddk.kddpprrppddk.kdddk',
+  '.kkk.kddppddppddk...kkk.',
+  '.....kppk.kppk.kppk.....',
+  '....kddok.kddk.koddk....',
+  '....kkkkk.kkkk.kkkkk....',
+  '........................',
+  '........................',
   '........................',
 ];
 
@@ -719,6 +1029,33 @@ const BONE_LICH_1 = [
   '........................',
 ];
 
+const BONE_LICH_WINDUP = [
+  '......k.k..kk..k.k..kck.',
+  '.....kyykkyyyykkyykcwwc.',
+  '......kyyyyyyyyyyk.kcck.',
+  '......kkwwwwwwwwkk.kbbk.',
+  '.....kwwaaaaaaaawwk.kbbk',
+  '.....kwkkwwaawwkkwk.kbbk',
+  '.....kwckwwaawwkcwk.kbbk',
+  '....kwwkwwaawwkwwk..kbbk',
+  '...kckkkwakkkaawkkk.kbbk',
+  '...kcck.k..kwwwwk..k.kk.',
+  '....kkvvvkkwwkkvvvkk....',
+  '...kvvvvvkwwwwkvvvvk....',
+  '..kvvvdkvkkwwkkvdvvvk...',
+  '..kvvdkvvvkkkkvvvkdvk...',
+  '...k..kvvvvvvvvvvk..k...',
+  '......kvvvvvvvvvvk......',
+  '.....kvvvdvvvvdvvvk.....',
+  '.....kvvdvvkkvvdvvk.....',
+  '.....kvvvvvvvvvvvvk.....',
+  '....kvvvdvvvvvvdvvvk....',
+  '....kvvdkvvvvvvvdvvk....',
+  '....kddk..kddk..kddk....',
+  '.....kk....kk....kk.....',
+  '........................',
+];
+
 const BONE_LICH_CAST = [
   '......k.k..kk..k.k...cc.',
   '.....kyykkyyyykkyyk.cwwc',
@@ -742,6 +1079,33 @@ const BONE_LICH_CAST = [
   '....kvvdkvcwwcvkdvvk....',
   '...kddkvvvccccvvvkddk...',
   '...kkk..kk.cc.kk..kkk...',
+  '........................',
+  '........................',
+];
+
+const BONE_LICH_DEFEAT = [
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........................',
+  '........k.k..kk..k.k....',
+  '.......kyykkyyyykkyyk...',
+  '........kkwwwwwwwwkk....',
+  '.......kwwaaaaaaaawwk...',
+  '......kkvvkkwwkkvvkk....',
+  '.....kvvvdvvkkvvdvvvk...',
+  '....kvvvvvvvvvvvvvvvk...',
+  '...kddkvvvdkvvdvvvkddk..',
+  '...kkk.kkddk..kddk.kkk..',
+  '....kk.kbbkbbkbbk.kcck..',
+  '....kk.kkkkkkkkkk..kk...',
+  '........................',
   '........................',
   '........................',
 ];
@@ -1627,6 +1991,44 @@ const CRATE_CRACKED = [
   '.kkkkkkkkkkkkkk.',
 ];
 
+const CRATE_SHATTER_0 = [
+  '................',
+  'k..k........k..k',
+  'knnk.kkkkkk.knnk',
+  '.kk..kbbbbk..kk.',
+  '....kbn..nbk....',
+  '..k.kn.nn.nk.k..',
+  '.knk.kb..bk.knk.',
+  '..k..kbbbbk..k..',
+  '.k...knnnnk...k.',
+  'kbbk..kbbk..kbbk',
+  '.kk.k.kkkk.k.kk.',
+  '....kbb..bbk....',
+  '..k..kkkkkk..k..',
+  '.kbbk......kbbk.',
+  '..kk........kk..',
+  '................',
+];
+
+const CRATE_SHATTER_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  'k..............k',
+  '.k............k.',
+  '..knk......knk..',
+  'k..kk.kbbk.kk..k',
+  '.k....knnk....k.',
+  '..kbbk.kk.kbbk..',
+  '.kkkk..kk..kkkk.',
+  '................',
+  '................',
+];
+
 const POT = [
   '................',
   '.....kkkkkk.....',
@@ -1661,6 +2063,44 @@ const POT_CRACKED = [
   '...kbbbbbbbbk...',
   '....kbbbbbbk....',
   '.....kkkkkk.....',
+  '................',
+  '................',
+];
+
+const POT_SHATTER_0 = [
+  '................',
+  '..k..........k..',
+  '.kok..kkkk..kok.',
+  '..k..knnnnk..k..',
+  '....kbb..bbk....',
+  '..k..kn..nk..k..',
+  '.kyk.knoonk.kyk.',
+  '..k..knyynk..k..',
+  '....kbb..bbk....',
+  '.knk..kbbk..knk.',
+  '..k...kkkk...k..',
+  '..kbbk....kbbk..',
+  '...kk..kk..kk...',
+  '......kbbk......',
+  '................',
+  '................',
+];
+
+const POT_SHATTER_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '.k............k.',
+  '..k..........k..',
+  '.kok..knnk..kyk.',
+  '..k..kbbbbk..k..',
+  '..knk.kkkk.knk..',
+  '..kk..kkkk..kk..',
   '................',
   '................',
 ];
@@ -1807,6 +2247,17 @@ const HEART = [
   'krwrrrrk',
   'krrrrrrk',
   '.krrrrk.',
+  '..krrk..',
+  '...kk...',
+  '........',
+];
+
+const HEART_1 = [
+  '.kk..kk.',
+  'krookrrk',
+  'krwworrk',
+  'krrworrk',
+  '.krorrk.',
   '..krrk..',
   '...kk...',
   '........',
@@ -2033,16 +2484,30 @@ export function getSpriteBank(): SpriteBank {
     heroSideIdle: [buildVariant(HERO_SIDE_0), buildVariant(HERO_SIDE_1)],
     heroSideIdleFlip: [buildVariant(HERO_SIDE_0, true), buildVariant(HERO_SIDE_1, true)],
     slime: [buildVariant(SLIME_0), buildVariant(SLIME_1)],
+    slimeLunge: buildVariant(SLIME_LUNGE),
+    slimeDeath: [buildVariant(SLIME_DEATH_0), buildVariant(SLIME_DEATH_1)],
     miniSlime: [buildVariant(MINI_SLIME_0), buildVariant(MINI_SLIME_1)],
+    miniSlimeLunge: buildVariant(MINI_SLIME_LUNGE),
+    miniSlimeDeath: [buildVariant(MINI_SLIME_DEATH_0), buildVariant(MINI_SLIME_DEATH_1)],
     skeleton: [buildVariant(SKELETON_0), buildVariant(SKELETON_1)],
     skeletonDraw: buildVariant(SKELETON_DRAW),
+    skeletonRelease: buildVariant(SKELETON_RELEASE),
+    skeletonDeath: [buildVariant(SKELETON_DEATH_0), buildVariant(SKELETON_DEATH_1)],
     bat: [buildVariant(BAT_0), buildVariant(BAT_1)],
+    batAttack: buildVariant(BAT_ATTACK),
+    batDeath: buildVariant(BAT_DEATH),
     boss: [buildVariant(BOSS_0), buildVariant(BOSS_1)],
+    bossWindup: buildVariant(BOSS_WINDUP),
     bossSlam: buildVariant(BOSS_SLAM),
+    bossDefeat: buildVariant(BOSS_DEFEAT),
     magmaGolem: [buildVariant(MAGMA_GOLEM_0), buildVariant(MAGMA_GOLEM_1)],
+    magmaGolemWindup: buildVariant(MAGMA_GOLEM_WINDUP),
     magmaGolemCast: buildVariant(MAGMA_GOLEM_CAST),
+    magmaGolemDefeat: buildVariant(MAGMA_GOLEM_DEFEAT),
     boneLich: [buildVariant(BONE_LICH_0), buildVariant(BONE_LICH_1)],
+    boneLichWindup: buildVariant(BONE_LICH_WINDUP),
     boneLichCast: buildVariant(BONE_LICH_CAST),
+    boneLichDefeat: buildVariant(BONE_LICH_DEFEAT),
     floors: [
       renderMatrix(FLOOR_0),
       renderMatrix(FLOOR_1),
@@ -2055,8 +2520,10 @@ export function getSpriteBank(): SpriteBank {
     pillar: renderMatrix(PILLAR),
     crate: buildVariant(CRATE),
     crateCracked: buildVariant(CRATE_CRACKED),
+    crateShatter: [buildVariant(CRATE_SHATTER_0), buildVariant(CRATE_SHATTER_1)],
     pot: buildVariant(POT),
     potCracked: buildVariant(POT_CRACKED),
+    potShatter: [buildVariant(POT_SHATTER_0), buildVariant(POT_SHATTER_1)],
     torch: [
       renderMatrix(TORCH_0),
       renderMatrix(TORCH_1),
@@ -2069,6 +2536,7 @@ export function getSpriteBank(): SpriteBank {
     lavaWarn: [renderMatrix(LAVA_WARN_0), renderMatrix(LAVA_WARN_1)],
     lava: [renderMatrix(LAVA_0), renderMatrix(LAVA_1), renderMatrix(LAVA_2)],
     heart: renderMatrix(HEART),
+    heartFrames: [renderMatrix(HEART), renderMatrix(HEART_1)],
     coin: [renderMatrix(COIN_0), renderMatrix(COIN_1)],
     xpGem: [renderMatrix(XP_GEM_0), renderMatrix(XP_GEM_1)],
     arrow: renderMatrix(ARROW),
@@ -2094,6 +2562,18 @@ export interface HeroSpriteSet {
   attackUp: SpriteVariant[];
   attackSide: SpriteVariant[];
   attackSideFlip: SpriteVariant[];
+  // 20x20 directional dash / lunge poses with speed streaks
+  dashDown: SpriteVariant;
+  dashUp: SpriteVariant;
+  dashSide: SpriteVariant;
+  dashSideFlip: SpriteVariant;
+  // 20x20 directional hurt / knockback recoil poses
+  hurtDown: SpriteVariant;
+  hurtUp: SpriteVariant;
+  hurtSide: SpriteVariant;
+  hurtSideFlip: SpriteVariant;
+  // 20x20 fallen / downed / death collapse pose
+  downed: SpriteVariant;
 }
 
 interface AttackPoseDef {
@@ -2133,14 +2613,17 @@ function drawOverlayPixels(
   pixels: Array<[number, number, string]>,
   flipX: boolean,
   flashColor?: string,
-  colorOverrides?: Record<string, string>
+  colorOverrides?: Record<string, string>,
+  offsetX = 0,
+  offsetY = 0
 ): void {
   for (const [px, py, ch] of pixels) {
     const baseColor = colorOverrides?.[ch] ?? PALETTE[ch];
     if (!baseColor) continue;
     ctx.fillStyle = flashColor ?? baseColor;
-    const x = flipX ? ATK_SIZE - 1 - px : px;
-    ctx.fillRect(x, py, 1, 1);
+    const ox = px + offsetX;
+    const x = flipX ? ATK_SIZE - 1 - ox : ox;
+    ctx.fillRect(x, py + offsetY, 1, 1);
   }
 }
 
@@ -2182,18 +2665,21 @@ function buildAttackVariant(
   pose: AttackPoseDef,
   flipX = false,
   colorOverrides?: Record<string, string>,
-  underlay = false
+  underlay = false,
+  followBody = false
 ): SpriteVariant {
   const renderOne = (flashColor?: string): HTMLCanvasElement => {
     const [canvas, ctx] = makeCanvas(ATK_SIZE, ATK_SIZE);
     const bodyX = 2 + (flipX ? -pose.dx : pose.dx);
     const bodyY = 2 + pose.dy;
+    const ovX = followBody ? pose.dx : 0;
+    const ovY = followBody ? pose.dy : 0;
     if (underlay) {
-      drawOverlayPixels(ctx, pose.pixels, flipX, flashColor, colorOverrides);
+      drawOverlayPixels(ctx, pose.pixels, flipX, flashColor, colorOverrides, ovX, ovY);
       drawSpriteLayer(ctx, baseMatrix, bodyX, bodyY, flipX, flashColor, colorOverrides);
     } else {
       drawSpriteLayer(ctx, baseMatrix, bodyX, bodyY, flipX, flashColor, colorOverrides);
-      drawOverlayPixels(ctx, pose.pixels, flipX, flashColor, colorOverrides);
+      drawOverlayPixels(ctx, pose.pixels, flipX, flashColor, colorOverrides, ovX, ovY);
     }
     return canvas;
   };
@@ -2296,45 +2782,53 @@ const KNIGHT_ATTACK_POSES: Record<'down' | 'up' | 'side', [AttackPoseDef, Attack
     },
   ],
   side: [
-    // Frame 0: forward horizontal cleave
+    // Frame 0: extended armored gauntlet holding forward horizontal cleave clear of midsection
     {
-      dx: 1,
+      dx: 0,
       dy: 0,
       pixels: buildBladeOverlay([
-        [12, 10, 'b'],
-        [13, 9, 'y'],
-        [13, 10, 'y'],
-        [13, 11, 'y'],
+        // Extended steel forearm & gauntlet reaching out from shoulder (y=9)
+        [12, 9, 'a'],
+        [13, 9, 'a'],
         [14, 9, 'w'],
-        [14, 10, 'a'],
-        [15, 9, 'w'],
-        [15, 10, 'a'],
-        [16, 9, 'w'],
-        [16, 10, 'a'],
-        [17, 9, 'w'],
-        [17, 10, 'l'],
-        [18, 9, 'w'],
-        [18, 10, 'w'],
-        [19, 9, 'y'],
+        // Gold crossguard outside front torso edge
+        [15, 7, 'y'],
+        [15, 8, 'y'],
+        [15, 9, 'y'],
+        [15, 10, 'y'],
+        // Forward broadsword blade
+        [16, 8, 'w'],
+        [16, 9, 'a'],
+        [17, 8, 'w'],
+        [17, 9, 'a'],
+        [18, 8, 'w'],
+        [18, 9, 'l'],
+        [19, 8, 'y'],
+        [19, 9, 'w'],
       ]),
     },
-    // Frame 1: low diagonal follow-through
+    // Frame 1: lowered arm driving diagonal follow-through clear of waist/belt
     {
-      dx: 1,
+      dx: 0,
       dy: 1,
       pixels: buildBladeOverlay([
-        [12, 11, 'b'],
-        [13, 11, 'y'],
-        [13, 12, 'y'],
-        [14, 12, 'w'],
-        [14, 13, 'a'],
-        [15, 13, 'w'],
-        [15, 14, 'a'],
-        [16, 14, 'w'],
-        [16, 15, 'l'],
-        [17, 15, 'w'],
-        [18, 16, 'w'],
-        [19, 16, 'y'],
+        // Lowered armored forearm & gauntlet
+        [12, 10, 'a'],
+        [13, 10, 'a'],
+        [14, 11, 'w'],
+        // Angled gold crossguard outside torso edge
+        [15, 10, 'y'],
+        [15, 11, 'y'],
+        [14, 12, 'y'],
+        // Low diagonal broadsword follow-through
+        [15, 12, 'a'],
+        [16, 12, 'w'],
+        [16, 13, 'a'],
+        [17, 13, 'w'],
+        [17, 14, 'l'],
+        [18, 14, 'w'],
+        [18, 15, 'a'],
+        [19, 15, 'w'],
       ]),
     },
   ],
@@ -2586,138 +3080,278 @@ const MAGE_ATTACK_POSES: Record<'down' | 'up' | 'side', [AttackPoseDef, AttackPo
   ],
 };
 
+// Clean Archer attack bodies (stowed side bow removed; arms positioned to grip the active bow)
+const ARCHER_ATTACK_DOWN_BODY = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrawwwwarrk..',
+  '..krrwkwkkwkrk..',
+  '..kkrwaaaawrkk..',
+  '...kbbkrrkbbk...',
+  '..krrkbyybkrrk..',
+  '..krkbnnnnbbkk..',
+  '..krkbnnnnbbkk..',
+  '.....kbbbbk.....',
+  '.....kbkkbk.....',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const ARCHER_ATTACK_UP_BODY = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrooorrrk...',
+  '..kkrrrrrrrrkk..',
+  '.krkrrwrrwrrkrk.',
+  '..kkrbbkkbbrkk..',
+  '..kbnnkrrknnbbk.',
+  '..krrbnnyynnbk..',
+  '.....kbbnnbbk...',
+  '.....krrrrrrk...',
+  '.....kbbbbbbk...',
+  '.....kbkkbk.....',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
+const ARCHER_ATTACK_SIDE_BODY = [
+  '.....kkkkkk.....',
+  '....krrrrrrk....',
+  '...krrroorrrk...',
+  '..krrrawwwwkk...',
+  '..krrrawwkwwk...',
+  '.kbbkrwaaaaak...',
+  '.knnkbbkrrkkk...',
+  '.knnkrkbyyrrrk..',
+  '.kbbkrrkbbrrrk..',
+  '..k..kbbbbk.....',
+  '.....kbbbbk.....',
+  '.....kbkkbk.....',
+  '....kbk..kbk....',
+  '....kpk..kpk....',
+  '....kkk..kkk....',
+  '................',
+];
+
 const ARCHER_ATTACK_POSES: Record<'down' | 'up' | 'side', [AttackPoseDef, AttackPoseDef]> = {
   down: [
-    // Frame 0: bow drawn downward with nocked white arrow
+    // Frame 0: bow held squarely across chest/waist with both hands gripping string & arrow
     {
       dx: 0,
       dy: 0,
       pixels: [
         ...buildBladeOverlay([
-          [6, 15, 'b'],
-          [7, 16, 'n'],
-          [8, 17, 'n'],
-          [9, 17, 'n'],
-          [10, 17, 'n'],
-          [11, 17, 'n'],
-          [12, 16, 'n'],
-          [13, 15, 'b'],
+          // Curved wooden bow held in front of chest/waist
+          [4, 11, 'b'],
+          [5, 12, 'n'],
+          [6, 13, 'n'],
+          [7, 13, 'n'],
+          [8, 14, 'n'],
+          [9, 14, 'b'],
+          [10, 14, 'b'],
+          [11, 14, 'n'],
+          [12, 13, 'n'],
+          [13, 13, 'n'],
+          [14, 12, 'n'],
+          [15, 11, 'b'],
+          // Bow hand gripping center wood
+          [8, 12, 'r'],
+          [9, 13, 'b'],
+          [10, 13, 'b'],
+          // Drawing arm pulling bowstring back
+          [12, 9, 'r'],
+          [11, 9, 'r'],
+          [10, 9, 'w'],
         ]),
-        // Taut string
-        [7, 14, 'w'],
-        [8, 13, 'w'],
-        [11, 13, 'w'],
-        [12, 14, 'w'],
-        // Nocked arrow pointing down
-        [9, 13, 'w'],
+        // Taut V-shaped white bowstring pulled cleanly from tips to drawing hand
+        [5, 11, 'w'],
+        [6, 10, 'w'],
+        [7, 10, 'w'],
+        [8, 9, 'w'],
+        [11, 9, 'w'],
+        [12, 10, 'w'],
+        [13, 10, 'w'],
+        [14, 11, 'w'],
+        // Nocked arrow pointing straight down
+        [9, 9, 'w'],
+        [9, 10, 'n'],
+        [9, 11, 'n'],
+        [9, 12, 'n'],
+        [9, 13, 'n'],
         [9, 14, 'n'],
-        [9, 15, 'n'],
-        [9, 16, 'n'],
+        [9, 15, 'a'],
+        [9, 16, 'w'],
         [9, 17, 'a'],
-        [9, 18, 'w'],
-        [9, 19, 'a'],
       ],
     },
-    // Frame 1: bow released, flat quivering string
+    // Frame 1: released bow + body recoil upward together (followBody = true)
     {
       dx: 0,
       dy: -1,
       pixels: [
         ...buildBladeOverlay([
-          [6, 15, 'b'],
-          [7, 16, 'n'],
-          [8, 17, 'n'],
-          [9, 17, 'n'],
-          [10, 17, 'n'],
-          [11, 17, 'n'],
-          [12, 16, 'n'],
-          [13, 15, 'b'],
+          [4, 11, 'b'],
+          [5, 12, 'n'],
+          [6, 13, 'n'],
+          [7, 13, 'n'],
+          [8, 14, 'n'],
+          [9, 14, 'b'],
+          [10, 14, 'b'],
+          [11, 14, 'n'],
+          [12, 13, 'n'],
+          [13, 13, 'n'],
+          [14, 12, 'n'],
+          [15, 11, 'b'],
+          [8, 12, 'r'],
+          [9, 13, 'b'],
+          [10, 13, 'b'],
+          [12, 9, 'r'],
+          [11, 9, 'w'],
         ]),
-        [7, 15, 'w'],
-        [8, 15, 'w'],
-        [9, 15, 'w'],
-        [10, 15, 'w'],
-        [11, 15, 'w'],
-        [12, 15, 'w'],
-        [9, 19, 'w'],
+        // Rebounded flat white bowstring
+        [5, 11, 'w'],
+        [6, 11, 'w'],
+        [7, 11, 'w'],
+        [8, 11, 'w'],
+        [9, 11, 'w'],
+        [10, 11, 'w'],
+        [11, 11, 'w'],
+        [12, 11, 'w'],
+        [13, 11, 'w'],
+        [14, 11, 'w'],
+        // Crisp release glint
+        [8, 16, 'w'],
+        [10, 16, 'w'],
       ],
     },
   ],
   up: [
-    // Frame 0: bow drawn upward with nocked arrow
+    // Frame 0: wide drawn bow connected directly to raised arms, visible taut string & arrow
     {
       dx: 0,
       dy: 0,
       pixels: [
         ...buildBladeOverlay([
-          [6, 4, 'b'],
-          [7, 3, 'n'],
-          [8, 2, 'n'],
-          [9, 2, 'n'],
-          [10, 2, 'n'],
-          [11, 2, 'n'],
-          [12, 3, 'n'],
-          [13, 4, 'b'],
+          // Wide curved wooden bow held straight out ahead of shoulders
+          [2, 5, 'b'],
+          [3, 4, 'n'],
+          [4, 3, 'n'],
+          [5, 2, 'n'],
+          [6, 2, 'n'],
+          [7, 1, 'n'],
+          [8, 1, 'n'],
+          [9, 1, 'b'],
+          [10, 1, 'b'],
+          [11, 1, 'n'],
+          [12, 1, 'n'],
+          [13, 2, 'n'],
+          [14, 2, 'n'],
+          [15, 3, 'n'],
+          [16, 4, 'n'],
+          [17, 5, 'b'],
+          // Raised ranger arms reaching right up to grip the bow limbs
+          [3, 5, 'r'],
+          [3, 6, 'r'],
+          [4, 6, 'b'],
+          [16, 5, 'r'],
+          [16, 6, 'r'],
+          [15, 6, 'b'],
         ]),
+        // Clearly visible taut white bowstring stretching from both outer tips
+        [3, 5, 'w'],
+        [4, 5, 'w'],
+        [5, 5, 'w'],
+        [14, 5, 'w'],
+        [15, 5, 'w'],
+        [16, 5, 'w'],
+        // Nocked arrow projecting straight up
         [9, 0, 'a'],
         [9, 1, 'w'],
         [9, 2, 'a'],
         [9, 3, 'n'],
         [9, 4, 'n'],
-        [9, 5, 'w'],
       ],
     },
-    // Frame 1: bow released upward
+    // Frame 1: released bow + raised arms recoil downward together (followBody = true)
     {
       dx: 0,
       dy: 1,
       pixels: [
         ...buildBladeOverlay([
-          [6, 4, 'b'],
-          [7, 3, 'n'],
-          [8, 2, 'n'],
-          [9, 2, 'n'],
-          [10, 2, 'n'],
-          [11, 2, 'n'],
-          [12, 3, 'n'],
-          [13, 4, 'b'],
+          [2, 5, 'b'],
+          [3, 4, 'n'],
+          [4, 3, 'n'],
+          [5, 2, 'n'],
+          [6, 2, 'n'],
+          [7, 1, 'n'],
+          [8, 1, 'n'],
+          [9, 1, 'b'],
+          [10, 1, 'b'],
+          [11, 1, 'n'],
+          [12, 1, 'n'],
+          [13, 2, 'n'],
+          [14, 2, 'n'],
+          [15, 3, 'n'],
+          [16, 4, 'n'],
+          [17, 5, 'b'],
+          [3, 5, 'r'],
+          [3, 6, 'r'],
+          [4, 6, 'b'],
+          [16, 5, 'r'],
+          [16, 6, 'r'],
+          [15, 6, 'b'],
         ]),
-        [7, 4, 'w'],
-        [8, 4, 'w'],
-        [9, 4, 'w'],
-        [10, 4, 'w'],
-        [11, 4, 'w'],
-        [12, 4, 'w'],
-        [9, 0, 'w'],
+        // Rebounded straight white bowstring
+        [3, 5, 'w'],
+        [4, 5, 'w'],
+        [5, 5, 'w'],
+        [14, 5, 'w'],
+        [15, 5, 'w'],
+        [16, 5, 'w'],
+        // Release spark at arrow departure
+        [8, 0, 'w'],
+        [10, 0, 'w'],
       ],
     },
   ],
   side: [
-    // Frame 0: full side draw with taut string & nocked arrow
+    // Frame 0: full side draw gripping bow in outstretched front hand
     {
       dx: 0,
       dy: 0,
       pixels: [
         ...buildBladeOverlay([
-          [15, 5, 'b'],
-          [16, 6, 'n'],
-          [17, 7, 'n'],
-          [17, 8, 'n'],
-          [17, 9, 'n'],
-          [17, 10, 'n'],
-          [17, 11, 'n'],
-          [16, 12, 'n'],
-          [15, 13, 'b'],
+          // Outstretched front ranger arm & gloved bow hand supporting the bow
+          [12, 10, 'r'],
+          [13, 10, 'r'],
+          [14, 10, 'r'],
+          [15, 10, 'b'],
+          // Tall curved wooden bow gripped at (16, 9..10)
+          [14, 5, 'b'],
+          [15, 6, 'n'],
+          [16, 7, 'n'],
+          [16, 8, 'n'],
+          [16, 9, 'b'],
+          [16, 10, 'n'],
+          [16, 11, 'n'],
+          [15, 12, 'n'],
+          [14, 13, 'b'],
         ]),
-        // Pulled bowstring
-        [14, 6, 'w'],
-        [13, 7, 'w'],
-        [12, 8, 'w'],
-        [12, 10, 'w'],
-        [13, 11, 'w'],
-        [14, 12, 'w'],
-        // Nocked arrow pointing right
-        [12, 9, 'w'],
+        // Pulled V-shaped bowstring back to cheek hand
+        [13, 6, 'w'],
+        [12, 7, 'w'],
+        [11, 8, 'w'],
+        [11, 10, 'w'],
+        [12, 11, 'w'],
+        [13, 12, 'w'],
+        // Nocked arrow pointing straight right
+        [11, 9, 'w'],
+        [12, 9, 'n'],
         [13, 9, 'n'],
         [14, 9, 'n'],
         [15, 9, 'n'],
@@ -2727,33 +3361,37 @@ const ARCHER_ATTACK_POSES: Record<'down' | 'up' | 'side', [AttackPoseDef, Attack
         [19, 9, 'a'],
       ],
     },
-    // Frame 1: released bowstring with twang glint
+    // Frame 1: released bowstring + body recoil backward together (followBody = true)
     {
       dx: -1,
       dy: 0,
       pixels: [
         ...buildBladeOverlay([
-          [15, 5, 'b'],
-          [16, 6, 'n'],
-          [17, 7, 'n'],
-          [17, 8, 'n'],
-          [17, 9, 'n'],
-          [17, 10, 'n'],
-          [17, 11, 'n'],
-          [16, 12, 'n'],
-          [15, 13, 'b'],
+          [12, 10, 'r'],
+          [13, 10, 'r'],
+          [14, 10, 'r'],
+          [15, 10, 'b'],
+          [14, 5, 'b'],
+          [15, 6, 'n'],
+          [16, 7, 'n'],
+          [16, 8, 'n'],
+          [16, 9, 'b'],
+          [16, 10, 'n'],
+          [16, 11, 'n'],
+          [15, 12, 'n'],
+          [14, 13, 'b'],
         ]),
-        // Rebounded straight string
-        [15, 6, 'w'],
-        [15, 7, 'w'],
-        [15, 8, 'w'],
-        [15, 9, 'w'],
-        [15, 10, 'w'],
-        [15, 11, 'w'],
-        [15, 12, 'w'],
-        // Release spark
-        [19, 8, 'w'],
-        [19, 10, 'w'],
+        // Rebounded straight white string
+        [14, 6, 'w'],
+        [14, 7, 'w'],
+        [14, 8, 'w'],
+        [14, 9, 'w'],
+        [14, 10, 'w'],
+        [14, 11, 'w'],
+        [14, 12, 'w'],
+        // Twang spark
+        [18, 8, 'w'],
+        [18, 10, 'w'],
       ],
     },
   ],
@@ -2775,22 +3413,26 @@ function buildAttackFrames(
           ? ARCHER_ATTACK_POSES
           : KNIGHT_ATTACK_POSES;
   const upUnderlay = classId === 'archer' || classId === 'knight';
+  const followBody = classId === 'archer';
+  const dBody = classId === 'archer' ? ARCHER_ATTACK_DOWN_BODY : downBase;
+  const uBody = classId === 'archer' ? ARCHER_ATTACK_UP_BODY : upBase;
+  const sBody = classId === 'archer' ? ARCHER_ATTACK_SIDE_BODY : sideBase;
   return {
     attackDown: [
-      buildAttackVariant(downBase, poses.down[0], false, ov),
-      buildAttackVariant(downBase, poses.down[1], false, ov),
+      buildAttackVariant(dBody, poses.down[0], false, ov, false, followBody),
+      buildAttackVariant(dBody, poses.down[1], false, ov, false, followBody),
     ],
     attackUp: [
-      buildAttackVariant(upBase, poses.up[0], false, ov, upUnderlay),
-      buildAttackVariant(upBase, poses.up[1], false, ov, upUnderlay),
+      buildAttackVariant(uBody, poses.up[0], false, ov, upUnderlay, followBody),
+      buildAttackVariant(uBody, poses.up[1], false, ov, upUnderlay, followBody),
     ],
     attackSide: [
-      buildAttackVariant(sideBase, poses.side[0], false, ov),
-      buildAttackVariant(sideBase, poses.side[1], false, ov),
+      buildAttackVariant(sBody, poses.side[0], false, ov, false, followBody),
+      buildAttackVariant(sBody, poses.side[1], false, ov, false, followBody),
     ],
     attackSideFlip: [
-      buildAttackVariant(sideBase, poses.side[0], true, ov),
-      buildAttackVariant(sideBase, poses.side[1], true, ov),
+      buildAttackVariant(sBody, poses.side[0], true, ov, false, followBody),
+      buildAttackVariant(sBody, poses.side[1], true, ov, false, followBody),
     ],
   };
 }
@@ -2808,6 +3450,148 @@ const CLASS_DEFAULT_OVERRIDES: Record<ClassId, Record<string, string> | undefine
   mage: { r: '#286694', o: '#38b6d6' }, // Arcane sapphire robe + cyan trim
   archer: { r: '#2c8c4f', o: '#6de058' }, // Ranger green hood + lime trim
 };
+
+function buildHeroDashVariant(
+  baseMatrix: string[],
+  dir: 'down' | 'up' | 'side',
+  flipX: boolean,
+  ov?: Record<string, string>
+): SpriteVariant {
+  const renderOne = (flashColor?: string): HTMLCanvasElement => {
+    const [canvas, ctx] = makeCanvas(ATK_SIZE, ATK_SIZE);
+    // Render crisp horizontal/vertical speed streaks behind the lunging hero
+    ctx.fillStyle = flashColor ?? PALETTE['w'];
+    if (dir === 'side') {
+      const lx = flipX ? 13 : 1;
+      ctx.fillRect(lx, 6, 5, 1);
+      ctx.fillRect(lx + (flipX ? 1 : 0), 10, 6, 1);
+      ctx.fillRect(lx, 14, 4, 1);
+    } else if (dir === 'up') {
+      ctx.fillRect(5, 14, 1, 5);
+      ctx.fillRect(10, 15, 1, 4);
+      ctx.fillRect(14, 14, 1, 5);
+    } else {
+      ctx.fillRect(5, 1, 1, 4);
+      ctx.fillRect(10, 0, 1, 5);
+      ctx.fillRect(14, 1, 1, 4);
+    }
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    // Slight lean + stretch along dash axis while keeping crisp pixels
+    ctx.translate(ATK_SIZE / 2, ATK_SIZE / 2 + 2);
+    if (dir === 'side') {
+      const sign = flipX ? -1 : 1;
+      ctx.transform(1.06, 0, -0.24 * sign, 0.9, sign * 1, 0);
+    } else if (dir === 'up') {
+      ctx.scale(0.92, 1.06);
+      ctx.translate(0, -1);
+    } else {
+      ctx.scale(1.06, 0.9);
+      ctx.translate(0, 1);
+    }
+    const base = renderMatrix(baseMatrix, flipX, flashColor, ov);
+    ctx.drawImage(base, -8, -10);
+    ctx.restore();
+    return canvas;
+  };
+  return {
+    canvas: renderOne(undefined),
+    flash: renderOne(PALETTE['w']),
+    width: ATK_SIZE,
+    height: ATK_SIZE,
+  };
+}
+
+function buildHeroHurtVariant(
+  baseMatrix: string[],
+  dir: 'down' | 'up' | 'side',
+  flipX: boolean,
+  ov?: Record<string, string>
+): SpriteVariant {
+  const renderOne = (flashColor?: string): HTMLCanvasElement => {
+    const [canvas, ctx] = makeCanvas(ATK_SIZE, ATK_SIZE);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(ATK_SIZE / 2, ATK_SIZE / 2 + 5);
+    const tilt = dir === 'side' ? (flipX ? 0.24 : -0.24) : 0.16;
+    ctx.rotate(tilt);
+    ctx.scale(1.04, 0.92);
+    const base = renderMatrix(baseMatrix, flipX, flashColor, ov);
+    ctx.drawImage(base, -8, -13);
+    ctx.restore();
+    // Sharp crimson impact glint ticks near upper shoulder
+    if (!flashColor) {
+      ctx.fillStyle = PALETTE['r'];
+      ctx.fillRect(flipX ? 15 : 3, 2, 2, 1);
+      ctx.fillRect(flipX ? 16 : 2, 4, 1, 2);
+      ctx.fillStyle = PALETTE['w'];
+      ctx.fillRect(flipX ? 14 : 4, 3, 1, 1);
+    }
+    return canvas;
+  };
+  return {
+    canvas: renderOne(undefined),
+    flash: renderOne(PALETTE['w']),
+    width: ATK_SIZE,
+    height: ATK_SIZE,
+  };
+}
+
+function buildHeroDownedVariant(
+  sideMatrix: string[],
+  ov?: Record<string, string>
+): SpriteVariant {
+  const renderOne = (flashColor?: string): HTMLCanvasElement => {
+    const [canvas, ctx] = makeCanvas(ATK_SIZE, ATK_SIZE);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    // Rotate hero prone onto ground line (row 16 inside 20x20 padded canvas)
+    ctx.translate(10, 13);
+    ctx.rotate(-Math.PI * 0.48);
+    ctx.scale(0.95, 0.95);
+    const base = renderMatrix(sideMatrix, false, flashColor, ov);
+    ctx.drawImage(base, -8, -8);
+    ctx.restore();
+    return canvas;
+  };
+  return {
+    canvas: renderOne(undefined),
+    flash: renderOne(PALETTE['w']),
+    width: ATK_SIZE,
+    height: ATK_SIZE,
+  };
+}
+
+function buildExtraHeroPoses(
+  downBase: string[],
+  upBase: string[],
+  sideBase: string[],
+  ov?: Record<string, string>
+): Pick<
+  HeroSpriteSet,
+  | 'dashDown'
+  | 'dashUp'
+  | 'dashSide'
+  | 'dashSideFlip'
+  | 'hurtDown'
+  | 'hurtUp'
+  | 'hurtSide'
+  | 'hurtSideFlip'
+  | 'downed'
+> {
+  return {
+    dashDown: buildHeroDashVariant(downBase, 'down', false, ov),
+    dashUp: buildHeroDashVariant(upBase, 'up', false, ov),
+    dashSide: buildHeroDashVariant(sideBase, 'side', false, ov),
+    dashSideFlip: buildHeroDashVariant(sideBase, 'side', true, ov),
+    hurtDown: buildHeroHurtVariant(downBase, 'down', false, ov),
+    hurtUp: buildHeroHurtVariant(upBase, 'up', false, ov),
+    hurtSide: buildHeroHurtVariant(sideBase, 'side', false, ov),
+    hurtSideFlip: buildHeroHurtVariant(sideBase, 'side', true, ov),
+    downed: buildHeroDownedVariant(sideBase, ov),
+  };
+}
 
 const cachedHeroSets: Partial<Record<string, HeroSpriteSet>> = {};
 
@@ -2842,6 +3626,7 @@ function buildClassHeroSet(
       sideIdle: [s0, s1],
       sideIdleFlip: [s0f, s1f],
       ...buildAttackFrames('rogue', ROGUE_DOWN_0, ROGUE_UP_0, ROGUE_SIDE_0, ov),
+      ...buildExtraHeroPoses(ROGUE_DOWN_0, ROGUE_UP_0, ROGUE_SIDE_0, ov),
     };
   }
   if (classId === 'mage') {
@@ -2871,6 +3656,7 @@ function buildClassHeroSet(
       sideIdle: [s0, s1],
       sideIdleFlip: [s0f, s1f],
       ...buildAttackFrames('mage', MAGE_DOWN_0, MAGE_UP_0, MAGE_SIDE_0, ov),
+      ...buildExtraHeroPoses(MAGE_DOWN_0, MAGE_UP_0, MAGE_SIDE_0, ov),
     };
   }
   if (classId === 'archer') {
@@ -2900,6 +3686,7 @@ function buildClassHeroSet(
       sideIdle: [s0, s1],
       sideIdleFlip: [s0f, s1f],
       ...buildAttackFrames('archer', ARCHER_DOWN_0, ARCHER_UP_0, ARCHER_SIDE_0, ov),
+      ...buildExtraHeroPoses(ARCHER_DOWN_0, ARCHER_UP_0, ARCHER_SIDE_0, ov),
     };
   }
 
@@ -2933,6 +3720,7 @@ function buildClassHeroSet(
     sideIdle: [buildVariant(HERO_SIDE_0, false, ov), buildVariant(HERO_SIDE_1, false, ov)],
     sideIdleFlip: [buildVariant(HERO_SIDE_0, true, ov), buildVariant(HERO_SIDE_1, true, ov)],
     ...buildAttackFrames('knight', HERO_DOWN_0, HERO_UP_0, HERO_SIDE_0, ov),
+    ...buildExtraHeroPoses(HERO_DOWN_0, HERO_UP_0, HERO_SIDE_0, ov),
   };
 }
 
@@ -2953,6 +3741,7 @@ export function getHeroSpritesForClassAndSlot(classId: ClassId, slot: number): H
       sideIdle: b.heroSideIdle,
       sideIdleFlip: b.heroSideIdleFlip,
       ...buildAttackFrames('knight', HERO_DOWN_0, HERO_UP_0, HERO_SIDE_0, undefined),
+      ...buildExtraHeroPoses(HERO_DOWN_0, HERO_UP_0, HERO_SIDE_0, undefined),
     };
     cachedHeroSets[key] = set;
     return set;

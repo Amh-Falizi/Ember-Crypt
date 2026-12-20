@@ -31,6 +31,39 @@ interface FaintStar {
 const HEARTH_CX = 160;
 const HEARTH_Y = 128;
 
+// Shared blade rows along a crisp (+1, -3) tilt (~18.4 deg right lean)
+// anchored at (158, 125) inside the glowing ash mound.
+const PLANTED_BLADE_ROWS: ReadonlyArray<readonly [number, number, readonly string[]]> = [
+  [125, 158, ['l', 'a']],
+  [124, 158, ['l', 'a']],
+  [123, 158, ['l', 'a', 'w']],
+  [122, 158, ['l', 'a', 'w']],
+  [121, 159, ['l', 'a', 'w']],
+  [120, 159, ['l', 'a', 'w']],
+  [119, 159, ['l', 'a', 'w']],
+  [118, 160, ['l', 'a', 'w']],
+  [117, 160, ['l', 'a', 'w']],
+  [116, 160, ['l', 'a', 'w']],
+  [115, 161, ['l', 'a', 'w']],
+  [114, 161, ['l', 'a', 'w']],
+  [113, 161, ['l', 'a', 'w']],
+  [112, 162, ['l', 'a', 'w']],
+  [111, 162, ['l', 'a', 'w']],
+  [110, 162, ['l', 'a', 'w']],
+  [109, 163, ['l', 'a', 'w']],
+  [108, 163, ['l', 'a', 'w']],
+];
+
+const PLANTED_GUARD_UNDERSIDE: ReadonlyArray<readonly [number, number]> = [
+  [161, 105],
+  [162, 106],
+  [163, 107],
+  [164, 107],
+  [165, 107],
+  [166, 107],
+  [167, 107],
+];
+
 /**
  * Dedicated 320x180 fading-ember pixel crypt ruin scene for the Game Over screen.
  * Deliberately somber and still compared to the Main Menu entrance: cracked stonework,
@@ -198,7 +231,7 @@ export class GameOverSceneRenderer {
     ctx.fillStyle = PALETTE_HEX.stoneSlate;
     ctx.fillRect(HEARTH_CX - 18, HEARTH_Y - 1, 36, 1);
 
-    // Mound of cooled gray ash inside the hearth
+    // Mound of cooled gray ash inside the hearth (rear silhouette behind blade)
     ctx.fillStyle = PALETTE_HEX.stoneSlate;
     ctx.fillRect(HEARTH_CX - 14, HEARTH_Y - 3, 28, 3);
     ctx.fillRect(HEARTH_CX - 9, HEARTH_Y - 5, 18, 2);
@@ -206,15 +239,16 @@ export class GameOverSceneRenderer {
     ctx.fillRect(HEARTH_CX - 6, HEARTH_Y - 4, 4, 1);
     ctx.fillRect(HEARTH_CX + 3, HEARTH_Y - 3, 5, 1);
 
-    // Quiet fallen sword silhouette tilted beside the hearth
-    ctx.fillStyle = PALETTE_HEX.ink;
-    ctx.fillRect(HEARTH_CX - 34, HEARTH_Y + 4, 12, 3);
+    // Heroic tilted broadsword planted slightly off-center inside the glowing ember mound
+    this.drawPlantedSword(ctx);
+
+    // Foreground ash ridge & cooled ember crust overlapping the buried blade tip
+    ctx.fillStyle = PALETTE_HEX.stoneSlate;
+    ctx.fillRect(HEARTH_CX - 7, HEARTH_Y - 4, 14, 2);
+    ctx.fillRect(HEARTH_CX - 12, HEARTH_Y - 2, 24, 2);
     ctx.fillStyle = PALETTE_HEX.steel;
-    ctx.fillRect(HEARTH_CX - 32, HEARTH_Y + 4, 8, 2);
-    ctx.fillStyle = PALETTE_HEX.woodDark;
-    ctx.fillRect(HEARTH_CX - 24, HEARTH_Y + 4, 3, 2);
-    ctx.fillStyle = PALETTE_HEX.gold;
-    ctx.fillRect(HEARTH_CX - 25, HEARTH_Y + 2, 1, 6);
+    ctx.fillRect(HEARTH_CX - 5, HEARTH_Y - 3, 3, 1);
+    ctx.fillRect(HEARTH_CX + 2, HEARTH_Y - 2, 4, 1);
 
     // Soft dark vignette framing top and bottom
     ctx.fillStyle = 'rgba(9, 6, 14, 0.48)';
@@ -292,6 +326,92 @@ export class GameOverSceneRenderer {
       ctx.fillRect(cx - span, springY + dy, span * 2, 1);
     }
     ctx.fillRect(cx - radius, springY, radius * 2, baseY - springY);
+  }
+
+  private drawPlantedSword(ctx: CanvasRenderingContext2D): void {
+    const colorMap: Record<string, string> = {
+      l: PALETTE_HEX.stoneLight,
+      a: PALETTE_HEX.steel,
+      w: PALETTE_HEX.bone,
+      b: PALETTE_HEX.woodDark,
+      n: PALETTE_HEX.wood,
+      y: PALETTE_HEX.gold,
+    };
+
+    const pixels = new Map<string, [number, number, string]>();
+    const put = (x: number, y: number, ch: string) => {
+      pixels.set(`${x},${y}`, [x, y, ch]);
+    };
+
+    // Blade rising cleanly from the ash bed
+    for (const [y, x0, cols] of PLANTED_BLADE_ROWS) {
+      cols.forEach((ch, idx) => put(x0 + idx, y, ch));
+    }
+
+    // Perpendicular tilted crossguard (~10px wide, solid collar directly under grip & over blade)
+    const guardTop: ReadonlyArray<readonly [number, number]> = [
+      [160, 104],
+      [161, 104],
+      [162, 105],
+      [163, 105],
+      [164, 105],
+      [165, 105],
+      [163, 106],
+      [164, 106],
+      [165, 106],
+      [166, 106],
+      [167, 106],
+      [168, 107],
+      [169, 107],
+    ];
+    for (const [x, y] of guardTop) put(x, y, 'y');
+    for (const [x, y] of PLANTED_GUARD_UNDERSIDE) put(x, y, 'n');
+
+    // Leather grip continuing the right tilt cleanly (4px tall)
+    const gripRows: ReadonlyArray<readonly [number, number]> = [
+      [104, 164],
+      [103, 165],
+      [102, 165],
+      [101, 166],
+    ];
+    for (const [y, x0] of gripRows) {
+      put(x0, y, 'b');
+      put(x0 + 1, y, 'n');
+    }
+
+    // Compact rounded gold pommel cap aligned with the tilted grip axis
+    put(166, 100, 'y');
+    put(167, 100, 'n');
+    put(165, 99, 'n');
+    put(166, 99, 'w');
+    put(167, 99, 'y');
+    put(166, 98, 'y');
+    put(167, 98, 'n');
+
+    // 1px dark ink outline around the entire sword silhouette
+    ctx.fillStyle = PALETTE_HEX.ink;
+    const outlineSeen = new Set<string>();
+    const dirs: ReadonlyArray<readonly [number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const [x, y] of pixels.values()) {
+      for (const [dx, dy] of dirs) {
+        const key = `${x + dx},${y + dy}`;
+        if (!pixels.has(key) && !outlineSeen.has(key)) {
+          outlineSeen.add(key);
+          ctx.fillRect(x + dx, y + dy, 1, 1);
+        }
+      }
+    }
+
+    // Solid pixel fill over outline
+    for (const [x, y, ch] of pixels.values()) {
+      ctx.fillStyle = colorMap[ch];
+      ctx.fillRect(x, y, 1, 1);
+    }
   }
 
   private initStars(): void {
@@ -406,7 +526,27 @@ export class GameOverSceneRenderer {
     ctx.fillStyle = `rgba(232, 106, 36, ${(0.07 + heat * 0.14).toFixed(2)})`;
     ctx.fillRect(HEARTH_CX - 16, HEARTH_Y - 14, 32, 14);
 
-    // Dim glowing coal pixels nestled in the cooled ash mound
+    // Soft animated ember rim glow catching the sword edge & crossguard underside
+    for (const [y, x0, cols] of PLANTED_BLADE_ROWS) {
+      if (y > 123 || y < 109) continue;
+      const prox = Math.max(0, Math.min(1, (y - 108) / 15));
+      const edgeX = x0 + cols.length - 1;
+      const glowA = (0.14 + prox * 0.42) * heat;
+      ctx.fillStyle = `rgba(232, 106, 36, ${glowA.toFixed(2)})`;
+      ctx.fillRect(edgeX, y, 1, 1);
+      if (prox > 0.45) {
+        ctx.fillStyle = `rgba(247, 207, 79, ${((prox - 0.45) * 0.45 * heat).toFixed(2)})`;
+        ctx.fillRect(edgeX, y, 1, 1);
+      }
+      ctx.fillStyle = `rgba(201, 42, 62, ${(0.08 + prox * 0.2 * heat).toFixed(2)})`;
+      ctx.fillRect(x0, y, 1, 1);
+    }
+    ctx.fillStyle = `rgba(232, 106, 36, ${(0.12 + heat * 0.24).toFixed(2)})`;
+    for (const [gx, gy] of PLANTED_GUARD_UNDERSIDE) {
+      ctx.fillRect(gx, gy, 1, 1);
+    }
+
+    // Dim glowing coal pixels nestled in the cooled ash mound (overlapping buried blade tip)
     ctx.fillStyle = `rgba(201, 42, 62, ${(0.45 + heat * 0.45).toFixed(2)})`;
     ctx.fillRect(HEARTH_CX - 11, HEARTH_Y - 3, 22, 2);
     ctx.fillStyle = `rgba(232, 106, 36, ${(0.3 + heat * 0.55).toFixed(2)})`;

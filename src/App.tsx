@@ -95,9 +95,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    engineRef.current?.setModalOpen(
-      hud.mode === 'title' && (showCoopLobby || titleStep === 'class_select')
-    );
     engineRef.current?.setTitleView(
       showCoopLobby ? 'coop_lobby' : titleStep
     );
@@ -200,7 +197,14 @@ export default function App() {
 
           {/* Active Gameplay Perimeter HUD (leaves central playfield >=85% clear) */}
           {hud.mode === 'playing' && (
-            <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-2 sm:p-3.5">
+            <div
+              className="pointer-events-none absolute inset-0 flex flex-col justify-between p-2 sm:p-3.5 transition-opacity duration-150"
+              style={{
+                opacity: hud.defeating
+                  ? Math.max(0, 1 - (hud.defeatProgress ?? 0) * 1.9)
+                  : 1,
+              }}
+            >
               {/* Top Perimeter Strip */}
               <div className="flex items-start justify-between gap-2">
                 {/* Top-Left: Hearts + XP Bar */}
@@ -304,7 +308,11 @@ export default function App() {
                 </div>
 
                 {/* Top-Right: Square Utility Buttons */}
-                <div className="flex items-center gap-1.5 pointer-events-auto">
+                <div
+                  className={`flex items-center gap-1.5 ${
+                    hud.defeating ? 'pointer-events-none' : 'pointer-events-auto'
+                  }`}
+                >
                   <button
                     type="button"
                     tabIndex={-1}
@@ -400,6 +408,15 @@ export default function App() {
                   <span>FOES {hud.enemiesRemaining}</span>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Quiet skip hint shown once defeat skip unlocks */}
+          {hud.defeating && hud.defeatSkipReady && (
+            <div className="defeat-skip-hint pointer-events-none absolute bottom-3 sm:bottom-5 inset-x-0 flex justify-center z-20 px-4">
+              <span className="text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow tracking-wide text-center">
+                TAP OR PRESS ANY KEY TO SKIP
+              </span>
             </div>
           )}
 
@@ -537,7 +554,7 @@ export default function App() {
       </div>
 
       {/* Mobile-only on-screen touch controls during active play */}
-      {hud.mode === 'playing' && (
+      {hud.mode === 'playing' && !hud.defeating && (
         <TouchControls
           onMove={(dx, dy) => engineRef.current?.setVirtualMove(dx, dy)}
           onAttack={() => engineRef.current?.triggerVirtualAttack()}

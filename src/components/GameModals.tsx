@@ -578,11 +578,23 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 }) => {
   const [initials, setInitials] = React.useState(() => sanitizeInitials(hud.lastInitials));
   const [justSaved, setJustSaved] = React.useState(false);
+  const initialsInputRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     setInitials(sanitizeInitials(hud.lastInitials));
     setJustSaved(false);
   }, [hud.lastRunId, hud.lastInitials]);
+
+  React.useEffect(() => {
+    if (!hud.qualifiesForHighScore) return;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const id = window.setTimeout(() => {
+      initialsInputRef.current?.focus({ preventScroll: true });
+    }, reduced ? 0 : 420);
+    return () => window.clearTimeout(id);
+  }, [hud.qualifiesForHighScore, hud.lastRunId]);
 
   const isNewBest = hud.score > 0 && hud.score >= hud.highScore;
 
@@ -602,7 +614,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       aria-label="Game Over"
     >
       {/* Header & Compact Run Summary floating directly over the fading-ember crypt */}
-      <div className="flex flex-col items-center gap-2">
+      <div className="gameover-stagger-1 flex flex-col items-center gap-2">
         <h2 className="text-lg sm:text-2xl text-[#c92a3e] pixel-text-shadow leading-none">
           GAME OVER
         </h2>
@@ -633,7 +645,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       </div>
 
       {/* Center floating initials prompt & Top 10 high score table */}
-      <div className="w-full max-w-lg flex flex-col gap-3">
+      <div className="gameover-stagger-2 w-full max-w-lg flex flex-col gap-3">
         {hud.qualifiesForHighScore && (
           <form
             onSubmit={handleSubmit}
@@ -646,9 +658,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               {isNewBest ? 'NEW BEST!' : 'TOP 10!'} INITIALS
             </label>
             <input
+              ref={initialsInputRef}
               id="high-score-initials"
               type="text"
-              autoFocus
               maxLength={MAX_INITIALS_LEN}
               value={initials}
               onChange={(e) => setInitials(sanitizeInitials(e.target.value))}
@@ -730,7 +742,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       </div>
 
       {/* Bottom Actions & Hint */}
-      <div className="flex flex-col items-center gap-2 w-full max-w-md">
+      <div className="gameover-stagger-3 flex flex-col items-center gap-2 w-full max-w-md">
         <div className="flex flex-col sm:flex-row gap-2.5 w-full justify-center">
           <button
             type="button"
