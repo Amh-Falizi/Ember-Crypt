@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClassId, UpgradeId } from '../game/rules';
+import { ClassId, PowerUpId, UpgradeId } from '../game/rules';
 
 export const PixelHeart: React.FC<{ state: 'full' | 'half' | 'empty'; className?: string }> = ({
   state,
@@ -172,6 +172,83 @@ export const PixelUpgradeIcon: React.FC<{ id: UpgradeId; className?: string }> =
           <path d="M2 4h3v4H2V4z" fill="#463959" />
           <path d="M5 3h3v6H5V3z" fill="#8d48c4" />
           <path d="M8 2h3v8H8V2z" fill="#f4eedc" />
+        </svg>
+      );
+    case 'searing_brand':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M5 1h2v2h2v2h1v4H9v1H8v1H4v-1H3V9H2V5h1V3h2V1z" fill="#c92a3e" />
+          <path d="M5 3h2v2h1v4H7v1H5V9H4V5h1V3z" fill="#e86a24" />
+          <rect x="5" y="6" width="2" height="2" fill="#f7cf4f" />
+          <rect x="5" y="7" width="1" height="1" fill="#f4eedc" />
+        </svg>
+      );
+    case 'frostbite':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M5 1h2v4h4v2H7v4H5V7H1V5h4V1z" fill="#38b6d6" />
+          <path d="M2 2h2v2H2V2zm6 0h2v2H8V2zM2 8h2v2H2V8zm6 0h2v2H8V8z" fill="#9ea2b8" />
+          <rect x="5" y="5" width="2" height="2" fill="#f4eedc" />
+        </svg>
+      );
+    case 'wrath':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M1 1h2v3h1v1h4V4h1V1h2v4h-1v1H9v2H8v2H4V8H3V6H2V5H1V1z" fill="#c92a3e" />
+          <rect x="4" y="5" width="4" height="2" fill="#f7cf4f" />
+          <rect x="5" y="6" width="2" height="2" fill="#f4eedc" />
+        </svg>
+      );
+  }
+};
+
+export const PixelPowerUpIcon: React.FC<{ id: PowerUpId; className?: string }> = ({
+  id,
+  className = 'w-4 h-4',
+}) => {
+  switch (id) {
+    case 'fury':
+      return (
+        <svg viewBox="0 0 10 10" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M4 0h2v1h1v1h1v1h1v4H8v1H7v1H6v1H4V9H3V8H2V7H1V3h1V2h1V1h1V0z" fill="#0d0814" />
+          <path d="M4 1h2v1h1v1h1v4H7v1H3V7H2V3h1V2h1V1z" fill="#e86a24" />
+          <path d="M4 3h2v3H4V3z" fill="#f7cf4f" />
+          <rect x="4" y="4" width="2" height="2" fill="#f4eedc" />
+        </svg>
+      );
+    case 'haste':
+      return (
+        <svg viewBox="0 0 10 10" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M4 0h4v4H6v1h2v2H6v1H4v2H2V7h1V5H0V3h2V2h1V1h1V0z" fill="#0d0814" />
+          <path d="M4 1h3v2H5v1h3v1H5v2H4v1H3V5H1V4h2V2h1V1z" fill="#f7cf4f" />
+          <rect x="3" y="2" width="2" height="2" fill="#f4eedc" />
+        </svg>
+      );
+    case 'overcharge':
+      return (
+        <svg viewBox="0 0 10 10" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M4 0h2v2h2v2h2v2H8v2H6v2H4V8H2V6H0V4h2V2h2V0z" fill="#0d0814" />
+          <path d="M4 1h2v2h2v2H6v2H4V5H2V3h2V1z" fill="#8d48c4" />
+          <rect x="4" y="3" width="2" height="2" fill="#f4eedc" />
+          <rect x="3" y="4" width="4" height="1" fill="#38b6d6" />
+        </svg>
+      );
+    case 'frost':
+      return (
+        <svg viewBox="0 0 10 10" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M4 0h2v3h3v2H6v3H4V5H1V3h3V0z" fill="#0d0814" />
+          <path d="M4 1h2v3h3v2H6v3H4V6H1V4h3V1z" fill="#38b6d6" />
+          <rect x="4" y="4" width="2" height="2" fill="#f4eedc" />
+        </svg>
+      );
+    case 'wrath':
+      return (
+        <svg viewBox="0 0 10 10" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M1 0h2v2h1v1h2V2h1V0h2v4H8v3H7v2H3V7H2V4H1V0z" fill="#0d0814" />
+          <path d="M1 1h2v3h4V1h2v3H8v3H6v1H4V7H2V4H1V1z" fill="#c92a3e" />
+          <rect x="4" y="4" width="2" height="2" fill="#f4eedc" />
+          <rect x="2" y="2" width="1" height="1" fill="#f7cf4f" />
+          <rect x="7" y="2" width="1" height="1" fill="#f7cf4f" />
         </svg>
       );
   }

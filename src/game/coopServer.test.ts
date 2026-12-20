@@ -536,3 +536,105 @@ test('CoopRoom clears pendingSlashes, dashTimer, and input buffers across chambe
   const staleSlashes = room.drainEvents().filter((e) => e.type === 'slash');
   assert.equal(staleSlashes.length, 0);
 });
+
+test('CoopRoom isolates temporary power-up buffs to grabbing player, emits pickup/expire events, and syncs enemy status flags', () => {
+  const room = new CoopRoom('PWRU');
+  const p1 = room.addPlayer('p1', 'Alice', 'knight')!;
+  const p2 = room.addPlayer('p2', 'Bob', 'archer')!;
+  p1.x = 120;
+  p1.y = 100;
+  p2.x = 200;
+  p2.y = 100;
+
+  const roomAny = room as unknown as {
+    pickups: Array<{
+      id: number;
+      kind: 'powerup';
+      powerUpId: 'fury' | 'frost';
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      value: number;
+      life: number;
+      phase: number;
+    }>;
+    spawnEnemy: (kind: 'slime', x?: number, y?: number) => void;
+    enemies: Array<{
+      id: number;
+      kind: string;
+      x: number;
+      y: number;
+      hp: number;
+      burnTimer: number;
+      burnTickTimer: number;
+      burnTickDamage: number;
+      slowTimer: number;
+      slowFactor: number;
+    }>;
+    players: Map<
+      string,
+      {
+        activePowerUp: { id: 'fury' | 'frost'; remaining: number; duration: number } | null;
+      }
+    >;
+  };
+
+  roomAny.pickups.push({
+    id: 5001,
+    kind: 'powerup',
+    powerUpId: 'frost',
+    x: p1.x,
+    y: p1.y,
+    vx: 0,
+    vy: 0,
+    value: 1,
+    life: 12,
+    phase: 0,
+  });
+
+  room.drainEvents();
+  room.step(1 / 30);
+
+  const pickupEvents = room.drainEvents();
+  const picked = pickupEvents.find((e) => e.type === 'powerup_pickup');
+  assert.ok(picked && picked.type === 'powerup_pickup');
+  assert.equal(picked.playerId, 'p1');
+  assert.equal(picked.powerUpId, 'frost');
+
+  const snapAfterGrab = room.getSnapshot();
+  const s1 = snapAfterGrab.players.find((p) => p.id === 'p1')!;
+  const s2 = snapAfterGrab.players.find((p) => p.id === 'p2')!;
+  assert.equal(s1.activePowerUp?.id, 'frost');
+  assert.equal(s2.activePowerUp, null, 'Teammate must NOT receive another player pickup buff');
+
+  // Verify burning & chilled snapshot flags propagate from enemy state
+  roomAny.spawnEnemy('slime', 140, 100);
+  const slime = roomAny.enemies.find((e) => e.kind === 'slime')!;
+  slime.burnTimer = 2.0;
+  slime.burnTickTimer = 0.5;
+  slime.burnTickDamage = 4;
+  slime.slowTimer = 1.5;
+  slime.slowFactor = 0.55;
+  const statusSnap = room.getSnapshot();
+  const snapSlime = statusSnap.enemies.find((e) => e.id === slime.id)!;
+  assert.equal(snapSlime.burning, true);
+  assert.equal(snapSlime.chilled, true);
+
+  // Verify expiry emits powerup_expire and clears activePowerUp
+  const p1State = roomAny.players.get('p1')!;
+  p1State.activePowerUp!.remaining = 0.01;
+  room.drainEvents();
+  room.step(1 / 30);
+  const expireEv = room.drainEvents().find((e) => e.type === 'powerup_expire');
+  assert.ok(expireEv && expireEv.type === 'powerup_expire');
+  assert.equal(expireEv.playerId, 'p1');
+  assert.equal(expireEv.powerUpId, 'frost');
+  assert.equal(room.getSnapshot().players.find((p) => p.id === 'p1')!.activePowerUp, null);
+
+  // Verify restartRun clears activePowerUp on players
+  p1State.activePowerUp = { id: 'fury', remaining: 8, duration: 9.5 };
+  room.restartRun();
+  assert.equal(room.getSnapshot().players.find((p) => p.id === 'p1')!.activePowerUp, null);
+});
+

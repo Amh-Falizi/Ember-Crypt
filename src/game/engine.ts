@@ -3,6 +3,7 @@ import { MusicTrack, RetroAudio } from './audio';
 import { PALETTE_HEX } from './palette';
 import { TitleSceneRenderer } from './titleScene';
 import {
+  ActivePowerUp,
   addXp,
   applyEliteModifiers,
   applyUpgrade,
@@ -23,6 +24,7 @@ import {
   DEFAULT_TITLE_PROPS,
   DOOR_TRIGGER_RADIUS,
   DoorSide,
+  ENEMY_BURN_TICK_INTERVAL,
   EnemyKind,
   findRandomLavaEruptionSpot,
   GAME_H,
@@ -55,12 +57,19 @@ import {
   pickShapeEnemySpawnPoint,
   PillarDef,
   PlayerStats,
+  POWERUP_BLINK_SECONDS,
+  POWERUP_DEFS,
+  POWERUP_EXPIRE_WARN_SECONDS,
+  POWERUP_TTL_SECONDS,
+  PowerUpId,
   ProjectileStyle,
   qualifiesForHighScores,
   Rect,
+  resolveAttackHit,
   resolveProjectileAngles,
   resolveWorldObstacles,
   rollChamberDoors,
+  rollPowerUpDrop,
   rollUpgradeChoices,
   ROOM_BOTTOM,
   ROOM_GRID_COLS,
@@ -183,6 +192,7 @@ export interface HudSnapshot {
   upgradeChoices: UpgradeDef[];
   selectedUpgradeIndex: number;
   activeUpgrades: Partial<Record<UpgradeId, number>>;
+  activePowerUp?: ActivePowerUp | null;
   endReason: 'defeat' | null;
   startingRun?: boolean;
   defeating?: boolean;
@@ -205,6 +215,7 @@ export interface HudSnapshot {
     maxHp: number;
     downed: boolean;
     color: string;
+    activePowerUp?: ActivePowerUp | null;
   }>;
 }
 
@@ -239,6 +250,12 @@ interface EnemyEntity {
   spawnAnimTimer?: number;
   slashHitIds: number;
   lavaBurnTimer: number;
+  burnTimer: number;
+  burnTickTimer: number;
+  burnTickDamage: number;
+  slowTimer: number;
+  slowFactor: number;
+  bossMidDropDone?: boolean;
   isElite?: boolean;
   isChampion?: boolean;
 }
@@ -275,7 +292,7 @@ interface ProjectileEntity {
 }
 
 interface PickupEntity {
-  kind: 'coin' | 'xp' | 'heart';
+  kind: 'coin' | 'xp' | 'heart' | 'powerup';
   x: number;
   y: number;
   vx: number;
@@ -283,6 +300,7 @@ interface PickupEntity {
   value: number;
   life: number;
   phase: number;
+  powerUpId?: PowerUpId;
 }
 
 interface SlashArcEffect {
@@ -487,6 +505,7 @@ export class EmberCryptEngine {
   private coopEnemyDeathTimers = new Map<number, number>();
   private flameDropTimer = 0;
   private vampKillCounter = 0;
+  private activePowerUp: ActivePowerUp | null = null;
   private squashX = 1;
   private squashY = 1;
 
@@ -1228,10 +1247,21 @@ export class EmberCryptEngine {
           this.audio.sfxSwing();
           break;
         case 'hit':
-          this.spawnFloatText(`${ev.amount}`, ev.x, ev.y - 8, ev.color);
-          this.spawnBurst(ev.x, ev.y, ev.heavy ? 8 : 5, ev.color, 52);
-          if (ev.heavy) this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
-          this.audio.sfxHit();
+          this.spawnFloatText(
+            ev.crit ? `${ev.amount}!` : `${ev.amount}`,
+            ev.x,
+            ev.y - (ev.crit ? 10 : 8),
+            ev.crit ? PALETTE_HEX.gold : ev.color
+          );
+          this.spawnBurst(ev.x, ev.y, ev.crit ? 12 : ev.heavy ? 8 : 5, ev.crit ? PALETTE_HEX.gold : ev.color, ev.crit ? 68 : 52);
+          if (ev.crit) {
+            this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.28);
+            this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
+            this.audio.sfxCrit();
+          } else {
+            if (ev.heavy) this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
+            this.audio.sfxHit();
+          }
           break;
         case 'kill': {
           const c =
@@ -1302,6 +1332,20 @@ export class EmberCryptEngine {
           } else {
             this.spawnBurst(ev.x, ev.y, 6, PALETTE_HEX.crimson, 36);
             this.audio.sfxHeart();
+          }
+          break;
+        case 'powerup_pickup': {
+          const def = POWERUP_DEFS[ev.powerUpId];
+          this.spawnBurst(ev.x, ev.y, 12, def.accent, 58, 2);
+          this.spawnFloatText(def.pickupText, ev.x, ev.y - 12, def.accent);
+          if (ev.playerId === this.coopPlayerId) {
+            this.audio.sfxPowerUp();
+          }
+          break;
+        }
+        case 'powerup_expire':
+          if (ev.playerId === this.coopPlayerId) {
+            this.audio.sfxPowerUpExpire();
           }
           break;
         case 'lightning':
@@ -1861,6 +1905,8 @@ export class EmberCryptEngine {
     this.coopAttackAnims.clear();
     this.coopBossSpawnTimers.clear();
     this.coopEnemyDeathTimers.clear();
+    this.activePowerUp = null;
+    this.vampKillCounter = 0;
     this.squashX = 1;
     this.squashY = 1;
 
@@ -2437,6 +2483,12 @@ export class EmberCryptEngine {
       spawnAnimTimer: kind === 'boss' ? 0.65 : 0,
       slashHitIds: -1,
       lavaBurnTimer: 0,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnTickDamage: 0,
+      slowTimer: 0,
+      slowFactor: 1,
+      bossMidDropDone: false,
       isElite: isElite || isChampion,
       isChampion,
     });
@@ -2868,7 +2920,19 @@ export class EmberCryptEngine {
   }
 
   private updatePlayer(dt: number): void {
-    const derived = computeDerivedCombat(this.stats.upgrades, this.selectedClass);
+    if (this.activePowerUp) {
+      this.activePowerUp.remaining -= dt;
+      if (this.activePowerUp.remaining <= 0) {
+        this.activePowerUp = null;
+        this.audio.sfxPowerUpExpire();
+        this.emitHud();
+      }
+    }
+    const derived = computeDerivedCombat(
+      this.stats.upgrades,
+      this.selectedClass,
+      this.activePowerUp?.id ?? null
+    );
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.slashCooldown = Math.max(0, this.slashCooldown - dt);
@@ -2991,7 +3055,12 @@ export class EmberCryptEngine {
 
   private performAttack(derived: ReturnType<typeof computeDerivedCombat>): void {
     if (derived.attackStyle === 'projectile') {
-      const angles = resolveProjectileAngles(this.facingAngle, derived.twinSlashLevel);
+      const angles = resolveProjectileAngles(
+        this.facingAngle,
+        derived.twinSlashLevel,
+        derived.bonusProjectiles,
+        derived.maxProjectiles
+      );
       for (const angle of angles) {
         const dx = Math.cos(angle);
         const dy = Math.sin(angle);
@@ -3133,14 +3202,31 @@ export class EmberCryptEngine {
           e.slashHitIds = strikeSlashId;
           hitSomething = true;
           const kb = e.kind === 'boss' ? derived.knockback * 0.34 : derived.knockback;
+          const hit = resolveAttackHit(
+            { ...derived, slashDamage: damage },
+            this.wave,
+            e.kind === 'boss'
+          );
+          if (hit.applyBurn) {
+            e.burnTimer = hit.burnDuration;
+            e.burnTickDamage = Math.max(e.burnTickDamage, hit.burnTickDamage);
+            if (e.burnTickTimer <= 0) e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
+          }
+          if (hit.applyFrost) {
+            const wasChilled = e.slowTimer > 0;
+            e.slowTimer = Math.max(e.slowTimer, hit.frostDuration);
+            e.slowFactor = Math.min(e.slowFactor, hit.frostSlowFactor);
+            if (!wasChilled) this.audio.sfxFrost();
+          }
           const killed = this.damageEnemy(
             e,
-            damage,
+            hit.damage,
             Math.cos(spec.angle) * kb,
             Math.sin(spec.angle) * kb,
-            slashColor
+            hit.isCrit ? PALETTE_HEX.gold : slashColor,
+            hit.isCrit
           );
-          if (killed) heavyKill = true;
+          if (killed || hit.isCrit) heavyKill = true;
 
           // Chain lightning arc
           if (derived.lightningLevel > 0) {
@@ -3212,11 +3298,16 @@ export class EmberCryptEngine {
       1
     );
 
-    const roll = Math.random();
-    if (roll < 0.28 && this.stats.hp < this.stats.maxHp) {
-      this.spawnPickup('heart', cx, cy, 2);
-    } else if (roll < 0.72) {
-      this.spawnPickup('coin', cx, cy, 2);
+    const powerDrop = rollPowerUpDrop('crate', this.countFloorPowerUps());
+    if (powerDrop) {
+      this.spawnPowerUpPickup(powerDrop, cx, cy);
+    } else {
+      const roll = Math.random();
+      if (roll < 0.28 && this.stats.hp < this.stats.maxHp) {
+        this.spawnPickup('heart', cx, cy, 2);
+      } else if (roll < 0.72) {
+        this.spawnPickup('coin', cx, cy, 2);
+      }
     }
   }
 
@@ -3225,26 +3316,47 @@ export class EmberCryptEngine {
     amount: number,
     kx: number,
     ky: number,
-    textColor: string
+    textColor: string,
+    isCrit = false
   ): boolean {
     e.hp -= amount;
-    e.flashTimer = 0.08;
+    e.flashTimer = isCrit ? 0.12 : 0.08;
     e.knockX += kx;
     e.knockY += ky;
 
-    this.spawnFloatText(`${amount}`, e.x, e.y - 8, textColor);
+    this.spawnFloatText(
+      isCrit ? `${amount}!` : `${amount}`,
+      e.x,
+      e.y - (isCrit ? 10 : 8),
+      textColor
+    );
     const hitAngle = Math.atan2(e.y - this.py, e.x - this.px);
     this.spawnDirectionalSparks(
       e.x,
       e.y,
       hitAngle,
-      7,
-      e.kind === 'slime' || e.kind === 'miniSlime'
-        ? PALETTE_HEX.slime
-        : e.kind === 'bat'
-          ? PALETTE_HEX.violet
-          : PALETTE_HEX.gold
+      isCrit ? 12 : 7,
+      isCrit
+        ? PALETTE_HEX.gold
+        : e.kind === 'slime' || e.kind === 'miniSlime'
+          ? PALETTE_HEX.slime
+          : e.kind === 'bat'
+            ? PALETTE_HEX.violet
+            : PALETTE_HEX.gold
     );
+
+    if (
+      e.kind === 'boss' &&
+      !e.bossMidDropDone &&
+      e.hp > 0 &&
+      e.hp <= e.maxHp * 0.55
+    ) {
+      e.bossMidDropDone = true;
+      const midDrop = rollPowerUpDrop('boss', this.countFloorPowerUps());
+      if (midDrop) {
+        this.spawnPowerUpPickup(midDrop, e.x, e.y + 8);
+      }
+    }
 
     if (e.hp <= 0) {
       e.hp = 0;
@@ -3257,7 +3369,11 @@ export class EmberCryptEngine {
       return true;
     }
 
-    this.audio.sfxHit();
+    if (isCrit) {
+      this.audio.sfxCrit();
+    } else {
+      this.audio.sfxHit();
+    }
     return false;
   }
 
@@ -3329,7 +3445,46 @@ export class EmberCryptEngine {
       this.spawnPickup('heart', e.x, e.y, 2);
     }
 
+    const powerSource =
+      e.kind === 'boss'
+        ? 'boss'
+        : e.isChampion
+          ? 'champion'
+          : e.isElite
+            ? 'elite'
+            : null;
+    if (powerSource) {
+      const powerDrop = rollPowerUpDrop(powerSource, this.countFloorPowerUps());
+      if (powerDrop) {
+        this.spawnPowerUpPickup(powerDrop, e.x, e.y);
+      }
+    }
+
     this.emitHud();
+  }
+
+  private countFloorPowerUps(): number {
+    let count = 0;
+    for (const pk of this.pickups) {
+      if (pk.kind === 'powerup') count += 1;
+    }
+    return count;
+  }
+
+  private spawnPowerUpPickup(powerUpId: PowerUpId, x: number, y: number): void {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 30 + Math.random() * 24;
+    this.pickups.push({
+      kind: 'powerup',
+      powerUpId,
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      value: 1,
+      life: POWERUP_TTL_SECONDS,
+      phase: Math.random() * Math.PI * 2,
+    });
   }
 
   private spawnPickup(kind: 'coin' | 'xp' | 'heart', x: number, y: number, value: number): void {
@@ -3537,6 +3692,28 @@ export class EmberCryptEngine {
           this.enemies.splice(i, 1);
         }
         continue;
+      }
+
+      if (e.burnTimer > 0) {
+        e.burnTimer = Math.max(0, e.burnTimer - dt);
+        e.burnTickTimer -= dt;
+        if (Math.random() < dt * 8) {
+          this.spawnBurst(e.x + (Math.random() - 0.5) * 8, e.y - 2, 1, PALETTE_HEX.ember, 18);
+        }
+        if (e.burnTickTimer <= 0) {
+          e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
+          const killed = this.damageEnemy(e, e.burnTickDamage, 0, 0, PALETTE_HEX.ember);
+          if (killed) continue;
+        }
+        if (e.burnTimer <= 0) e.burnTickDamage = 0;
+      }
+
+      if (e.slowTimer > 0) {
+        e.slowTimer = Math.max(0, e.slowTimer - dt);
+        if (Math.random() < dt * 6) {
+          this.spawnBurst(e.x + (Math.random() - 0.5) * 8, e.y - 1, 1, PALETTE_HEX.cyan, 14);
+        }
+        if (e.slowTimer <= 0) e.slowFactor = 1;
       }
 
       const toP = normalizeVector(this.px - e.x, this.py - e.y);
@@ -3896,6 +4073,10 @@ export class EmberCryptEngine {
         }
       }
 
+      if (e.slowTimer > 0) {
+        moveX *= e.slowFactor;
+        moveY *= e.slowFactor;
+      }
       moveX += e.knockX;
       moveY += e.knockY;
       e.knockX *= Math.pow(0.002, dt);
@@ -4018,7 +4199,11 @@ export class EmberCryptEngine {
       if (blocked) continue;
 
       if (pr.owner === 'player') {
-        const derived = computeDerivedCombat(this.stats.upgrades, this.selectedClass);
+        const derived = computeDerivedCombat(
+          this.stats.upgrades,
+          this.selectedClass,
+          this.activePowerUp?.id ?? null
+        );
         let consumed = false;
         for (const e of this.enemies) {
           if (e.dyingTimer > 0 || pr.hitEnemyIds.has(e.id)) continue;
@@ -4026,22 +4211,49 @@ export class EmberCryptEngine {
             pr.hitEnemyIds.add(e.id);
             const kb = e.kind === 'boss' ? pr.knockSpeed * 0.3 : pr.knockSpeed;
             const len = Math.hypot(pr.vx, pr.vy) || 1;
+            const hit = resolveAttackHit(
+              { ...derived, slashDamage: pr.damage },
+              this.wave,
+              e.kind === 'boss'
+            );
+            if (hit.applyBurn) {
+              e.burnTimer = hit.burnDuration;
+              e.burnTickDamage = Math.max(e.burnTickDamage, hit.burnTickDamage);
+              if (e.burnTickTimer <= 0) e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
+            }
+            if (hit.applyFrost) {
+              const wasChilled = e.slowTimer > 0;
+              e.slowTimer = Math.max(e.slowTimer, hit.frostDuration);
+              e.slowFactor = Math.min(e.slowFactor, hit.frostSlowFactor);
+              if (!wasChilled) this.audio.sfxFrost();
+            }
             const killed = this.damageEnemy(
               e,
-              pr.damage,
+              hit.damage,
               (pr.vx / len) * kb,
               (pr.vy / len) * kb,
-              pr.style === 'bolt' ? PALETTE_HEX.cyan : PALETTE_HEX.gold
+              hit.isCrit
+                ? PALETTE_HEX.gold
+                : derived.activePowerUp
+                  ? derived.slashColor
+                  : pr.style === 'bolt'
+                    ? PALETTE_HEX.cyan
+                    : PALETTE_HEX.gold,
+              hit.isCrit
             );
             if (derived.lightningLevel > 0) {
               this.triggerChainLightning(e, derived.lightningDamage);
             }
             this.shakeTrauma = Math.min(
               1,
-              this.shakeTrauma + (killed ? 0.28 : pr.style === 'bolt' ? 0.16 : 0.08)
+              this.shakeTrauma +
+                (hit.isCrit ? 0.28 : killed ? 0.28 : pr.style === 'bolt' ? 0.16 : 0.08)
             );
+            if (hit.isCrit) {
+              this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
+            }
             if (pr.style === 'bolt') {
-              this.spawnBurst(pr.x, pr.y, 7, PALETTE_HEX.cyan, 46);
+              this.spawnBurst(pr.x, pr.y, 7, derived.activePowerUp ? derived.slashColor : PALETTE_HEX.cyan, 46);
             }
             if (pr.pierce > 0) {
               pr.pierce -= 1;
@@ -4100,7 +4312,7 @@ export class EmberCryptEngine {
       const dist = Math.hypot(dx, dy);
 
       // Magnetize toward player when nearby
-      const magnetRadius = pk.kind === 'heart' ? 30 : 48;
+      const magnetRadius = pk.kind === 'heart' || pk.kind === 'powerup' ? 30 : 48;
       if (dist < magnetRadius && dist > 1) {
         const pull = 145 * (1 - dist / magnetRadius) + 55;
         pk.vx += (dx / dist) * pull * dt * 6;
@@ -4141,6 +4353,16 @@ export class EmberCryptEngine {
           this.audio.sfxHeart();
           this.spawnFloatText('+1HP', this.px, this.py - 12, PALETTE_HEX.crimson);
           this.spawnBurst(pk.x, pk.y, 6, PALETTE_HEX.crimson, 36);
+        } else if (pk.kind === 'powerup' && pk.powerUpId) {
+          const def = POWERUP_DEFS[pk.powerUpId];
+          this.activePowerUp = {
+            id: pk.powerUpId,
+            remaining: def.duration,
+            duration: def.duration,
+          };
+          this.audio.sfxPowerUp();
+          this.spawnFloatText(def.pickupText, this.px, this.py - 12, def.accent);
+          this.spawnBurst(pk.x, pk.y, 12, def.accent, 58, 2);
         }
         this.pickups.splice(i, 1);
         this.emitHud();
@@ -4351,6 +4573,25 @@ export class EmberCryptEngine {
       } else if (pk.kind === 'xp') {
         const frame = Math.floor(this.elapsedTime * 7 + pk.phase) % 2;
         ctx.drawImage(this.sprites.xpGem[frame], sx, sy);
+      } else if (pk.kind === 'powerup' && pk.powerUpId) {
+        const blinkHide =
+          pk.life < POWERUP_BLINK_SECONDS && Math.floor(this.elapsedTime * 14) % 2 === 0;
+        if (!blinkHide) {
+          const def = POWERUP_DEFS[pk.powerUpId];
+          const frame = Math.floor(this.elapsedTime * 6 + pk.phase) % 2;
+          ctx.save();
+          ctx.globalAlpha = 0.25 + Math.sin(this.elapsedTime * 8 + pk.phase) * 0.1;
+          ctx.fillStyle = def.accent;
+          ctx.beginPath();
+          ctx.ellipse(Math.round(pk.x), Math.round(pk.y + 3), 7, 3.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          ctx.drawImage(
+            this.sprites.powerUps[pk.powerUpId][frame],
+            Math.round(pk.x - 5),
+            Math.round(pk.y - 6 + bob)
+          );
+        }
       } else {
         const frame = Math.floor(this.elapsedTime * 4 + pk.phase) % 2;
         ctx.drawImage(this.sprites.heartFrames[frame], sx, sy);
@@ -5010,6 +5251,11 @@ export class EmberCryptEngine {
       ctx.globalAlpha = 0.45;
     }
 
+    // Active power-up rune aura beneath hero feet
+    if (this.activePowerUp && this.heroDeathTimer <= 0) {
+      this.drawPowerUpAura(ctx, this.px, this.py, this.activePowerUp);
+    }
+
     // Contact shadow
     ctx.fillStyle = 'rgba(13, 8, 20, 0.55)';
     ctx.fillRect(
@@ -5073,6 +5319,66 @@ export class EmberCryptEngine {
       dh
     );
     ctx.globalAlpha = 1;
+  }
+
+  private drawPowerUpAura(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    buff: ActivePowerUp
+  ): void {
+    const warn = buff.remaining <= POWERUP_EXPIRE_WARN_SECONDS;
+    if (warn && Math.floor(this.elapsedTime * 14) % 2 === 0) return;
+    const def = POWERUP_DEFS[buff.id];
+    const pulse = Math.sin(this.elapsedTime * 8) * 0.5 + 0.5;
+    const rx = 7.5 + pulse * 1.6;
+    const ry = 3.5 + pulse * 0.8;
+    const cx = Math.round(x);
+    const cy = Math.round(y + 4);
+    ctx.save();
+    ctx.globalAlpha = 0.24 + pulse * 0.16;
+    ctx.fillStyle = def.accent;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.72;
+    ctx.strokeStyle = def.accent;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawEnemyStatusTint(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    burning: boolean,
+    chilled: boolean
+  ): void {
+    const cx = Math.round(x);
+    const cy = Math.round(y);
+    if (chilled) {
+      ctx.save();
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = PALETTE_HEX.cyan;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 4, 6.5, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = PALETTE_HEX.bone;
+      ctx.fillRect(cx - 4 + (Math.floor(this.elapsedTime * 5) % 2), cy - 6, 1, 1);
+      ctx.fillRect(cx + 3, cy - 3 - (Math.floor(this.elapsedTime * 4) % 2), 1, 1);
+    }
+    if (burning) {
+      const flick = Math.floor(this.elapsedTime * 12) % 2;
+      ctx.fillStyle = PALETTE_HEX.ember;
+      ctx.fillRect(cx - 3 + flick, cy - 8, 2, 2);
+      ctx.fillRect(cx + 2 - flick, cy - 6, 2, 2);
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(cx - 2 + flick, cy - 7, 1, 1);
+    }
   }
 
   private drawEliteAura(
@@ -5241,6 +5547,10 @@ export class EmberCryptEngine {
       ctx.fillRect(Math.round(e.x - bw / 2), Math.round(e.y - 13), Math.ceil(bw * ratio), 2);
     }
 
+    if (e.dyingTimer <= 0 && (e.burnTimer > 0 || e.slowTimer > 0)) {
+      this.drawEnemyStatusTint(ctx, e.x, e.y, e.burnTimer > 0, e.slowTimer > 0);
+    }
+
     ctx.globalAlpha = 1;
   }
 
@@ -5254,7 +5564,9 @@ export class EmberCryptEngine {
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - progress * 0.9);
     // Outer ember/accent glow stroke
-    ctx.strokeStyle = isMini ? PALETTE_HEX.cyan : PALETTE_HEX.ember;
+    ctx.strokeStyle = sl.color === PALETTE_HEX.bone
+      ? (isMini ? PALETTE_HEX.cyan : PALETTE_HEX.ember)
+      : sl.color;
     ctx.lineWidth = isMini ? Math.max(1.5, 4 - progress * 2.5) : Math.max(2, 6 - progress * 4);
     ctx.beginPath();
     ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 2, startA, endA);
@@ -5520,6 +5832,27 @@ export class EmberCryptEngine {
         ctx.drawImage(this.sprites.coin[Math.floor(this.elapsedTime * 8 + pk.phase) % 2], sx, sy);
       } else if (pk.kind === 'xp') {
         ctx.drawImage(this.sprites.xpGem[Math.floor(this.elapsedTime * 7 + pk.phase) % 2], sx, sy);
+      } else if (pk.kind === 'powerup' && pk.powerUpId) {
+        const blinkHide =
+          pk.ttl !== undefined &&
+          pk.ttl < POWERUP_BLINK_SECONDS &&
+          Math.floor(this.elapsedTime * 14) % 2 === 0;
+        if (!blinkHide) {
+          const def = POWERUP_DEFS[pk.powerUpId];
+          const frame = Math.floor(this.elapsedTime * 6 + pk.phase) % 2;
+          ctx.save();
+          ctx.globalAlpha = 0.25 + Math.sin(this.elapsedTime * 8 + pk.phase) * 0.1;
+          ctx.fillStyle = def.accent;
+          ctx.beginPath();
+          ctx.ellipse(Math.round(pk.x), Math.round(pk.y + 3), 7, 3.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          ctx.drawImage(
+            this.sprites.powerUps[pk.powerUpId][frame],
+            Math.round(pk.x - 5),
+            Math.round(pk.y - 6 + bob)
+          );
+        }
       } else {
         const frame = Math.floor(this.elapsedTime * 4 + pk.phase) % 2;
         ctx.drawImage(this.sprites.heartFrames[frame], sx, sy);
@@ -5659,6 +5992,9 @@ export class EmberCryptEngine {
           if ((e.isElite || e.isChampion) && e.kind !== 'boss' && !e.dying) {
             this.drawEliteCrown(ctx, interp.x, interp.y, Boolean(e.isChampion));
           }
+          if (!e.dying && (e.burning || e.chilled)) {
+            this.drawEnemyStatusTint(ctx, interp.x, interp.y, Boolean(e.burning), Boolean(e.chilled));
+          }
           ctx.globalAlpha = 1;
         },
       });
@@ -5706,6 +6042,9 @@ export class EmberCryptEngine {
                     : heroSet.downIdle[idleFrame];
           }
 
+          if (p.activePowerUp && !p.downed) {
+            this.drawPowerUpAura(ctx, interp.x, interp.y, p.activePowerUp);
+          }
           ctx.fillStyle = 'rgba(13, 8, 20, 0.52)';
           ctx.fillRect(
             Math.round(interp.x - (p.downed ? 7 : 5)),
@@ -5839,6 +6178,7 @@ export class EmberCryptEngine {
         upgradeChoices: this.upgradeChoices,
         selectedUpgradeIndex: this.selectedUpgradeIndex,
         activeUpgrades: snap.activeUpgrades,
+        activePowerUp: self?.activePowerUp ?? null,
         endReason: this.endReason,
         defeating: this.defeatActive,
         defeatProgress: this.getDefeatProgress(),
@@ -5859,6 +6199,7 @@ export class EmberCryptEngine {
           maxHp: p.maxHp,
           downed: p.downed,
           color: PLAYER_SLOT_COLORS[p.slot % PLAYER_SLOT_COLORS.length],
+          activePowerUp: p.activePowerUp ?? null,
         })),
       });
       return;
@@ -5868,7 +6209,11 @@ export class EmberCryptEngine {
     const bossDef = getBossDef(boss?.bossKind ?? this.activeBossKind);
     const livingEnemies =
       this.enemies.filter((e) => e.dyingTimer <= 0).length + this.pendingSpawns.length;
-    const derived = computeDerivedCombat(this.stats.upgrades, this.selectedClass);
+    const derived = computeDerivedCombat(
+      this.stats.upgrades,
+      this.selectedClass,
+      this.activePowerUp?.id ?? null
+    );
     const dashReadyRatio =
       derived.dashCooldown <= 0
         ? 1
@@ -5912,6 +6257,7 @@ export class EmberCryptEngine {
       upgradeChoices: this.upgradeChoices,
       selectedUpgradeIndex: this.selectedUpgradeIndex,
       activeUpgrades: this.stats.upgrades,
+      activePowerUp: this.activePowerUp ? { ...this.activePowerUp } : null,
       endReason: this.endReason,
       startingRun: this.mode === 'title' && this.wipeActive && this.wipeKind === 'solo_start',
       defeating: this.defeatActive,

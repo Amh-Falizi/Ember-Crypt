@@ -9,6 +9,8 @@ import {
   BIOME_DEFS,
   BIOME_ORDER,
   biomeForBoss,
+  BOSS_FROST_DURATION,
+  BOSS_FROST_SLOW_FACTOR,
   BOSS_KINDS,
   BOSS_ROOM_SHAPES,
   buildMeleeSlashSchedule,
@@ -45,12 +47,17 @@ import {
   MAX_PLAYER_PROJECTILES,
   normalizeVector,
   oppositeDoorSide,
+  OVERCHARGE_MAX_PROJECTILES,
   pickNextRoomShape,
   pickRandomBossKind,
   pickShapeEnemySpawnPoint,
+  POWERUP_FLOOR_CAP,
+  POWERUP_ORDER,
+  resolveAttackHit,
   resolveCircleRect,
   resolveProjectileAngles,
   rollChamberDoors,
+  rollPowerUpDrop,
   rollUpgradeChoices,
   ROOM_GRID_COLS,
   ROOM_GRID_ROWS,
@@ -66,12 +73,14 @@ import {
   ROOM_TOP,
   ROOM_BOTTOM,
   sanitizeClassId,
+  sanitizePowerUpId,
   SHIFT_TELEGRAPH_SECONDS,
   shouldSlimeSplit,
   stepArrowBallistics,
   stepShiftBlocks,
   tickLavaPools,
   triggerRandomShift,
+  UPGRADE_POOL,
   xpThresholdForLevel,
 } from './rules';
 
@@ -691,5 +700,103 @@ test('high score helpers sanitize initials, sort by score/wave/kills/date, and c
   assert.deepEqual(loaded.highScores, []);
   assert.equal(loaded.lastInitials, '');
 });
+
+test('power-up modifiers apply distinct combat bonuses and Overcharge allows 4 shots', () => {
+  assert.deepEqual([...POWERUP_ORDER], ['fury', 'haste', 'overcharge', 'frost', 'wrath']);
+  assert.equal(sanitizePowerUpId('frost'), 'frost');
+  assert.equal(sanitizePowerUpId('bogus'), null);
+
+  const baseKnight = computeDerivedCombat({}, 'knight', null);
+  const furyKnight = computeDerivedCombat({}, 'knight', 'fury');
+  assert.ok(furyKnight.slashDamage > baseKnight.slashDamage);
+  assert.ok(furyKnight.knockback > baseKnight.knockback);
+  assert.ok(furyKnight.burnLevel > 0);
+
+  const hasteRogue = computeDerivedCombat({ swift_boots: 3 }, 'rogue', 'haste');
+  const baseRogue = computeDerivedCombat({ swift_boots: 3 }, 'rogue', null);
+  assert.ok(hasteRogue.moveSpeed > baseRogue.moveSpeed);
+  assert.ok(hasteRogue.slashCooldown < baseRogue.slashCooldown);
+  assert.ok(hasteRogue.slashCooldown >= 0.09);
+
+  const hasteArcher = computeDerivedCombat({}, 'archer', 'haste');
+  const baseArcher = computeDerivedCombat({}, 'archer', null);
+  assert.ok(hasteArcher.projectileSpeed > baseArcher.projectileSpeed);
+
+  const overchargeMage = computeDerivedCombat({}, 'mage', 'overcharge');
+  const baseMage = computeDerivedCombat({}, 'mage', null);
+  assert.equal(overchargeMage.slashRadius, baseMage.slashRadius + 8);
+  assert.ok(overchargeMage.slashHalfArc > baseMage.slashHalfArc);
+  assert.equal(overchargeMage.bonusProjectiles, 1);
+  assert.equal(overchargeMage.maxProjectiles, OVERCHARGE_MAX_PROJECTILES);
+  assert.equal(overchargeMage.projectilePierce, baseMage.projectilePierce + 1);
+  assert.equal(resolveProjectileAngles(0, 2, 0, MAX_PLAYER_PROJECTILES).length, 3);
+  assert.equal(resolveProjectileAngles(0, 2, 1, OVERCHARGE_MAX_PROJECTILES).length, 4);
+
+  const frostKnight = computeDerivedCombat({}, 'knight', 'frost');
+  assert.ok(frostKnight.frostLevel > 0);
+  assert.ok(frostKnight.frostDuration > 0);
+  assert.ok(frostKnight.frostSlowFactor < 1);
+
+  const wrathKnight = computeDerivedCombat({}, 'knight', 'wrath');
+  assert.equal(wrathKnight.critChance, 0.45);
+  assert.equal(wrathKnight.critMultiplier, 2.0);
+});
+
+test('resolveAttackHit handles crits, burn ticks, and boss-attenuated frost', () => {
+  const wrath = computeDerivedCombat({}, 'knight', 'wrath');
+  const critHit = resolveAttackHit(wrath, 1, false, () => 0.1);
+  const normalHit = resolveAttackHit(wrath, 1, false, () => 0.9);
+  assert.equal(critHit.isCrit, true);
+  assert.equal(critHit.damage, wrath.slashDamage * 2);
+  assert.equal(normalHit.isCrit, false);
+  assert.equal(normalHit.damage, wrath.slashDamage);
+
+  const fury = computeDerivedCombat({}, 'knight', 'fury');
+  const burnW1 = resolveAttackHit(fury, 1, false, () => 0.9);
+  const burnW6 = resolveAttackHit(fury, 6, false, () => 0.9);
+  assert.equal(burnW1.applyBurn, true);
+  assert.ok(burnW1.burnTickDamage >= 2);
+  assert.ok(burnW6.burnTickDamage > burnW1.burnTickDamage);
+
+  const frost = computeDerivedCombat({}, 'knight', 'frost');
+  const regularFrost = resolveAttackHit(frost, 1, false, () => 0.9);
+  const bossFrost = resolveAttackHit(frost, 1, true, () => 0.9);
+  assert.equal(regularFrost.applyFrost, true);
+  assert.equal(bossFrost.applyFrost, true);
+  assert.ok(bossFrost.frostDuration <= BOSS_FROST_DURATION);
+  assert.ok(bossFrost.frostDuration < regularFrost.frostDuration);
+  assert.ok(bossFrost.frostSlowFactor >= BOSS_FROST_SLOW_FACTOR);
+  assert.ok(bossFrost.frostSlowFactor > regularFrost.frostSlowFactor);
+});
+
+test('rollPowerUpDrop enforces floor cap and drop chances per source', () => {
+  assert.equal(rollPowerUpDrop('boss', POWERUP_FLOOR_CAP, () => 0.0), null);
+  assert.equal(rollPowerUpDrop('champion', POWERUP_FLOOR_CAP, () => 0.0), null);
+  assert.ok(rollPowerUpDrop('boss', 0, () => 0.5) !== null);
+  assert.ok(rollPowerUpDrop('champion', 1, () => 0.5) !== null);
+  assert.ok(rollPowerUpDrop('crate', 0, () => 0.01) !== null);
+  assert.equal(rollPowerUpDrop('crate', 0, () => 0.5), null);
+  assert.ok(rollPowerUpDrop('elite', 0, () => 0.2) !== null);
+  assert.equal(rollPowerUpDrop('elite', 0, () => 0.8), null);
+});
+
+test('UPGRADE_POOL includes searing_brand, frostbite, and wrath cards', () => {
+  const ids = new Set(UPGRADE_POOL.map((u) => u.id));
+  assert.ok(ids.has('searing_brand'));
+  assert.ok(ids.has('frostbite'));
+  assert.ok(ids.has('wrath'));
+
+  const derivedCards = computeDerivedCombat(
+    { searing_brand: 2, frostbite: 2, wrath: 3 },
+    'knight',
+    null
+  );
+  assert.equal(derivedCards.burnLevel, 2);
+  assert.equal(derivedCards.frostLevel, 2);
+  assert.ok(derivedCards.frostSlowFactor < 0.7);
+  assert.ok(derivedCards.critChance > 0.4);
+  assert.ok(derivedCards.critMultiplier > 2.0);
+});
+
 
 

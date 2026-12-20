@@ -1005,4 +1005,28 @@ export class RetroAudio {
     this.playTone(220, 'triangle', 0.14, 0.055, 329.63);
     this.playTone(329.63, 'triangle', 0.16, 0.05, 440, 0.09);
   }
+
+  public sfxPowerUp(): void {
+    const notes = [440, 554.37, 659.25, 880];
+    notes.forEach((n, idx) => {
+      this.playTone(n, 'triangle', 0.11, 0.065, n * 1.04, idx * 0.045);
+    });
+    this.playTone(1174.66, 'square', 0.1, 0.035, 1318.51, 0.15);
+  }
+
+  public sfxPowerUpExpire(): void {
+    this.playTone(440, 'triangle', 0.12, 0.045, 293.66);
+    this.playTone(293.66, 'sine', 0.16, 0.035, 196, 0.08);
+  }
+
+  public sfxCrit(): void {
+    this.playTone(220, 'sawtooth', 0.09, 0.085, 64);
+    this.playTone(987.77, 'square', 0.07, 0.05, 523.25, 0.01);
+    this.playNoise(0.06, 0.07, 2600);
+  }
+
+  public sfxFrost(): void {
+    this.playTone(1318.51, 'sine', 0.07, 0.035, 1760);
+    this.playNoise(0.04, 0.03, 4200);
+  }
 }

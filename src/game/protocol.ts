@@ -1,4 +1,5 @@
 import {
+  ActivePowerUp,
   BiomeId,
   BossKind,
   ChamberDoorDef,
@@ -7,6 +8,7 @@ import {
   EnemyKind,
   LavaPoolDef,
   PillarDef,
+  PowerUpId,
   ProjectileStyle,
   Rect,
   RoomShapeId,
@@ -57,6 +59,7 @@ export interface NetPlayerState {
   kills: number;
   coins: number;
   dashReadyRatio: number;
+  activePowerUp?: ActivePowerUp | null;
 }
 
 export interface NetEnemyState {
@@ -77,6 +80,8 @@ export interface NetEnemyState {
   dying: boolean;
   isElite?: boolean;
   isChampion?: boolean;
+  burning?: boolean;
+  chilled?: boolean;
 }
 
 export interface NetPropState {
@@ -99,10 +104,12 @@ export interface NetProjectileState {
 
 export interface NetPickupState {
   id: number;
-  kind: 'coin' | 'xp' | 'heart';
+  kind: 'coin' | 'xp' | 'heart' | 'powerup';
   x: number;
   y: number;
   phase: number;
+  powerUpId?: PowerUpId;
+  ttl?: number;
 }
 
 export interface NetFlameState {
@@ -163,7 +170,15 @@ export type NetEvent =
       classId?: ClassId;
       handIndex?: number;
     }
-  | { type: 'hit'; x: number; y: number; amount: number; color: string; heavy: boolean }
+  | {
+      type: 'hit';
+      x: number;
+      y: number;
+      amount: number;
+      color: string;
+      heavy: boolean;
+      crit?: boolean;
+    }
   | { type: 'kill'; x: number; y: number; kind: EnemyKind }
   | { type: 'crate'; x: number; y: number; kind: 'crate' | 'pot' }
   | { type: 'hurt'; playerId: string; x: number; y: number; amount: number }
@@ -177,6 +192,8 @@ export type NetEvent =
       slot: number;
     }
   | { type: 'pickup'; kind: 'coin' | 'xp' | 'heart'; x: number; y: number }
+  | { type: 'powerup_pickup'; playerId: string; powerUpId: PowerUpId; x: number; y: number }
+  | { type: 'powerup_expire'; playerId: string; powerUpId: PowerUpId }
   | { type: 'lightning'; points: { x: number; y: number }[] }
   | { type: 'slam'; x: number; y: number; maxRadius: number }
   | { type: 'arrow' }

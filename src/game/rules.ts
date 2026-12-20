@@ -30,6 +30,141 @@ export const ROGUE_DAGGER_SPREAD = 0.36;
 export const ROGUE_DAGGER_HAND_OFFSET = 4;
 export const ROGUE_DAGGER_HALF_ARC = Math.PI * 0.24;
 export const MAX_PLAYER_PROJECTILES = 3;
+export const OVERCHARGE_MAX_PROJECTILES = 4;
+
+export type PowerUpId = 'fury' | 'haste' | 'overcharge' | 'frost' | 'wrath';
+
+export const POWERUP_ORDER: readonly PowerUpId[] = [
+  'fury',
+  'haste',
+  'overcharge',
+  'frost',
+  'wrath',
+];
+
+export const POWERUP_FLOOR_CAP = 2;
+export const POWERUP_TTL_SECONDS = 12.0;
+export const POWERUP_BLINK_SECONDS = 3.0;
+export const POWERUP_EXPIRE_WARN_SECONDS = 2.5;
+
+export const CRATE_POWERUP_CHANCE = 0.08;
+export const ELITE_POWERUP_CHANCE = 0.35;
+export const CHAMPION_POWERUP_CHANCE = 1.0;
+export const BOSS_POWERUP_CHANCE = 1.0;
+
+export const ENEMY_BURN_DURATION = 3.0;
+export const ENEMY_BURN_TICK_INTERVAL = 0.5;
+export const ENEMY_FROST_DURATION = 2.6;
+export const BOSS_FROST_DURATION = 1.2;
+export const ENEMY_FROST_SLOW_FACTOR = 0.55;
+export const BOSS_FROST_SLOW_FACTOR = 0.75;
+
+export interface PowerUpDef {
+  id: PowerUpId;
+  name: string;
+  shortName: string;
+  pickupText: string;
+  accent: string;
+  duration: number;
+  weight: number;
+}
+
+export const POWERUP_DEFS: Record<PowerUpId, PowerUpDef> = {
+  fury: {
+    id: 'fury',
+    name: 'EMBER FURY',
+    shortName: 'FURY',
+    pickupText: '+FURY',
+    accent: '#e86a24',
+    duration: 9.5,
+    weight: 1.0,
+  },
+  haste: {
+    id: 'haste',
+    name: 'BLOOD HASTE',
+    shortName: 'HASTE',
+    pickupText: '+HASTE',
+    accent: '#f7cf4f',
+    duration: 9.0,
+    weight: 1.0,
+  },
+  overcharge: {
+    id: 'overcharge',
+    name: 'OVERCHARGE',
+    shortName: 'CHARGE',
+    pickupText: '+CHARGE',
+    accent: '#8d48c4',
+    duration: 9.5,
+    weight: 0.9,
+  },
+  frost: {
+    id: 'frost',
+    name: 'FROSTBITE',
+    shortName: 'FROST',
+    pickupText: '+FROST',
+    accent: '#38b6d6',
+    duration: 10.0,
+    weight: 1.0,
+  },
+  wrath: {
+    id: 'wrath',
+    name: 'WRATH',
+    shortName: 'WRATH',
+    pickupText: '+WRATH',
+    accent: '#c92a3e',
+    duration: 9.0,
+    weight: 0.85,
+  },
+};
+
+export interface ActivePowerUp {
+  id: PowerUpId;
+  remaining: number;
+  duration: number;
+}
+
+export function sanitizePowerUpId(raw: unknown): PowerUpId | null {
+  if (
+    raw === 'fury' ||
+    raw === 'haste' ||
+    raw === 'overcharge' ||
+    raw === 'frost' ||
+    raw === 'wrath'
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+export function pickRandomPowerUpId(rng: () => number = Math.random): PowerUpId {
+  const totalWeight = POWERUP_ORDER.reduce((sum, id) => sum + POWERUP_DEFS[id].weight, 0);
+  let roll = Math.min(0.999999, Math.max(0, rng())) * totalWeight;
+  for (const id of POWERUP_ORDER) {
+    roll -= POWERUP_DEFS[id].weight;
+    if (roll <= 0) return id;
+  }
+  return POWERUP_ORDER[0];
+}
+
+export type PowerUpDropSource = 'crate' | 'elite' | 'champion' | 'boss';
+
+export function rollPowerUpDrop(
+  source: PowerUpDropSource,
+  activeFloorPowerUps: number,
+  rng: () => number = Math.random
+): PowerUpId | null {
+  if (activeFloorPowerUps >= POWERUP_FLOOR_CAP) return null;
+  const chance =
+    source === 'crate'
+      ? CRATE_POWERUP_CHANCE
+      : source === 'elite'
+        ? ELITE_POWERUP_CHANCE
+        : source === 'champion'
+          ? CHAMPION_POWERUP_CHANCE
+          : BOSS_POWERUP_CHANCE;
+  if (rng() >= chance) return null;
+  return pickRandomPowerUpId(rng);
+}
 
 export interface ClassDef {
   id: ClassId;
@@ -196,7 +331,10 @@ export type UpgradeId =
   | 'chain_lightning'
   | 'max_heart'
   | 'iron_edge'
-  | 'quick_dash';
+  | 'quick_dash'
+  | 'searing_brand'
+  | 'frostbite'
+  | 'wrath';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -261,6 +399,27 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
     name: 'PHANTOM STEP',
     desc: '-25% dash cooldown & longer i-frames',
     accent: '#8d48c4',
+    maxLevel: 3,
+  },
+  {
+    id: 'searing_brand',
+    name: 'SEARING BRAND',
+    desc: 'Attacks ignite foes with burn',
+    accent: '#e86a24',
+    maxLevel: 3,
+  },
+  {
+    id: 'frostbite',
+    name: 'FROSTBITE',
+    desc: 'Hits chill & slow enemy speed',
+    accent: '#38b6d6',
+    maxLevel: 3,
+  },
+  {
+    id: 'wrath',
+    name: 'WRATH',
+    desc: '+14% crit chance & stronger crits',
+    accent: '#c92a3e',
     maxLevel: 3,
   },
 ];
@@ -665,17 +824,24 @@ export function applyUpgrade(
 
 export function resolveProjectileAngles(
   baseAngle: number,
-  twinSlashLevel: number
+  twinSlashLevel: number,
+  bonusShots = 0,
+  maxProjectiles = MAX_PLAYER_PROJECTILES
 ): number[] {
   const level = Math.max(0, Math.floor(twinSlashLevel));
-  if (level <= 0) return [baseAngle];
-  if (level === 1) return [baseAngle - 0.11, baseAngle + 0.11].slice(0, MAX_PLAYER_PROJECTILES);
-  return [baseAngle, baseAngle - 0.22, baseAngle + 0.22].slice(0, MAX_PLAYER_PROJECTILES);
+  const extra = Math.max(0, Math.floor(bonusShots));
+  const cap = Math.max(1, Math.floor(maxProjectiles));
+  const total = Math.min(cap, 1 + Math.min(2, level) + extra);
+  if (total <= 1) return [baseAngle];
+  if (total === 2) return [baseAngle - 0.11, baseAngle + 0.11];
+  if (total === 3) return [baseAngle, baseAngle - 0.22, baseAngle + 0.22];
+  return [baseAngle - 0.28, baseAngle - 0.095, baseAngle + 0.095, baseAngle + 0.28].slice(0, cap);
 }
 
 export function computeDerivedCombat(
   upgrades: Partial<Record<UpgradeId, number>>,
-  classId: ClassId = 'knight'
+  classId: ClassId = 'knight',
+  activePowerUp: PowerUpId | null = null
 ) {
   const cls = CLASS_DEFS[classId];
   const swift = upgrades.swift_boots ?? 0;
@@ -685,14 +851,58 @@ export function computeDerivedCombat(
   const flame = upgrades.flame_trail ?? 0;
   const vamp = upgrades.vampiric_blade ?? 0;
   const lightning = upgrades.chain_lightning ?? 0;
+  const searing = upgrades.searing_brand ?? 0;
+  const frostbite = upgrades.frostbite ?? 0;
+  const wrath = upgrades.wrath ?? 0;
+
+  const isFury = activePowerUp === 'fury';
+  const isHaste = activePowerUp === 'haste';
+  const isOvercharge = activePowerUp === 'overcharge';
+  const isFrost = activePowerUp === 'frost';
+  const isWrath = activePowerUp === 'wrath';
+
+  const baseMoveSpeed = 68 * cls.speedMult * (1 + swift * 0.16);
+  const moveSpeed = isHaste ? baseMoveSpeed * 1.2 : baseMoveSpeed;
+
+  const baseDamage = cls.baseDamage * (1 + edge * 0.22);
+  const slashDamage = Math.round(isFury ? baseDamage * 1.45 : baseDamage);
+
+  const baseRadius = cls.slashRadius + edge * (cls.dualArc ? 2 : 3);
+  const slashRadius = isOvercharge ? baseRadius + 8 : baseRadius;
+
+  const baseCooldown = Math.max(
+    cls.id === 'rogue' ? 0.13 : 0.19,
+    cls.attackCooldown - swift * 0.015
+  );
+  const minHasteCooldown = cls.id === 'rogue' ? 0.09 : 0.13;
+  const slashCooldown = isHaste
+    ? Math.max(minHasteCooldown, baseCooldown * 0.62)
+    : baseCooldown;
+
+  const slashHalfArc = isOvercharge
+    ? Math.min(Math.PI * 0.78, (cls.slashHalfArc ?? Math.PI * 0.48) + 0.2)
+    : cls.slashHalfArc ?? Math.PI * 0.48;
+
+  const slashColor = activePowerUp
+    ? POWERUP_DEFS[activePowerUp].accent
+    : cls.slashColor;
+
+  const burnLevel = searing + (isFury ? 2 : 0);
+  const frostLevel = frostbite + (isFrost ? 2 : 0);
+
+  const critChance = Math.min(0.85, wrath * 0.14 + (isWrath ? 0.45 : 0));
+  const critMultiplier = Math.max(
+    wrath > 0 ? 1.65 + wrath * 0.15 : 1.5,
+    isWrath ? 2.0 : 0
+  );
 
   return {
-    moveSpeed: 68 * cls.speedMult * (1 + swift * 0.16),
-    slashDamage: Math.round(cls.baseDamage * (1 + edge * 0.22)),
-    slashRadius: cls.slashRadius + edge * (cls.dualArc ? 2 : 3),
-    slashHalfArc: cls.slashHalfArc ?? Math.PI * 0.48,
+    moveSpeed,
+    slashDamage,
+    slashRadius,
+    slashHalfArc,
     dualArc: Boolean(cls.dualArc),
-    slashCooldown: Math.max(cls.id === 'rogue' ? 0.13 : 0.19, cls.attackCooldown - swift * 0.015),
+    slashCooldown,
     dashCooldown: Math.max(
       0.34,
       0.92 * cls.dashCooldownMult * Math.pow(0.75, dash) * (1 - swift * 0.06)
@@ -704,13 +914,84 @@ export function computeDerivedCombat(
     lightningLevel: lightning,
     lightningDamage: lightning > 0 ? 8 + lightning * 6 : 0,
     attackStyle: cls.attackStyle,
-    slashColor: cls.slashColor,
+    slashColor,
     projectileStyle: cls.projectileStyle ?? 'arrow',
-    projectileSpeed: (cls.projectileSpeed ?? 180) * (1 + swift * 0.05),
-    projectilePierce: (cls.projectilePierce ?? 0) + (edge >= 2 && cls.id === 'mage' ? 1 : 0),
+    projectileSpeed: (cls.projectileSpeed ?? 180) * (1 + swift * 0.05) * (isHaste ? 1.12 : 1),
+    projectilePierce:
+      (cls.projectilePierce ?? 0) +
+      (edge >= 2 && cls.id === 'mage' ? 1 : 0) +
+      (isOvercharge ? 1 : 0),
+    bonusProjectiles: isOvercharge ? 1 : 0,
+    maxProjectiles: isOvercharge ? OVERCHARGE_MAX_PROJECTILES : MAX_PLAYER_PROJECTILES,
     projectileDropStartDist: cls.projectileDropStartDist ?? 0,
     projectileMaxDist: cls.projectileMaxDist ?? 0,
-    knockback: cls.knockback,
+    knockback: cls.knockback * (isFury ? 1.28 : 1),
+    burnLevel,
+    frostLevel,
+    frostDuration: isFrost
+      ? ENEMY_FROST_DURATION
+      : frostbite > 0
+        ? 1.8 + frostbite * 0.4
+        : 0,
+    frostSlowFactor: isFrost
+      ? ENEMY_FROST_SLOW_FACTOR
+      : frostbite > 0
+        ? Math.max(0.48, 0.74 - frostbite * 0.08)
+        : 1,
+    critChance,
+    critMultiplier,
+    activePowerUp,
+  };
+}
+
+export interface ResolvedAttackHit {
+  damage: number;
+  isCrit: boolean;
+  applyBurn: boolean;
+  burnTickDamage: number;
+  burnDuration: number;
+  applyFrost: boolean;
+  frostDuration: number;
+  frostSlowFactor: number;
+}
+
+export function resolveAttackHit(
+  derived: ReturnType<typeof computeDerivedCombat>,
+  wave: number,
+  isBoss = false,
+  rng: () => number = Math.random
+): ResolvedAttackHit {
+  const isCrit = derived.critChance > 0 && rng() < derived.critChance;
+  const damage = Math.max(
+    1,
+    Math.round(derived.slashDamage * (isCrit ? derived.critMultiplier : 1))
+  );
+  const waveScale = 1 + (Math.max(1, wave) - 1) * 0.08;
+  const applyBurn = derived.burnLevel > 0;
+  const burnTickDamage = applyBurn
+    ? Math.max(2, Math.round((3 + derived.burnLevel * 2.5) * waveScale))
+    : 0;
+  const applyFrost = derived.frostLevel > 0;
+  const frostDuration = applyFrost
+    ? isBoss
+      ? Math.min(BOSS_FROST_DURATION, derived.frostDuration * 0.5)
+      : derived.frostDuration
+    : 0;
+  const frostSlowFactor = applyFrost
+    ? isBoss
+      ? Math.max(BOSS_FROST_SLOW_FACTOR, derived.frostSlowFactor)
+      : derived.frostSlowFactor
+    : 1;
+
+  return {
+    damage,
+    isCrit,
+    applyBurn,
+    burnTickDamage,
+    burnDuration: applyBurn ? ENEMY_BURN_DURATION : 0,
+    applyFrost,
+    frostDuration,
+    frostSlowFactor,
   };
 }
 

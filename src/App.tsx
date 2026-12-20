@@ -13,11 +13,18 @@ import {
   PixelHeart,
   PixelMusicIcon,
   PixelPauseIcon,
+  PixelPowerUpIcon,
   PixelSoundIcon,
 } from './components/PixelIcons';
 import { TouchControls } from './components/TouchControls';
 import { EmberCryptEngine, HudSnapshot } from './game/engine';
-import { CLASS_DEFS, CLASS_ORDER, loadRecords } from './game/rules';
+import {
+  CLASS_DEFS,
+  CLASS_ORDER,
+  loadRecords,
+  POWERUP_DEFS,
+  POWERUP_EXPIRE_WARN_SECONDS,
+} from './game/rules';
 
 const INITIAL_RECORDS = loadRecords();
 
@@ -50,6 +57,7 @@ const INITIAL_HUD: HudSnapshot = {
   bossHp: 0,
   bossMaxHp: 0,
   dashReadyRatio: 1,
+  activePowerUp: null,
   selectedClass: INITIAL_RECORDS.selectedClass,
   upgradeChoices: [],
   selectedUpgradeIndex: 0,
@@ -256,6 +264,12 @@ export default function App() {
                           <span className="text-[#f4eedc]">
                             {pl.downed ? 'DOWN' : `${pl.hp}/${pl.maxHp}`}
                           </span>
+                          {!pl.downed && pl.activePowerUp && (
+                            <PixelPowerUpIcon
+                              id={pl.activePowerUp.id}
+                              className="w-2.5 h-2.5 shrink-0"
+                            />
+                          )}
                         </div>
                       ))}
                     </div>
@@ -368,19 +382,54 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Bottom Perimeter: Boss Health Bar (only when Boss is alive) + Dash readiness */}
+              {/* Bottom Perimeter: Boss Health Bar (only when Boss is alive) + Dash readiness & active power-up */}
               <div className="flex items-end justify-between gap-3">
-                <div className="hidden sm:flex items-center gap-1.5 bg-[#0d0814]/65 px-2 py-1 shadow-[0_0_0_1px_#2e223d]">
-                  <span className="text-[7px] text-[#9ea2b8]">DASH</span>
-                  <div className="w-14 h-1.5 bg-[#1c1428]">
-                    <div
-                      className="h-full transition-[width] duration-75"
-                      style={{
-                        width: `${Math.round(hud.dashReadyRatio * 100)}%`,
-                        backgroundColor: hud.dashReadyRatio >= 0.99 ? '#f7cf4f' : '#8d48c4',
-                      }}
-                    />
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  <div className="hidden sm:flex items-center gap-1.5 bg-[#0d0814]/65 px-2 py-1 shadow-[0_0_0_1px_#2e223d]">
+                    <span className="text-[7px] text-[#9ea2b8]">DASH</span>
+                    <div className="w-14 h-1.5 bg-[#1c1428]">
+                      <div
+                        className="h-full transition-[width] duration-75"
+                        style={{
+                          width: `${Math.round(hud.dashReadyRatio * 100)}%`,
+                          backgroundColor: hud.dashReadyRatio >= 0.99 ? '#f7cf4f' : '#8d48c4',
+                        }}
+                      />
+                    </div>
                   </div>
+                  {hud.activePowerUp && (() => {
+                    const def = POWERUP_DEFS[hud.activePowerUp.id];
+                    const ratio =
+                      hud.activePowerUp.duration > 0
+                        ? Math.max(0, Math.min(1, hud.activePowerUp.remaining / hud.activePowerUp.duration))
+                        : 0;
+                    const expiring = hud.activePowerUp.remaining <= POWERUP_EXPIRE_WARN_SECONDS;
+                    return (
+                      <div
+                        className={`flex items-center gap-1.5 bg-[#0d0814]/82 px-1.5 sm:px-2 py-1 ${expiring ? 'animate-pixel-blink' : ''}`}
+                        style={{ boxShadow: `0 0 0 1px ${def.accent}` }}
+                        data-testid="hud-powerup"
+                      >
+                        <PixelPowerUpIcon id={def.id} className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                        <span
+                          className="text-[6px] sm:text-[7px] pixel-text-shadow"
+                          style={{ color: def.accent }}
+                        >
+                          {def.shortName}
+                        </span>
+                        <div className="w-10 sm:w-14 h-1.5 bg-[#1c1428]">
+                          <div
+                            className="h-full w-full"
+                            style={{
+                              backgroundColor: def.accent,
+                              transform: `scaleX(${ratio})`,
+                              transformOrigin: 'left',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {hud.bossMaxHp > 0 && hud.bossHp > 0 && (

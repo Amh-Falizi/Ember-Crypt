@@ -1,5 +1,5 @@
 import { PALETTE } from './palette';
-import { ClassId } from './rules';
+import { ClassId, PowerUpId } from './rules';
 
 export interface SpriteVariant {
   canvas: HTMLCanvasElement;
@@ -63,6 +63,7 @@ export interface SpriteBank {
   heartFrames: HTMLCanvasElement[];
   coin: HTMLCanvasElement[];
   xpGem: HTMLCanvasElement[];
+  powerUps: Record<PowerUpId, HTMLCanvasElement[]>;
   arrow: HTMLCanvasElement;
   arcaneBolt: HTMLCanvasElement;
   fireball: HTMLCanvasElement;
@@ -2307,6 +2308,133 @@ const XP_GEM_1 = [
   '...kk...',
 ];
 
+// Power-up runes (10x10, 2 shimmer frames each)
+const RUNE_FURY_0 = [
+  '....kk....',
+  '...kook...',
+  '..koyyok..',
+  '.korwyyok.',
+  '.koywwyok.',
+  '.koywwyok.',
+  '.koroyrok.',
+  '..korrok..',
+  '...kork...',
+  '....kk....',
+];
+const RUNE_FURY_1 = [
+  '....kk....',
+  '...kyyk...',
+  '..koywok..',
+  '.koywwyok.',
+  '.korwyyok.',
+  '.koywwrok.',
+  '.kooyyook.',
+  '..korrok..',
+  '...kork...',
+  '....kk....',
+];
+
+const RUNE_HASTE_0 = [
+  '....kkkk..',
+  '...kyyyk..',
+  '..kywwyk..',
+  '.kywwyk...',
+  'kyyyyyyyk.',
+  '.kkkkyywk.',
+  '...kyywk..',
+  '..kyyok...',
+  '.kyook....',
+  '..kkk.....',
+];
+const RUNE_HASTE_1 = [
+  '....kkkk..',
+  '...kwwyk..',
+  '..kyywok..',
+  '.kyyyyk...',
+  'kwwyyyywk.',
+  '.kkkkyywk.',
+  '...kywwk..',
+  '..kyyyk...',
+  '.kyook....',
+  '..kkk.....',
+];
+
+const RUNE_OVERCHARGE_0 = [
+  '....kk....',
+  '...kvvk...',
+  '.kkvwwvkk.',
+  'kvvwccwvvk',
+  'kvwcwwcwvk',
+  'kvvwccwvvk',
+  '.kkvwwvkk.',
+  '...kvvk...',
+  '....kk....',
+  '..........',
+];
+const RUNE_OVERCHARGE_1 = [
+  '....kk....',
+  '...kwwk...',
+  '.kkvccvkk.',
+  'kvvcwwcvvk',
+  'kcwwvvwwck',
+  'kvvcwwcvvk',
+  '.kkvccvkk.',
+  '...kwwk...',
+  '....kk....',
+  '..........',
+];
+
+const RUNE_FROST_0 = [
+  '....kk....',
+  '..k.kwk.k.',
+  '.kwkcckwk.',
+  '..kcccck..',
+  'kwccwwccwk',
+  '.kkcwwckk.',
+  '..kcccck..',
+  '.kwkcckwk.',
+  '..k.kwk.k.',
+  '....kk....',
+];
+const RUNE_FROST_1 = [
+  '....kk....',
+  '..k.kck.k.',
+  '.kckwwkck.',
+  '..kcwwck..',
+  'kccwccwcck',
+  '.kkcwwckk.',
+  '..kcwwck..',
+  '.kckwwkck.',
+  '..k.kck.k.',
+  '....kk....',
+];
+
+const RUNE_WRATH_0 = [
+  '.kk....kk.',
+  'krrk..krrk',
+  'kryk..kyrk',
+  '.krkrrkrk.',
+  '..krwwrk..',
+  '..krrrrk..',
+  '...krrk...',
+  '...kyyk...',
+  '....kk....',
+  '..........',
+];
+const RUNE_WRATH_1 = [
+  '.kk....kk.',
+  'kyyk..kyyk',
+  'kwrk..krwk',
+  '.krkyykrk.',
+  '..krwwrk..',
+  '..krwwrk..',
+  '...krrk...',
+  '...kork...',
+  '....kk....',
+  '..........',
+];
+
+
 const ARROW = [
   '.....k..',
   'kkkkkkwk',
@@ -2539,6 +2667,13 @@ export function getSpriteBank(): SpriteBank {
     heartFrames: [renderMatrix(HEART), renderMatrix(HEART_1)],
     coin: [renderMatrix(COIN_0), renderMatrix(COIN_1)],
     xpGem: [renderMatrix(XP_GEM_0), renderMatrix(XP_GEM_1)],
+    powerUps: {
+      fury: [renderMatrix(RUNE_FURY_0), renderMatrix(RUNE_FURY_1)],
+      haste: [renderMatrix(RUNE_HASTE_0), renderMatrix(RUNE_HASTE_1)],
+      overcharge: [renderMatrix(RUNE_OVERCHARGE_0), renderMatrix(RUNE_OVERCHARGE_1)],
+      frost: [renderMatrix(RUNE_FROST_0), renderMatrix(RUNE_FROST_1)],
+      wrath: [renderMatrix(RUNE_WRATH_0), renderMatrix(RUNE_WRATH_1)],
+    },
     arrow: renderMatrix(ARROW),
     arcaneBolt: renderMatrix(ARCANE_BOLT),
     fireball: renderMatrix(FIREBALL),

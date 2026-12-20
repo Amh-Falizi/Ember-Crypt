@@ -7,6 +7,7 @@ import {
   sanitizeRoomCode,
 } from './protocol';
 import {
+  ActivePowerUp,
   addXp,
   applyEliteModifiers,
   applyUpgrade,
@@ -25,6 +26,7 @@ import {
   createInitialStats,
   DOOR_TRIGGER_RADIUS,
   DoorSide,
+  ENEMY_BURN_TICK_INTERVAL,
   EnemyKind,
   findRandomLavaEruptionSpot,
   generateWaveLayout,
@@ -48,11 +50,16 @@ import {
   pickShapeEnemySpawnPoint,
   PillarDef,
   PlayerStats,
+  POWERUP_DEFS,
+  POWERUP_TTL_SECONDS,
+  PowerUpId,
   ProjectileStyle,
   Rect,
+  resolveAttackHit,
   resolveProjectileAngles,
   resolveWorldObstacles,
   rollChamberDoors,
+  rollPowerUpDrop,
   rollUpgradeChoices,
   ROOM_BOTTOM,
   ROOM_LEFT,
@@ -107,6 +114,7 @@ interface ServerPlayer {
   kills: number;
   coins: number;
   pendingSlashes: ScheduledMeleeStrike[];
+  activePowerUp: ActivePowerUp | null;
 }
 
 interface ServerEnemy {
@@ -137,6 +145,12 @@ interface ServerEnemy {
   dyingTimer: number;
   slashHitIds: number;
   lavaBurnTimer: number;
+  burnTimer: number;
+  burnTickTimer: number;
+  burnTickDamage: number;
+  slowTimer: number;
+  slowFactor: number;
+  bossMidDropDone?: boolean;
   isElite?: boolean;
   isChampion?: boolean;
 }
@@ -175,7 +189,7 @@ interface ServerProjectile {
 
 interface ServerPickup {
   id: number;
-  kind: 'coin' | 'xp' | 'heart';
+  kind: 'coin' | 'xp' | 'heart' | 'powerup';
   x: number;
   y: number;
   vx: number;
@@ -183,6 +197,7 @@ interface ServerPickup {
   value: number;
   life: number;
   phase: number;
+  powerUpId?: PowerUpId;
 }
 
 interface ServerFlame {
@@ -325,6 +340,7 @@ export class CoopRoom {
       kills: 0,
       coins: 0,
       pendingSlashes: [],
+      activePowerUp: null,
     };
 
     this.players.set(id, player);
@@ -434,6 +450,7 @@ export class CoopRoom {
       p.slashCooldown = 0;
       p.dashCooldown = 0;
       p.pendingSlashes = [];
+      p.activePowerUp = null;
       p.kills = 0;
       p.coins = 0;
     }
@@ -919,6 +936,12 @@ export class CoopRoom {
       dyingTimer: 0,
       slashHitIds: -1,
       lavaBurnTimer: 0,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnTickDamage: 0,
+      slowTimer: 0,
+      slowFactor: 1,
+      bossMidDropDone: false,
       isElite: isElite || isChampion,
       isChampion,
     });
@@ -936,7 +959,23 @@ export class CoopRoom {
     const obstacles = this.getSolidObstacles();
 
     for (const p of this.players.values()) {
-      const derived = computeDerivedCombat(this.stats.upgrades, p.classId);
+      if (p.activePowerUp) {
+        p.activePowerUp.remaining -= dt;
+        if (p.activePowerUp.remaining <= 0) {
+          const expiredId = p.activePowerUp.id;
+          p.activePowerUp = null;
+          this.pendingEvents.push({
+            type: 'powerup_expire',
+            playerId: p.id,
+            powerUpId: expiredId,
+          });
+        }
+      }
+      const derived = computeDerivedCombat(
+        this.stats.upgrades,
+        p.classId,
+        p.activePowerUp?.id ?? null
+      );
       p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       p.flashTimer = Math.max(0, p.flashTimer - dt);
       p.slashCooldown = Math.max(0, p.slashCooldown - dt);
@@ -1070,7 +1109,12 @@ export class CoopRoom {
     derived: ReturnType<typeof computeDerivedCombat>
   ): void {
     if (derived.attackStyle === 'projectile') {
-      const angles = resolveProjectileAngles(p.facingAngle, derived.twinSlashLevel);
+      const angles = resolveProjectileAngles(
+        p.facingAngle,
+        derived.twinSlashLevel,
+        derived.bonusProjectiles,
+        derived.maxProjectiles
+      );
       for (const angle of angles) {
         const dx = Math.cos(angle);
         const dy = Math.sin(angle);
@@ -1174,14 +1218,29 @@ export class CoopRoom {
           )
         ) {
           e.slashHitIds = strikeSlashId;
+          const hit = resolveAttackHit(
+            { ...derived, slashDamage: damage },
+            this.wave,
+            e.kind === 'boss'
+          );
+          if (hit.applyBurn) {
+            e.burnTimer = Math.max(e.burnTimer, hit.burnDuration);
+            e.burnTickDamage = Math.max(e.burnTickDamage, hit.burnTickDamage);
+            if (e.burnTickTimer <= 0) e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
+          }
+          if (hit.applyFrost) {
+            e.slowTimer = Math.max(e.slowTimer, hit.frostDuration);
+            e.slowFactor = Math.min(e.slowFactor, hit.frostSlowFactor);
+          }
           const kb = e.kind === 'boss' ? derived.knockback * 0.34 : derived.knockback;
           this.damageEnemy(
             e,
-            damage,
+            hit.damage,
             Math.cos(spec.angle) * kb,
             Math.sin(spec.angle) * kb,
             p,
-            slashColor
+            hit.isCrit ? '#f7cf4f' : slashColor,
+            hit.isCrit
           );
           if (derived.lightningLevel > 0) {
             this.triggerChainLightning(e, derived.lightningDamage, p);
@@ -1227,6 +1286,12 @@ export class CoopRoom {
     this.props.splice(index, 1);
     this.pendingEvents.push({ type: 'crate', x: cx, y: cy, kind: prop.kind });
 
+    const powerUpId = rollPowerUpDrop('crate', this.countFloorPowerUps());
+    if (powerUpId) {
+      this.spawnPowerUpPickup(powerUpId, cx, cy);
+      return;
+    }
+
     const roll = Math.random();
     if (roll < 0.3) {
       this.spawnPickup('heart', cx, cy, 2);
@@ -1241,7 +1306,8 @@ export class CoopRoom {
     kx: number,
     ky: number,
     attacker?: ServerPlayer,
-    color = '#f4eedc'
+    color = '#f4eedc',
+    isCrit = false
   ): boolean {
     e.hp -= amount;
     e.flashTimer = 0.08;
@@ -1255,8 +1321,22 @@ export class CoopRoom {
       y: e.y,
       amount,
       color,
-      heavy: killed || e.kind === 'boss',
+      heavy: killed || e.kind === 'boss' || isCrit,
+      ...(isCrit ? { crit: true } : {}),
     });
+
+    if (
+      !killed &&
+      e.kind === 'boss' &&
+      !e.bossMidDropDone &&
+      e.hp <= e.maxHp * 0.55
+    ) {
+      e.bossMidDropDone = true;
+      const midDrop = rollPowerUpDrop('boss', this.countFloorPowerUps());
+      if (midDrop) {
+        this.spawnPowerUpPickup(midDrop, e.x, e.y);
+      }
+    }
 
     if (killed) {
       e.hp = 0;
@@ -1309,6 +1389,21 @@ export class CoopRoom {
       if (e.kind === 'boss' || Math.random() < heartChance) {
         this.spawnPickup('heart', e.x, e.y, 2);
       }
+
+      const dropSource =
+        e.kind === 'boss'
+          ? 'boss'
+          : e.isChampion
+            ? 'champion'
+            : e.isElite
+              ? 'elite'
+              : null;
+      if (dropSource) {
+        const dropId = rollPowerUpDrop(dropSource, this.countFloorPowerUps());
+        if (dropId) {
+          this.spawnPowerUpPickup(dropId, e.x, e.y);
+        }
+      }
       return true;
     }
     return false;
@@ -1334,6 +1429,31 @@ export class CoopRoom {
         this.pendingEvents.push({ type: 'gameover' });
       }
     }
+  }
+
+  private countFloorPowerUps(): number {
+    let count = 0;
+    for (const pk of this.pickups) {
+      if (pk.kind === 'powerup') count += 1;
+    }
+    return count;
+  }
+
+  private spawnPowerUpPickup(powerUpId: PowerUpId, x: number, y: number): void {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 28 + Math.random() * 20;
+    this.pickups.push({
+      id: this.nextId++,
+      kind: 'powerup',
+      powerUpId,
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      value: 1,
+      life: POWERUP_TTL_SECONDS,
+      phase: Math.random() * Math.PI * 2,
+    });
   }
 
   private spawnPickup(kind: 'coin' | 'xp' | 'heart', x: number, y: number, value: number): void {
@@ -1482,6 +1602,22 @@ export class CoopRoom {
         e.knockY *= Math.pow(0.004, dt);
         if (e.dyingTimer <= 0) this.enemies.splice(i, 1);
         continue;
+      }
+
+      if (e.burnTimer > 0) {
+        e.burnTimer = Math.max(0, e.burnTimer - dt);
+        e.burnTickTimer -= dt;
+        if (e.burnTickTimer <= 0) {
+          e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
+          if (this.damageEnemy(e, e.burnTickDamage, 0, 0, undefined, '#e86a24')) {
+            continue;
+          }
+        }
+      }
+
+      if (e.slowTimer > 0) {
+        e.slowTimer = Math.max(0, e.slowTimer - dt);
+        if (e.slowTimer <= 0) e.slowFactor = 1;
       }
 
       const target = this.getNearestLivingPlayer(e.x, e.y);
@@ -1816,6 +1952,11 @@ export class CoopRoom {
         }
       }
 
+      if (e.slowTimer > 0) {
+        moveX *= e.slowFactor;
+        moveY *= e.slowFactor;
+      }
+
       for (let j = 0; j < this.enemies.length; j++) {
         if (i === j) continue;
         const other = this.enemies[j];
@@ -1941,21 +2082,46 @@ export class CoopRoom {
 
       if (pr.owner === 'player') {
         const attacker = pr.attackerId ? this.players.get(pr.attackerId) : undefined;
-        const derived = computeDerivedCombat(this.stats.upgrades, attacker?.classId ?? 'knight');
+        const derived = computeDerivedCombat(
+          this.stats.upgrades,
+          attacker?.classId ?? 'knight',
+          attacker?.activePowerUp?.id ?? null
+        );
         let consumed = false;
         for (const e of this.enemies) {
           if (e.dyingTimer > 0 || pr.hitEnemyIds.has(e.id)) continue;
           if (Math.hypot(pr.x - e.x, pr.y - e.y) < e.radius + 4) {
             pr.hitEnemyIds.add(e.id);
+            const hit = resolveAttackHit(
+              { ...derived, slashDamage: pr.damage },
+              this.wave,
+              e.kind === 'boss'
+            );
+            if (hit.applyBurn) {
+              e.burnTimer = Math.max(e.burnTimer, hit.burnDuration);
+              e.burnTickDamage = Math.max(e.burnTickDamage, hit.burnTickDamage);
+              if (e.burnTickTimer <= 0) e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
+            }
+            if (hit.applyFrost) {
+              e.slowTimer = Math.max(e.slowTimer, hit.frostDuration);
+              e.slowFactor = Math.min(e.slowFactor, hit.frostSlowFactor);
+            }
             const kb = e.kind === 'boss' ? pr.knockSpeed * 0.3 : pr.knockSpeed;
             const len = Math.hypot(pr.vx, pr.vy) || 1;
+            const baseColor = pr.style === 'bolt' ? '#38b6d6' : '#f7cf4f';
+            const hitColor = hit.isCrit
+              ? '#f7cf4f'
+              : attacker?.activePowerUp
+                ? derived.slashColor
+                : baseColor;
             this.damageEnemy(
               e,
-              pr.damage,
+              hit.damage,
               (pr.vx / len) * kb,
               (pr.vy / len) * kb,
               attacker,
-              pr.style === 'bolt' ? '#38b6d6' : '#f7cf4f'
+              hitColor,
+              hit.isCrit
             );
             if (derived.lightningLevel > 0 && attacker) {
               this.triggerChainLightning(e, derived.lightningDamage, attacker);
@@ -2020,7 +2186,7 @@ export class CoopRoom {
         const dx = near.x - pk.x;
         const dy = near.y - pk.y;
         const dist = Math.hypot(dx, dy);
-        const magnetRadius = pk.kind === 'heart' ? 30 : 48;
+        const magnetRadius = pk.kind === 'heart' || pk.kind === 'powerup' ? 30 : 48;
         if (dist < magnetRadius && dist > 1) {
           const pull = 145 * (1 - dist / magnetRadius) + 55;
           pk.vx += (dx / dist) * pull * dt * 6;
@@ -2028,6 +2194,25 @@ export class CoopRoom {
         }
 
         if (dist < 11) {
+          if (pk.kind === 'powerup') {
+            if (pk.powerUpId) {
+              const def = POWERUP_DEFS[pk.powerUpId];
+              near.activePowerUp = {
+                id: pk.powerUpId,
+                remaining: def.duration,
+                duration: def.duration,
+              };
+              this.pendingEvents.push({
+                type: 'powerup_pickup',
+                playerId: near.id,
+                powerUpId: pk.powerUpId,
+                x: pk.x,
+                y: pk.y,
+              });
+            }
+            this.pickups.splice(i, 1);
+            continue;
+          }
           if (pk.kind === 'coin') {
             this.stats.coins += pk.value;
             this.stats.score += pk.value * 10;
@@ -2082,7 +2267,11 @@ export class CoopRoom {
   public getSnapshot(): NetRoomSnapshot {
     const players: NetPlayerState[] = [];
     for (const p of this.players.values()) {
-      const derived = computeDerivedCombat(this.stats.upgrades, p.classId);
+      const derived = computeDerivedCombat(
+        this.stats.upgrades,
+        p.classId,
+        p.activePowerUp?.id ?? null
+      );
       const dashReadyRatio =
         derived.dashCooldown <= 0
           ? 1
@@ -2107,6 +2296,12 @@ export class CoopRoom {
         kills: p.kills,
         coins: p.coins,
         dashReadyRatio: Math.round(dashReadyRatio * 100) / 100,
+        activePowerUp: p.activePowerUp
+          ? {
+              ...p.activePowerUp,
+              remaining: Math.round(p.activePowerUp.remaining * 100) / 100,
+            }
+          : null,
       });
     }
     players.sort((a, b) => a.slot - b.slot);
@@ -2150,6 +2345,8 @@ export class CoopRoom {
         dying: e.dyingTimer > 0,
         ...(e.isElite ? { isElite: true } : {}),
         ...(e.isChampion ? { isChampion: true } : {}),
+        ...(e.burnTimer > 0 ? { burning: true } : {}),
+        ...(e.slowTimer > 0 ? { chilled: true } : {}),
       })),
       pillars: this.pillars,
       spikes: this.spikes,
@@ -2179,6 +2376,8 @@ export class CoopRoom {
         x: Math.round(pk.x * 10) / 10,
         y: Math.round(pk.y * 10) / 10,
         phase: Math.round(pk.phase * 100) / 100,
+        ...(pk.powerUpId ? { powerUpId: pk.powerUpId } : {}),
+        ...(pk.kind === 'powerup' ? { ttl: Math.round(pk.life * 100) / 100 } : {}),
       })),
       flames: this.flames.map((f) => ({
         x: Math.round(f.x),
