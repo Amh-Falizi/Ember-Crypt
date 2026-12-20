@@ -35,6 +35,11 @@ const INITIAL_HUD: HudSnapshot = {
   score: 0,
   highScore: INITIAL_RECORDS.highScore,
   bestWave: INITIAL_RECORDS.bestWave,
+  highScores: INITIAL_RECORDS.highScores,
+  lastInitials: INITIAL_RECORDS.lastInitials,
+  lastRunId: null,
+  savedRunId: null,
+  qualifiesForHighScore: false,
   muted: INITIAL_RECORDS.muted,
   musicMuted: INITIAL_RECORDS.musicMuted,
   crt: INITIAL_RECORDS.crt,
@@ -474,6 +479,7 @@ export default function App() {
               hud={hud}
               isCoop={hud.isCoop}
               isHost={!hud.isCoop || hud.coopIsHost}
+              onSaveScore={(initials) => engineRef.current?.saveLocalHighScore(initials)}
               onRestart={() => engineRef.current?.startNewRun()}
               onTitle={() => {
                 setShowCoopLobby(false);
@@ -483,8 +489,8 @@ export default function App() {
             />
           )}
 
-          {/* Subtle top-right CRT/Mute buttons on Title screen too */}
-          {hud.mode === 'title' && !hud.startingRun && (
+          {/* Subtle top-right CRT/Mute buttons on Title & Game Over screens */}
+          {((hud.mode === 'title' && !hud.startingRun) || hud.mode === 'gameover') && (
             <div className="absolute top-2 right-2 sm:top-3.5 sm:right-3.5 flex items-center gap-1.5 pointer-events-auto z-20">
               <button
                 type="button"

@@ -5,6 +5,7 @@
 
 export type MusicTrack =
   | 'menu'
+  | 'gameover'
   | 'char_knight'
   | 'char_rogue'
   | 'char_mage'
@@ -13,7 +14,16 @@ export type MusicTrack =
   | 'boss_magma_golem'
   | 'boss_bone_lich';
 
-type DrumStyle = 'ambient' | 'heroic' | 'groove' | 'shimmer' | 'jig' | 'march' | 'stomp' | 'toccata';
+type DrumStyle =
+  | 'ambient'
+  | 'lament'
+  | 'heroic'
+  | 'groove'
+  | 'shimmer'
+  | 'jig'
+  | 'march'
+  | 'stomp'
+  | 'toccata';
 
 interface TrackDef {
   stepMs: number;
@@ -72,6 +82,45 @@ const TRACKS: Record<MusicTrack, TrackDef> = {
       [116.54, 146.83, 174.61, 233.08], // Bb low
       [98.0, 116.54, 146.83, 196.0], // Gm low
       [110.0, 138.59, 164.81, 196.0], // A7 low
+    ],
+  },
+
+  // Game Over: Dying Embers — slow, somber D minor lament (325ms/step): Dm -> Bb -> Gm -> A7sus4/A
+  gameover: {
+    stepMs: 325,
+    drumStyle: 'lament',
+    bassVol: 0.115,
+    bassSawVol: 0.014,
+    leadVol: 0.048,
+    leadType: 'triangle',
+    arpVol: 0.016,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      73.42, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 65.41, 0, 0, 0,
+      58.27, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 55.0, 0, 0, 0,
+      49.0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 58.27, 0, 0, 0,
+      55.0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 55.0, 0, 0, 0,
+    ],
+    lead: [
+      349.23, 0, 0, 0, 329.63, 0, 0, 0,
+      293.66, 0, 0, 0, 0, 0, 0, 0,
+      293.66, 0, 0, 0, 261.63, 0, 0, 0,
+      233.08, 0, 0, 0, 220.0, 0, 0, 0,
+      261.63, 0, 0, 0, 233.08, 0, 0, 0,
+      196.0, 0, 0, 0, 0, 0, 0, 0,
+      220.0, 0, 0, 0, 233.08, 0, 0, 0,
+      220.0, 0, 0, 0, 174.61, 0, 0, 0,
+    ],
+    arpChords: [
+      [146.83, 174.61, 220.0, 261.63], // Dm7 low
+      [116.54, 146.83, 174.61, 220.0], // Bbmaj7 low
+      [98.0, 116.54, 146.83, 174.61], // Gm7 low
+      [110.0, 146.83, 164.81, 220.0], // A7sus4 low
     ],
   },
 
@@ -589,6 +638,16 @@ export class RetroAudio {
         this.playMusicTone(76, 'triangle', 0.24, 0.075, 28);
       } else if (bar % 2 === 1 && stepInBar === 8) {
         this.playMusicNoise(0.11, 0.012, 480);
+      }
+      return;
+    }
+
+    if (style === 'lament') {
+      // Ultra-sparse mournful low toll on bar starts only
+      if (stepInBar === 0) {
+        this.playMusicTone(66, 'triangle', 0.42, 0.075, 28);
+      } else if (stepInBar === 12 && bar === 3) {
+        this.playMusicNoise(0.18, 0.009, 360);
       }
       return;
     }

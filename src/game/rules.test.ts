@@ -58,6 +58,11 @@ import {
   ROOM_RIGHT,
   ROOM_SHAPE_DEFS,
   ROOM_SHAPE_ORDER,
+  insertHighScore,
+  loadRecords,
+  MAX_HIGH_SCORES,
+  qualifiesForHighScores,
+  sanitizeInitials,
   ROOM_TOP,
   ROOM_BOTTOM,
   sanitizeClassId,
@@ -625,4 +630,66 @@ test('shifting blocks cycle retracted -> telegraph_rise -> solid -> telegraph_dr
   const finished = stepShiftBlocks(dropping.next, SHIFT_TELEGRAPH_SECONDS + 0.1);
   assert.ok(finished.finishedDrop.length >= 1);
 });
+
+test('high score helpers sanitize initials, sort by score/wave/kills/date, and cap at Top 10', () => {
+  assert.equal(sanitizeInitials('ab-12! cd'), 'AB12CD');
+  assert.equal(sanitizeInitials('toolongname99'), 'TOOLON');
+  assert.equal(sanitizeInitials(null), '');
+
+  let board = insertHighScore([], {
+    id: 'r1',
+    initials: 'aaa',
+    score: 500,
+    wave: 3,
+    kills: 15,
+    gold: 20,
+    classId: 'knight',
+    mode: 'solo',
+    createdAt: 100,
+  });
+  board = insertHighScore(board, {
+    id: 'r2',
+    initials: 'bbb!',
+    score: 500,
+    wave: 4,
+    kills: 10,
+    gold: 18,
+    classId: 'mage',
+    mode: 'coop',
+    createdAt: 200,
+  });
+  // Higher wave breaks score tie
+  assert.equal(board[0].id, 'r2');
+  assert.equal(board[0].initials, 'BBB');
+  assert.equal(board[1].initials, 'AAA');
+
+  // Fill past MAX_HIGH_SCORES and verify cap + qualification check
+  for (let i = 0; i < MAX_HIGH_SCORES + 3; i++) {
+    board = insertHighScore(board, {
+      id: `fill_${i}`,
+      initials: `P${i}`,
+      score: 100 + i * 50,
+      wave: 2,
+      kills: 5,
+      gold: 5,
+      classId: 'rogue',
+      mode: 'solo',
+      createdAt: 300 + i,
+    });
+  }
+  assert.equal(board.length, MAX_HIGH_SCORES);
+  assert.equal(qualifiesForHighScores(0, board), false);
+  assert.equal(qualifiesForHighScores(board[MAX_HIGH_SCORES - 1].score, board), false);
+  assert.equal(qualifiesForHighScores(board[MAX_HIGH_SCORES - 1].score + 1, board), true);
+
+  // Duplicate ID should not insert twice
+  const deduped = insertHighScore(board, board[0]);
+  assert.equal(deduped.length, MAX_HIGH_SCORES);
+
+  // Missing localStorage falls back safely with empty highScores & lastInitials
+  const loaded = loadRecords();
+  assert.deepEqual(loaded.highScores, []);
+  assert.equal(loaded.lastInitials, '');
+});
+
 

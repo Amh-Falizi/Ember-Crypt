@@ -2165,6 +2165,21 @@ export function triggerRandomShift(
   return { next, started };
 }
 
+export const MAX_HIGH_SCORES = 10;
+export const MAX_INITIALS_LEN = 6;
+
+export interface LocalScoreEntry {
+  id: string;
+  initials: string;
+  score: number;
+  wave: number;
+  kills: number;
+  gold: number;
+  classId: ClassId;
+  mode: 'solo' | 'coop';
+  createdAt: number;
+}
+
 export interface PersistedRecords {
   highScore: number;
   bestWave: number;
@@ -2172,6 +2187,72 @@ export interface PersistedRecords {
   musicMuted: boolean;
   crt: boolean;
   selectedClass: ClassId;
+  lastInitials: string;
+  highScores: LocalScoreEntry[];
+}
+
+export function sanitizeInitials(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, MAX_INITIALS_LEN);
+}
+
+export function compareHighScores(a: LocalScoreEntry, b: LocalScoreEntry): number {
+  if (b.score !== a.score) return b.score - a.score;
+  if (b.wave !== a.wave) return b.wave - a.wave;
+  if (b.kills !== a.kills) return b.kills - a.kills;
+  return a.createdAt - b.createdAt;
+}
+
+function sanitizeScoreEntry(raw: unknown, index: number): LocalScoreEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<LocalScoreEntry>;
+  const score = Number.isFinite(r.score) ? Math.max(0, Math.floor(r.score!)) : -1;
+  if (score <= 0) return null;
+  const initials = sanitizeInitials(r.initials) || 'HERO';
+  const wave = Number.isFinite(r.wave) ? Math.max(1, Math.floor(r.wave!)) : 1;
+  const kills = Number.isFinite(r.kills) ? Math.max(0, Math.floor(r.kills!)) : 0;
+  const gold = Number.isFinite(r.gold) ? Math.max(0, Math.floor(r.gold!)) : 0;
+  const createdAt = Number.isFinite(r.createdAt) ? Math.max(0, Math.floor(r.createdAt!)) : 0;
+  const id = typeof r.id === 'string' && r.id.length > 0 ? r.id : `legacy_${createdAt}_${index}`;
+  const mode: 'solo' | 'coop' = r.mode === 'coop' ? 'coop' : 'solo';
+  return {
+    id,
+    initials,
+    score,
+    wave,
+    kills,
+    gold,
+    classId: sanitizeClassId(r.classId),
+    mode,
+    createdAt,
+  };
+}
+
+export function qualifiesForHighScores(
+  score: number,
+  entries: readonly LocalScoreEntry[],
+  limit = MAX_HIGH_SCORES
+): boolean {
+  const cleanScore = Math.max(0, Math.floor(score));
+  if (cleanScore <= 0 || limit <= 0) return false;
+  if (entries.length < limit) return true;
+  const sorted = [...entries].sort(compareHighScores);
+  return cleanScore > sorted[limit - 1].score;
+}
+
+export function insertHighScore(
+  entries: readonly LocalScoreEntry[],
+  entry: LocalScoreEntry,
+  limit = MAX_HIGH_SCORES
+): LocalScoreEntry[] {
+  const clean = sanitizeScoreEntry(entry, entries.length);
+  const base = entries
+    .map((e, i) => sanitizeScoreEntry(e, i))
+    .filter((e): e is LocalScoreEntry => e !== null);
+  if (clean && !base.some((e) => e.id === clean.id)) {
+    base.push(clean);
+  }
+  return base.sort(compareHighScores).slice(0, Math.max(0, limit));
 }
 
 const STORAGE_KEY = 'ember_crypt_records_v1';
@@ -2184,12 +2265,20 @@ export function loadRecords(): PersistedRecords {
     musicMuted: false,
     crt: true,
     selectedClass: 'knight',
+    lastInitials: '',
+    highScores: [],
   };
   try {
     if (typeof localStorage === 'undefined') return fallback;
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedRecords>;
+    const rawScores = Array.isArray(parsed.highScores) ? parsed.highScores : [];
+    const highScores = rawScores
+      .map((item, idx) => sanitizeScoreEntry(item, idx))
+      .filter((item): item is LocalScoreEntry => item !== null)
+      .sort(compareHighScores)
+      .slice(0, MAX_HIGH_SCORES);
     return {
       highScore: Number.isFinite(parsed.highScore) ? Math.max(0, Math.floor(parsed.highScore!)) : 0,
       bestWave: Number.isFinite(parsed.bestWave) ? Math.max(0, Math.floor(parsed.bestWave!)) : 0,
@@ -2197,6 +2286,8 @@ export function loadRecords(): PersistedRecords {
       musicMuted: Boolean(parsed.musicMuted),
       crt: parsed.crt === undefined ? true : Boolean(parsed.crt),
       selectedClass: sanitizeClassId(parsed.selectedClass),
+      lastInitials: sanitizeInitials(parsed.lastInitials),
+      highScores,
     };
   } catch {
     return fallback;

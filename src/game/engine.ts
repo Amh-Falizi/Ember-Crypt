@@ -1,3 +1,4 @@
+import { GameOverSceneRenderer } from './gameOverScene';
 import { MusicTrack, RetroAudio } from './audio';
 import { PALETTE_HEX } from './palette';
 import { TitleSceneRenderer } from './titleScene';
@@ -37,6 +38,7 @@ import {
   getShapeBlockedRects,
   getShapeChasmRects,
   getShapeTile,
+  insertHighScore,
   isAreaWalkable,
   isChamberClearWave,
   isPointInLavaPool,
@@ -46,6 +48,7 @@ import {
   LAVA_TELEGRAPH_SECONDS,
   LavaPoolDef,
   loadRecords,
+  LocalScoreEntry,
   normalizeVector,
   oppositeDoorSide,
   pickRandomBossKind,
@@ -53,6 +56,7 @@ import {
   PillarDef,
   PlayerStats,
   ProjectileStyle,
+  qualifiesForHighScores,
   Rect,
   resolveProjectileAngles,
   resolveWorldObstacles,
@@ -67,6 +71,7 @@ import {
   ROOM_TOP,
   RoomShapeId,
   sanitizeClassId,
+  sanitizeInitials,
   saveRecords,
   ScheduledMeleeStrike,
   SHIFT_INTERVAL_MAX,
@@ -153,6 +158,11 @@ export interface HudSnapshot {
   score: number;
   highScore: number;
   bestWave: number;
+  highScores: LocalScoreEntry[];
+  lastInitials: string;
+  lastRunId: string | null;
+  savedRunId: string | null;
+  qualifiesForHighScore: boolean;
   muted: boolean;
   musicMuted: boolean;
   crt: boolean;
@@ -370,6 +380,7 @@ export class EmberCryptEngine {
   private wipeKind: 'door' | 'solo_start' | 'coop_start' = 'door';
   private pendingDoorTransition: ChamberDoorDef | null = null;
   private titleScene: TitleSceneRenderer;
+  private gameOverScene: GameOverSceneRenderer;
   private audio: RetroAudio;
   private currentMusicTrack: MusicTrack = 'menu';
   private titleView: 'main' | 'class_select' | 'coop_lobby' = 'main';
@@ -385,6 +396,19 @@ export class EmberCryptEngine {
   private stats: PlayerStats = createInitialStats('knight');
   private highScore = 0;
   private bestWave = 0;
+  private highScores: LocalScoreEntry[] = [];
+  private lastInitials = '';
+  private currentRunSeq = 0;
+  private savedRunId: string | null = null;
+  private lastRunSnapshot: {
+    runId: string;
+    score: number;
+    wave: number;
+    kills: number;
+    gold: number;
+    classId: ClassId;
+    mode: 'solo' | 'coop';
+  } | null = null;
   private crt = true;
 
   private wave = 1;
@@ -516,6 +540,8 @@ export class EmberCryptEngine {
     const records = loadRecords();
     this.highScore = records.highScore;
     this.bestWave = records.bestWave;
+    this.highScores = records.highScores;
+    this.lastInitials = records.lastInitials;
     this.crt = records.crt;
     this.selectedClass = records.selectedClass;
     this.stats = createInitialStats(this.selectedClass);
@@ -523,6 +549,7 @@ export class EmberCryptEngine {
 
     this.roomBg = this.buildRoomBackground();
     this.titleScene = new TitleSceneRenderer();
+    this.gameOverScene = new GameOverSceneRenderer();
     this.initPools();
     this.initAmbientEmbers();
     this.resetTitleLayout();
@@ -1087,10 +1114,13 @@ export class EmberCryptEngine {
           this.mode = 'gameover';
           this.endReason = 'defeat';
           this.endBeatTimer = 0.4;
+          this.captureGameOverRun();
           this.syncBodyState();
         } else if (msg.snapshot.phase === 'playing' && this.mode === 'gameover') {
           this.mode = 'playing';
           this.endReason = null;
+          this.savedRunId = null;
+          this.lastRunSnapshot = null;
           this.upgradeChoices = [];
           this.syncBodyState();
         }
@@ -1360,17 +1390,22 @@ export class EmberCryptEngine {
           this.emitHud();
           break;
         case 'gameover':
-          this.mode = 'gameover';
-          this.endReason = 'defeat';
-          this.endBeatTimer = 0.4;
-          this.syncMusicState();
-          this.audio.sfxGameOver();
-          this.syncBodyState();
-          this.emitHud();
+          if (this.mode !== 'gameover') {
+            this.mode = 'gameover';
+            this.endReason = 'defeat';
+            this.endBeatTimer = 0.4;
+            this.captureGameOverRun();
+            this.syncMusicState();
+            this.audio.sfxGameOver();
+            this.syncBodyState();
+            this.emitHud();
+          }
           break;
         case 'restart':
           this.mode = 'playing';
           this.endReason = null;
+          this.savedRunId = null;
+          this.lastRunSnapshot = null;
           this.upgradeChoices = [];
           this.activeBossKind = undefined;
           this.activeBossName = 'CRYPT KNIGHT';
@@ -1713,6 +1748,8 @@ export class EmberCryptEngine {
     this.pendingDoorTransition = null;
     this.setChamberState('crypt', 'hall', 'south');
 
+    this.savedRunId = null;
+    this.lastRunSnapshot = null;
     this.mode = 'playing';
     this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
     this.beginWave(1);
@@ -1758,6 +1795,8 @@ export class EmberCryptEngine {
     this.pendingDoorTransition = null;
     this.setChamberState('crypt', 'hall', 'south');
     this.resetTitleLayout();
+    this.savedRunId = null;
+    this.lastRunSnapshot = null;
     this.titleView = 'main';
     this.mode = 'title';
     this.syncMusicState();
@@ -1859,6 +1898,77 @@ export class EmberCryptEngine {
     }
   }
 
+  private captureGameOverRun(): void {
+    this.currentRunSeq += 1;
+    const runId = `run_${Date.now()}_${this.currentRunSeq}`;
+    this.savedRunId = null;
+
+    if (this.isCoop && this.netSnapshot) {
+      const snap = this.netSnapshot;
+      this.lastRunSnapshot = {
+        runId,
+        score: Math.max(0, Math.floor(snap.teamScore)),
+        wave: Math.max(1, Math.floor(snap.wave)),
+        kills: Math.max(0, Math.floor(snap.teamKills)),
+        gold: Math.max(0, Math.floor(snap.teamCoins)),
+        classId: this.selectedClass,
+        mode: 'coop',
+      };
+    } else {
+      this.lastRunSnapshot = {
+        runId,
+        score: Math.max(0, Math.floor(this.stats.score)),
+        wave: Math.max(1, Math.floor(this.wave)),
+        kills: Math.max(0, Math.floor(this.stats.kills)),
+        gold: Math.max(0, Math.floor(this.stats.coins)),
+        classId: this.selectedClass,
+        mode: 'solo',
+      };
+    }
+
+    if (this.lastRunSnapshot.score > this.highScore) {
+      this.highScore = this.lastRunSnapshot.score;
+    }
+    if (this.lastRunSnapshot.wave > this.bestWave) {
+      this.bestWave = this.lastRunSnapshot.wave;
+    }
+    this.persistRecords();
+  }
+
+  public saveLocalHighScore(rawInitials: string): LocalScoreEntry | null {
+    const snap = this.lastRunSnapshot;
+    if (!snap || this.savedRunId === snap.runId) return null;
+    if (!qualifiesForHighScores(snap.score, this.highScores)) return null;
+
+    const initials = sanitizeInitials(rawInitials) || 'HERO';
+    const entry: LocalScoreEntry = {
+      id: snap.runId,
+      initials,
+      score: snap.score,
+      wave: snap.wave,
+      kills: snap.kills,
+      gold: snap.gold,
+      classId: snap.classId,
+      mode: snap.mode,
+      createdAt: Date.now(),
+    };
+
+    this.highScores = insertHighScore(this.highScores, entry);
+    this.lastInitials = initials;
+    this.savedRunId = snap.runId;
+    if (snap.score > this.highScore) {
+      this.highScore = snap.score;
+    }
+    if (snap.wave > this.bestWave) {
+      this.bestWave = snap.wave;
+    }
+    this.persistRecords();
+    this.audio.unlock();
+    this.audio.sfxCoin();
+    this.emitHud();
+    return entry;
+  }
+
   private persistRecords(): void {
     saveRecords({
       highScore: this.highScore,
@@ -1867,6 +1977,8 @@ export class EmberCryptEngine {
       musicMuted: this.audio.isMusicMuted(),
       crt: this.crt,
       selectedClass: this.selectedClass,
+      lastInitials: this.lastInitials,
+      highScores: this.highScores,
     });
   }
 
@@ -1929,8 +2041,13 @@ export class EmberCryptEngine {
       return;
     }
 
-    const ducked =
-      this.mode === 'paused' || this.mode === 'upgrade' || this.mode === 'gameover';
+    if (this.mode === 'gameover') {
+      this.currentMusicTrack = 'gameover';
+      this.audio.setMusicState(true, 'gameover', false, 1);
+      return;
+    }
+
+    const ducked = this.mode === 'paused' || this.mode === 'upgrade';
 
     if (forceTrack) {
       this.currentMusicTrack = forceTrack;
@@ -2318,7 +2435,7 @@ export class EmberCryptEngine {
 
     if (this.mode === 'gameover') {
       this.endBeatTimer = Math.max(0, this.endBeatTimer - dt);
-      this.updateParticles(dt);
+      this.gameOverScene.update(dt, this.prefersReducedMotion());
       return;
     }
 
@@ -3036,15 +3153,9 @@ export class EmberCryptEngine {
       this.mode = 'gameover';
       this.endReason = 'defeat';
       this.endBeatTimer = 0.5;
+      this.captureGameOverRun();
       this.syncMusicState();
       this.audio.sfxGameOver();
-      if (this.stats.score > this.highScore) {
-        this.highScore = this.stats.score;
-      }
-      if (this.wave > this.bestWave) {
-        this.bestWave = this.wave;
-      }
-      this.persistRecords();
       this.syncBodyState();
     }
 
@@ -3905,6 +4016,12 @@ export class EmberCryptEngine {
       if (this.wipeActive) {
         this.drawChamberWipe(ctx);
       }
+      ctx.restore();
+      return;
+    }
+
+    if (this.mode === 'gameover') {
+      this.gameOverScene.render(ctx, this.elapsedTime, this.prefersReducedMotion());
       ctx.restore();
       return;
     }
@@ -5158,6 +5275,16 @@ export class EmberCryptEngine {
         score: snap.teamScore,
         highScore: Math.max(this.highScore, snap.teamScore),
         bestWave: Math.max(this.bestWave, snap.wave),
+        highScores: this.highScores,
+        lastInitials: this.lastInitials,
+        lastRunId: this.lastRunSnapshot?.runId ?? null,
+        savedRunId: this.savedRunId,
+        qualifiesForHighScore: Boolean(
+          this.mode === 'gameover' &&
+          this.lastRunSnapshot &&
+          this.savedRunId !== this.lastRunSnapshot.runId &&
+          qualifiesForHighScores(this.lastRunSnapshot.score, this.highScores)
+        ),
         muted: this.audio.isMuted(),
         musicMuted: this.audio.isMusicMuted(),
         crt: this.crt,
@@ -5218,6 +5345,16 @@ export class EmberCryptEngine {
       score: this.stats.score,
       highScore: this.highScore,
       bestWave: this.bestWave,
+      highScores: this.highScores,
+      lastInitials: this.lastInitials,
+      lastRunId: this.lastRunSnapshot?.runId ?? null,
+      savedRunId: this.savedRunId,
+      qualifiesForHighScore: Boolean(
+        this.mode === 'gameover' &&
+        this.lastRunSnapshot &&
+        this.savedRunId !== this.lastRunSnapshot.runId &&
+        qualifiesForHighScores(this.lastRunSnapshot.score, this.highScores)
+      ),
       muted: this.audio.isMuted(),
       musicMuted: this.audio.isMusicMuted(),
       crt: this.crt,

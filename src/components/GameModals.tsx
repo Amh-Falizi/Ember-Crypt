@@ -1,6 +1,12 @@
 import React from 'react';
 import { HudSnapshot } from '../game/engine';
-import { CLASS_DEFS, CLASS_ORDER, ClassId } from '../game/rules';
+import {
+  CLASS_DEFS,
+  CLASS_ORDER,
+  ClassId,
+  MAX_INITIALS_LEN,
+  sanitizeInitials,
+} from '../game/rules';
 import { HeroPreviewCanvas } from './HeroPreviewCanvas';
 import {
   EmberCryptLogo,
@@ -557,6 +563,7 @@ interface GameOverModalProps {
   hud: HudSnapshot;
   isCoop?: boolean;
   isHost?: boolean;
+  onSaveScore: (initials: string) => void;
   onRestart: () => void;
   onTitle: () => void;
 }
@@ -565,73 +572,196 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   hud,
   isCoop = false,
   isHost = true,
+  onSaveScore,
   onRestart,
   onTitle,
-}) => (
-  <div
-    className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/78 pointer-events-auto"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Game Over"
-  >
-    <div className="pixel-panel w-full max-w-md p-6 flex flex-col items-center gap-5">
-      <h2 className="text-xl text-[#c92a3e] pixel-text-shadow">GAME OVER</h2>
+}) => {
+  const [initials, setInitials] = React.useState(() => sanitizeInitials(hud.lastInitials));
+  const [justSaved, setJustSaved] = React.useState(false);
 
-      <div className="grid grid-cols-3 gap-3 w-full tabular-nums">
-        <div className="bg-[#120c1c] p-3 flex flex-col items-center gap-2 shadow-[inset_0_0_0_2px_#2e223d]">
-          <span className="text-[8px] text-[#9ea2b8]">WAVE</span>
-          <span className="text-sm text-[#f7cf4f]">{hud.wave}</span>
+  React.useEffect(() => {
+    setInitials(sanitizeInitials(hud.lastInitials));
+    setJustSaved(false);
+  }, [hud.lastRunId, hud.lastInitials]);
+
+  const isNewBest = hud.score > 0 && hud.score >= hud.highScore;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hud.qualifiesForHighScore) return;
+    const clean = sanitizeInitials(initials) || 'HERO';
+    onSaveScore(clean);
+    setJustSaved(true);
+  };
+
+  return (
+    <div
+      className="absolute inset-0 flex flex-col items-center justify-between py-4 px-3 sm:py-6 sm:px-6 pointer-events-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Game Over"
+    >
+      {/* Header & Compact Run Summary floating directly over the fading-ember crypt */}
+      <div className="flex flex-col items-center gap-2">
+        <h2 className="text-lg sm:text-2xl text-[#c92a3e] pixel-text-shadow leading-none">
+          GAME OVER
+        </h2>
+
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[8px] sm:text-[10px] text-[#f4eedc] pixel-text-shadow tabular-nums">
+          <span>
+            WAVE <strong className="text-[#f7cf4f] font-normal">{hud.wave}</strong>
+          </span>
+          <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
+          <span className="inline-flex items-center gap-1">
+            <PixelSkull className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+            <strong className="text-[#f4eedc] font-normal">{hud.kills}</strong>
+          </span>
+          <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
+          <span className="inline-flex items-center gap-1">
+            <PixelCoin className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+            <strong className="text-[#f7cf4f] font-normal">{hud.coins}</strong>
+          </span>
+          <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
+          <span>
+            SCORE <strong className="text-[#f4eedc] font-normal">{hud.score}</strong>
+          </span>
+          <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
+          <span className="text-[#f7cf4f]">
+            BEST {hud.highScore}
+          </span>
         </div>
-        <div className="bg-[#120c1c] p-3 flex flex-col items-center gap-2 shadow-[inset_0_0_0_2px_#2e223d]">
-          <div className="flex items-center gap-1 text-[8px] text-[#9ea2b8]">
-            <PixelSkull className="w-3 h-3" />
-            <span>SLAIN</span>
+      </div>
+
+      {/* Center floating initials prompt & Top 10 high score table */}
+      <div className="w-full max-w-lg flex flex-col gap-3">
+        {hud.qualifiesForHighScore && (
+          <form
+            onSubmit={handleSubmit}
+            className="flex flex-wrap sm:flex-nowrap items-center justify-center gap-2.5 px-2 py-1"
+          >
+            <label
+              htmlFor="high-score-initials"
+              className="text-[8px] sm:text-[9px] text-[#f7cf4f] pixel-text-shadow whitespace-nowrap"
+            >
+              {isNewBest ? 'NEW BEST!' : 'TOP 10!'} INITIALS
+            </label>
+            <input
+              id="high-score-initials"
+              type="text"
+              autoFocus
+              maxLength={MAX_INITIALS_LEN}
+              value={initials}
+              onChange={(e) => setInitials(sanitizeInitials(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === ' ') {
+                  e.stopPropagation();
+                }
+              }}
+              placeholder="HERO"
+              aria-label="Arcade initials"
+              className="w-24 sm:w-28 bg-[#0d0814]/85 px-2.5 py-1.5 text-[10px] sm:text-[11px] uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] text-center shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
+            />
+            <button
+              type="submit"
+              className="pixel-btn px-3 py-1.5 text-[8px] sm:text-[9px] whitespace-nowrap shrink-0"
+            >
+              Save Score
+            </button>
+          </form>
+        )}
+
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow px-1">
+            <span>HIGH SCORES (LOCAL)</span>
+            {justSaved && hud.savedRunId && (
+              <span className="text-[#f7cf4f]">SAVED</span>
+            )}
           </div>
-          <span className="text-sm text-[#f4eedc]">{hud.kills}</span>
-        </div>
-        <div className="bg-[#120c1c] p-3 flex flex-col items-center gap-2 shadow-[inset_0_0_0_2px_#2e223d]">
-          <div className="flex items-center gap-1 text-[8px] text-[#9ea2b8]">
-            <PixelCoin className="w-3 h-3" />
-            <span>GOLD</span>
+
+          <div className="grid grid-cols-[2rem_1fr_4.5rem_3rem_4.5rem] gap-1 px-2 py-1 text-[6px] sm:text-[7px] text-[#9ea2b8] pixel-text-shadow border-b border-[#463959]/60">
+            <span>#</span>
+            <span>NAME</span>
+            <span>CLASS</span>
+            <span className="text-right">WV</span>
+            <span className="text-right">SCORE</span>
           </div>
-          <span className="text-sm text-[#f7cf4f]">{hud.coins}</span>
+
+          {hud.highScores.length === 0 ? (
+            <div className="py-4 text-center text-[8px] text-[#9ea2b8] pixel-text-shadow">
+              NO SCORES YET
+            </div>
+          ) : (
+            <div className="max-h-[34vh] sm:max-h-[215px] overflow-y-auto tabular-nums divide-y divide-[#463959]/30">
+              {hud.highScores.map((entry, idx) => {
+                const isCurrent = Boolean(hud.savedRunId && entry.id === hud.savedRunId);
+                const classDef = CLASS_DEFS[entry.classId];
+                return (
+                  <div
+                    key={entry.id}
+                    className={`grid grid-cols-[2rem_1fr_4.5rem_3rem_4.5rem] items-center gap-1 px-2 py-1 text-[7px] sm:text-[8px] pixel-text-shadow ${
+                      isCurrent
+                        ? 'text-[#f7cf4f] shadow-[inset_2px_0_0_0_#f7cf4f]'
+                        : 'text-[#f4eedc]'
+                    }`}
+                  >
+                    <span className={idx < 3 ? 'text-[#f7cf4f]' : 'text-[#9ea2b8]'}>
+                      {idx + 1}.
+                    </span>
+                    <span className="truncate flex items-center gap-1.5">
+                      <span className="tracking-wider">{entry.initials}</span>
+                      {entry.mode === 'coop' && (
+                        <span className="text-[6px] text-[#38b6d6]">CO</span>
+                      )}
+                    </span>
+                    <span
+                      className="truncate text-[6px] sm:text-[7px]"
+                      style={{ color: isCurrent ? '#f7cf4f' : classDef.accent }}
+                    >
+                      {classDef.name}
+                    </span>
+                    <span className="text-right text-[#d6cfe3]">{entry.wave}</span>
+                    <span className="text-right text-[#f7cf4f]">{entry.score}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="flex items-center justify-center gap-4 text-[9px] text-[#9ea2b8] tabular-nums">
-        <span>SCORE {hud.score}</span>
-        <span aria-hidden="true">·</span>
-        <span className="text-[#f7cf4f]">BEST {hud.highScore}</span>
-      </div>
+      {/* Bottom Actions & Hint */}
+      <div className="flex flex-col items-center gap-2 w-full max-w-md">
+        <div className="flex flex-col sm:flex-row gap-2.5 w-full justify-center">
+          <button
+            type="button"
+            data-start="true"
+            onClick={onRestart}
+            disabled={isCoop && !isHost}
+            className="pixel-btn flex-1 py-2.5 sm:py-3 text-[10px] sm:text-[11px] disabled:opacity-50"
+          >
+            {isCoop && !isHost ? 'Waiting for Host' : 'Play Again'}
+          </button>
+          <button
+            type="button"
+            onClick={onTitle}
+            className="pixel-btn-secondary py-2.5 sm:py-3 px-5 text-[10px] sm:text-[11px]"
+          >
+            Title Screen
+          </button>
+        </div>
 
-      <div className="flex flex-col sm:flex-row gap-3 w-full">
-        <button
-          type="button"
-          data-start="true"
-          onClick={onRestart}
-          disabled={isCoop && !isHost}
-          className="pixel-btn flex-1 py-3 text-[11px] disabled:opacity-50"
-        >
-          {isCoop && !isHost ? 'Waiting for Host' : 'Play Again'}
-        </button>
-        <button
-          type="button"
-          onClick={onTitle}
-          className="pixel-btn-secondary py-3 px-5 text-[11px]"
-        >
-          Title
-        </button>
+        {!isCoop || isHost ? (
+          <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow text-center">
+            {hud.qualifiesForHighScore
+              ? 'TYPE INITIALS + ENTER TO SAVE · M SFX · N MUSIC'
+              : 'PRESS ENTER OR SPACE TO RESTART · M SFX · N MUSIC'}
+          </p>
+        ) : (
+          <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow text-center">
+            WAITING FOR HOST TO RESTART
+          </p>
+        )}
       </div>
-
-      {!isCoop || isHost ? (
-        <p className="text-[8px] text-[#f7cf4f] animate-pixel-blink text-center">
-          PRESS ENTER OR SPACE TO RESTART
-        </p>
-      ) : (
-        <p className="text-[8px] text-[#9ea2b8] text-center">
-          WAITING FOR HOST TO RESTART
-        </p>
-      )}
     </div>
-  </div>
-);
+  );
+};
