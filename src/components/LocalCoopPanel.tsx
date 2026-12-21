@@ -403,6 +403,19 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
   }, [capture, onCaptureChange]);
 
   React.useEffect(() => {
+    if (capture) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [capture, onClose]);
+
+  React.useEffect(() => {
     if (!capture || capture.kind !== 'kb') return;
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();

@@ -27,9 +27,14 @@ import {
   COMBO_TIERS,
   computeDerivedCombat,
   computeEnemyHpScale,
+  computeShatterDamage,
+  computeThermalShockDamage,
+  computeWildfireDamage,
   COOP_DOOR_COUNTDOWN_SECONDS,
   createInitialShiftBlocks,
   createInitialStats,
+  CURSE_DEFS,
+  CurseId,
   DOOR_TRIGGER_RADIUS,
   DoorSide,
   ENEMY_BURN_TICK_INTERVAL,
@@ -44,6 +49,7 @@ import {
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  getMerchantUpgradeCost,
   getShapeBlockedRects,
   isChamberClearWave,
   isPointInLavaPool,
@@ -52,8 +58,11 @@ import {
   isSpikePhaseDangerous,
   LAVA_TELEGRAPH_SECONDS,
   LavaPoolDef,
+  MerchantPedestal,
   normalizeVector,
   oppositeDoorSide,
+  PEDESTAL_BUY_SECONDS,
+  PEDESTAL_TRIGGER_RADIUS,
   pickRandomBossKind,
   pickShapeEnemySpawnPoint,
   PillarDef,
@@ -66,7 +75,10 @@ import {
   resolveAttackHit,
   resolveProjectileAngles,
   resolveWorldObstacles,
+  RICOCHET_SEARCH_RADIUS,
   rollChamberDoors,
+  rollMerchantRoomPedestals,
+  rollPostBossPedestals,
   rollPowerUpDrop,
   rollUpgradeChoices,
   ROOM_BOTTOM,
@@ -76,7 +88,9 @@ import {
   ROOM_TOP,
   RoomShapeId,
   sanitizeClassId,
+  scaleCoinValue,
   ScheduledMeleeStrike,
+  SHATTER_RADIUS,
   SHIFT_INTERVAL_MAX,
   SHIFT_INTERVAL_MIN,
   ShiftBlockDef,
@@ -86,6 +100,7 @@ import {
   stepArrowBallistics,
   stepAttackCombo,
   stepShiftBlocks,
+  THERMAL_SHOCK_RADIUS,
   tickLavaPools,
   triggerRandomShift,
   UpgradeDef,
@@ -129,6 +144,7 @@ interface ServerPlayer {
   upgrades: Partial<Record<UpgradeId, number>>;
   bonusMaxHp: number;
   vampKillCounter: number;
+  comboGuardCharges: number;
   attackStep: number;
   attackStepTimer: number;
 }
@@ -205,6 +221,7 @@ interface ServerProjectile {
   finisher?: boolean;
   splashRadius?: number;
   splashDamageRatio?: number;
+  bouncesLeft?: number;
 }
 
 interface ServerPickup {
@@ -297,6 +314,12 @@ export class CoopRoom {
   private doorCountdown = 0;
   private entrySide: DoorSide = 'south';
   private pendingForcedBossKind?: BossKind;
+  private inMerchantRoom = false;
+  private activeCurses: CurseId[] = [];
+  private pedestals: MerchantPedestal[] = [];
+  private merchantRerollCount = 0;
+  private merchantBuysInVisit = 0;
+  private pedestalDeniedCooldown = new Map<number, number>();
   public readonly upgradeMode: 'shared' | 'individual';
   private playerUpgradeChoices = new Map<string, UpgradeDef[]>();
   private playerLockedUpgrade = new Map<string, number>();
@@ -316,7 +339,12 @@ export class CoopRoom {
     return this.players.has(id);
   }
 
-  public addPlayer(id: string, rawName?: string, rawClassId?: unknown): ServerPlayer | null {
+  public addPlayer(
+    id: string,
+    rawName?: string,
+    rawClassId?: unknown,
+    preferredSlot?: number
+  ): ServerPlayer | null {
     if (this.players.has(id)) {
       return this.players.get(id)!;
     }
@@ -327,7 +355,17 @@ export class CoopRoom {
     const usedSlots = new Set<number>();
     for (const p of this.players.values()) usedSlots.add(p.slot);
     let slot = 0;
-    while (usedSlots.has(slot) && slot < MAX_PLAYERS_PER_ROOM) slot += 1;
+    if (
+      preferredSlot !== undefined &&
+      Number.isInteger(preferredSlot) &&
+      preferredSlot >= 0 &&
+      preferredSlot < MAX_PLAYERS_PER_ROOM &&
+      !usedSlots.has(preferredSlot)
+    ) {
+      slot = preferredSlot;
+    } else {
+      while (usedSlots.has(slot) && slot < MAX_PLAYERS_PER_ROOM) slot += 1;
+    }
 
     const classId = sanitizeClassId(rawClassId);
     const baseMaxHp = Math.min(
@@ -373,6 +411,7 @@ export class CoopRoom {
       upgrades: {},
       bonusMaxHp: 0,
       vampKillCounter: 0,
+      comboGuardCharges: 0,
       attackStep: 0,
       attackStepTimer: 0,
     };
@@ -528,11 +567,15 @@ export class CoopRoom {
       p.upgrades = { ...p.upgrades, [picked.id]: prevLvl + 1 };
       if (picked.id === 'max_heart') {
         const cap = CLASS_DEFS[p.classId].maxHpCap;
+        const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
         p.bonusMaxHp = Math.min(8, p.bonusMaxHp + 2);
-        p.maxHp = Math.min(cap, CLASS_DEFS[p.classId].maxHp + p.bonusMaxHp);
+        p.maxHp = Math.max(2, Math.min(cap, CLASS_DEFS[p.classId].maxHp + p.bonusMaxHp) - cursePenalty);
         if (!p.downed) {
           p.hp = Math.min(p.maxHp, p.hp + 2);
         }
+      }
+      if (picked.id === 'combo_guard') {
+        p.comboGuardCharges += 1;
       }
       p.invulnTimer = Math.max(p.invulnTimer, 0.7);
       this.pendingEvents.push({ type: 'upgrade_picked', name: `${p.name}: ${picked.name}`, accent: picked.accent });
@@ -558,11 +601,15 @@ export class CoopRoom {
 
     for (const p of this.players.values()) {
       const cap = CLASS_DEFS[p.classId].maxHpCap;
-      p.maxHp = Math.min(cap, CLASS_DEFS[p.classId].maxHp + this.bonusMaxHp);
+      const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
+      p.maxHp = Math.max(2, Math.min(cap, CLASS_DEFS[p.classId].maxHp + this.bonusMaxHp) - cursePenalty);
       if (picked.id === 'max_heart' && !p.downed) {
         p.hp = Math.min(p.maxHp, p.hp + 2);
       } else {
         p.hp = Math.min(p.maxHp, p.hp);
+      }
+      if (picked.id === 'combo_guard') {
+        p.comboGuardCharges += 1;
       }
       p.invulnTimer = Math.max(p.invulnTimer, 0.5);
     }
@@ -591,6 +638,12 @@ export class CoopRoom {
     this.playerUpgradeChoices.clear();
     this.playerLockedUpgrade.clear();
     this.pendingForcedBossKind = undefined;
+    this.inMerchantRoom = false;
+    this.activeCurses = [];
+    this.pedestals = [];
+    this.merchantRerollCount = 0;
+    this.merchantBuysInVisit = 0;
+    this.pedestalDeniedCooldown.clear();
     this.setChamberState('crypt', 'hall', 'south');
 
     for (const p of this.players.values()) {
@@ -615,6 +668,7 @@ export class CoopRoom {
       p.upgrades = {};
       p.bonusMaxHp = 0;
       p.vampKillCounter = 0;
+      p.comboGuardCharges = 0;
       p.attackStep = 0;
       p.attackStepTimer = 0;
       p.aimLock = false;
@@ -677,14 +731,21 @@ export class CoopRoom {
       this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
     }
 
-    this.updateWaveSpawns(dt);
-    this.updateShiftBlocks(dt);
+    if (!this.inMerchantRoom) {
+      this.updateWaveSpawns(dt);
+      this.updateShiftBlocks(dt);
+    }
     this.updateDoors(dt);
+    this.updatePedestals(dt);
     this.updatePlayers(dt);
-    this.updateTraps();
-    this.updateLava(dt);
+    if (!this.inMerchantRoom) {
+      this.updateTraps();
+      this.updateLava(dt);
+    }
     this.updateFlames(dt);
-    this.updateEnemies(dt);
+    if (!this.inMerchantRoom) {
+      this.updateEnemies(dt);
+    }
     this.updateProjectiles(dt);
     this.updateShockwaves(dt);
     this.updatePickups(dt);
@@ -752,7 +813,7 @@ export class CoopRoom {
       this.activeBossName = undefined;
     }
     this.hpScale = plan.hpScale * playerScale;
-    this.speedScale = plan.speedScale;
+    this.speedScale = plan.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
 
     this.pendingSpawns = [...plan.spawns];
     this.pendingSpawnModifiers = [...plan.spawnModifiers];
@@ -761,6 +822,30 @@ export class CoopRoom {
     for (let i = 0; i < extraCount; i++) {
       this.pendingSpawns.push(i % 2 === 0 ? 'slime' : 'bat');
       this.pendingSpawnModifiers.push({ isElite: waveNum >= 4 && i === 0, isChampion: false });
+    }
+
+    if (this.activeCurses.includes('gilded_gamble')) {
+      let boosted = 0;
+      for (let i = 0; i < this.pendingSpawnModifiers.length && boosted < 2; i++) {
+        if (this.pendingSpawns[i] === 'boss') continue;
+        if (!this.pendingSpawnModifiers[i].isElite) {
+          this.pendingSpawnModifiers[i] = {
+            ...this.pendingSpawnModifiers[i],
+            isElite: true,
+          };
+          boosted += 1;
+        }
+      }
+    }
+
+    for (const p of this.players.values()) {
+      const d = computeDerivedCombat(
+        this.getPlayerUpgrades(p),
+        p.classId,
+        p.activePowerUp?.id ?? null,
+        this.activeCurses
+      );
+      p.comboGuardCharges = d.comboGuardMax;
     }
 
     this.spawnTimer = waveNum === 1 ? 0.9 : 0.35;
@@ -877,13 +962,15 @@ export class CoopRoom {
     }
   }
 
-  private openChamberDoors(): void {
+  private openChamberDoors(allowMerchantDoor = true): void {
     this.doors = rollChamberDoors(
       this.wave,
       this.biome,
       this.roomShape,
       this.entrySide,
-      Math.random
+      Math.random,
+      undefined,
+      allowMerchantDoor && !this.inMerchantRoom
     );
     this.doorsOpen = true;
     this.pendingDoorId = null;
@@ -895,9 +982,20 @@ export class CoopRoom {
         ? { ...b, phase: 'retracted', timer: 0 }
         : b
     );
-    this.waveBannerText = this.doors.some((d) => d.isBossDoor)
-      ? 'BOSS DOOR OPEN'
-      : 'CHOOSE A DOOR';
+    if (this.isBossWave && !this.inMerchantRoom) {
+      this.pedestals = rollPostBossPedestals(
+        this.wave,
+        this.activeCurses,
+        Math.random,
+        () => this.nextId++
+      );
+      this.pedestalDeniedCooldown.clear();
+    }
+    this.waveBannerText = this.inMerchantRoom
+      ? 'EMBER MERCHANT'
+      : this.doors.some((d) => d.isBossDoor)
+        ? 'BOSS DOOR OPEN'
+        : 'CHOOSE A DOOR';
     this.waveBannerTimer = 2.6;
     this.pendingEvents.push({
       type: 'doors_open',
@@ -953,6 +1051,14 @@ export class CoopRoom {
     }
   }
 
+  private getMerchantUpgradeSource(): Partial<Record<UpgradeId, number>> {
+    if (this.upgradeMode === 'individual') {
+      const first = this.players.values().next().value;
+      return first ? first.upgrades : {};
+    }
+    return this.stats.upgrades;
+  }
+
   private enterChamberDoor(door: ChamberDoorDef): void {
     const entrySide = oppositeDoorSide(door.side);
     this.pendingForcedBossKind = door.isBossDoor ? door.targetBossKind : undefined;
@@ -961,6 +1067,7 @@ export class CoopRoom {
     this.flames = [];
     this.shockwaves = [];
     this.pickups = [];
+    this.pedestalDeniedCooldown.clear();
 
     const baseSpawn = getDoorSpawnPoint(entrySide);
     let idx = 0;
@@ -981,6 +1088,44 @@ export class CoopRoom {
       idx += 1;
     }
 
+    if (door.isMerchantDoor) {
+      this.inMerchantRoom = true;
+      this.merchantRerollCount = 0;
+      this.merchantBuysInVisit = 0;
+      this.enemies = [];
+      this.pendingSpawns = [];
+      this.pendingSpawnModifiers = [];
+      this.pillars = [];
+      this.spikes = [];
+      this.lava = [];
+      this.props = [];
+      this.isBossWave = false;
+      this.activeBossKind = undefined;
+      this.activeBossName = undefined;
+      this.pedestals = rollMerchantRoomPedestals(
+        this.wave,
+        0,
+        this.getMerchantUpgradeSource(),
+        this.activeCurses,
+        Math.random,
+        () => this.nextId++,
+        this.merchantBuysInVisit,
+        this.upgradeMode === 'individual'
+      );
+      this.pendingEvents.push({
+        type: 'chamber_enter',
+        side: door.side,
+        biome: this.biome,
+        shape: this.roomShape,
+        isMerchantRoom: true,
+      });
+      this.openChamberDoors(false);
+      return;
+    }
+
+    this.inMerchantRoom = false;
+    this.merchantBuysInVisit = 0;
+    this.pedestals = [];
     this.pendingEvents.push({
       type: 'chamber_enter',
       side: door.side,
@@ -988,6 +1133,236 @@ export class CoopRoom {
       shape: this.roomShape,
     });
     this.beginWave(this.wave + 1);
+  }
+
+  private updatePedestals(dt: number): void {
+    if (this.pedestals.length === 0) return;
+    for (const [id, cd] of this.pedestalDeniedCooldown.entries()) {
+      const nextCd = cd - dt;
+      if (nextCd <= 0) this.pedestalDeniedCooldown.delete(id);
+      else this.pedestalDeniedCooldown.set(id, nextCd);
+    }
+
+    const living = this.getLivingPlayers();
+    if (living.length === 0) return;
+
+    for (let i = 0; i < this.pedestals.length; i++) {
+      const pk = this.pedestals[i];
+      if (pk.purchased) {
+        pk.progress = 0;
+        continue;
+      }
+
+      let buyer: ServerPlayer | null = null;
+      let bestDist = PEDESTAL_TRIGGER_RADIUS;
+      for (const p of living) {
+        const d = Math.hypot(p.x - pk.x, p.y - pk.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          buyer = p;
+        }
+      }
+
+      if (!buyer) {
+        pk.progress = Math.max(0, pk.progress - dt * 2.2);
+        continue;
+      }
+
+      pk.progress = Math.min(1, pk.progress + dt / PEDESTAL_BUY_SECONDS);
+      if (pk.progress >= 1) {
+        const completed = this.completePedestalPurchase(pk, buyer);
+        if (completed) {
+          break; // reroll may replace this.pedestals
+        }
+      }
+    }
+  }
+
+  private completePedestalPurchase(pk: MerchantPedestal, buyer: ServerPlayer): boolean {
+    if (pk.kind !== 'shrine' && this.stats.coins < pk.cost) {
+      pk.progress = 0;
+      if (!this.pedestalDeniedCooldown.has(pk.id)) {
+        this.pedestalDeniedCooldown.set(pk.id, 0.9);
+        this.pendingEvents.push({ type: 'pedestal_denied', x: pk.x, y: pk.y });
+      }
+      return false;
+    }
+
+    if (pk.kind === 'reroll') {
+      this.stats.coins -= pk.cost;
+      this.merchantRerollCount += 1;
+      const keptShrine = this.pedestals.find((p) => p.kind === 'shrine' && !p.purchased);
+      const next = rollMerchantRoomPedestals(
+        this.wave,
+        this.merchantRerollCount,
+        this.getMerchantUpgradeSource(),
+        this.activeCurses,
+        Math.random,
+        () => this.nextId++,
+        this.merchantBuysInVisit,
+        this.upgradeMode === 'individual'
+      );
+      if (!keptShrine && next.length === 4 && next[3].kind === 'shrine') {
+        next[3].purchased = true;
+      }
+      this.pedestals = next;
+      this.pendingEvents.push({
+        type: 'purchase',
+        x: pk.x,
+        y: pk.y,
+        label: 'RESTOCKED',
+        accent: pk.accent,
+        cost: pk.cost,
+      });
+      return true;
+    }
+
+    if (pk.kind === 'shrine' && pk.curseId) {
+      pk.purchased = true;
+      pk.progress = 0;
+      if (!this.activeCurses.includes(pk.curseId)) {
+        this.activeCurses.push(pk.curseId);
+        if (pk.curseId === 'blood_pact') {
+          for (const p of this.players.values()) {
+            p.maxHp = Math.max(2, p.maxHp - 2);
+            p.hp = Math.min(p.hp, p.maxHp);
+          }
+        }
+      }
+      const def = CURSE_DEFS[pk.curseId];
+      this.pendingEvents.push({
+        type: 'shrine_accept',
+        x: pk.x,
+        y: pk.y,
+        curseId: pk.curseId,
+        label: def.name,
+        accent: def.accent,
+      });
+      return false;
+    }
+
+    this.stats.coins -= pk.cost;
+    pk.purchased = true;
+    pk.progress = 0;
+
+    if (pk.kind === 'supply_heart') {
+      for (const p of this.players.values()) {
+        if (!p.downed) {
+          p.hp = Math.min(p.maxHp, p.hp + 4);
+        }
+      }
+    } else if (pk.kind === 'supply_powerup' && pk.powerUpId) {
+      const def = POWERUP_DEFS[pk.powerUpId];
+      buyer.activePowerUp = {
+        id: pk.powerUpId,
+        remaining: def.duration,
+        duration: def.duration,
+      };
+      this.pendingEvents.push({
+        type: 'powerup_pickup',
+        playerId: buyer.id,
+        powerUpId: pk.powerUpId,
+        x: pk.x,
+        y: pk.y,
+      });
+    } else if (pk.kind === 'supply_xp') {
+      this.grantTeamXp(45);
+    } else if (pk.kind === 'upgrade' && pk.upgradeId) {
+      if (this.upgradeMode === 'individual') {
+        const prev = buyer.upgrades[pk.upgradeId] ?? 0;
+        buyer.upgrades = { ...buyer.upgrades, [pk.upgradeId]: prev + 1 };
+        if (pk.upgradeId === 'max_heart') {
+          const cap = CLASS_DEFS[buyer.classId].maxHpCap;
+          const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
+          buyer.bonusMaxHp = Math.min(8, buyer.bonusMaxHp + 2);
+          buyer.maxHp = Math.max(2, Math.min(cap, CLASS_DEFS[buyer.classId].maxHp + buyer.bonusMaxHp) - cursePenalty);
+          if (!buyer.downed) buyer.hp = Math.min(buyer.maxHp, buyer.hp + 2);
+        } else if (pk.upgradeId === 'combo_guard') {
+          buyer.comboGuardCharges += 1;
+        }
+      } else {
+        this.stats = applyUpgrade(this.stats, pk.upgradeId);
+        if (pk.upgradeId === 'max_heart') {
+          this.bonusMaxHp = Math.min(8, this.bonusMaxHp + 2);
+        }
+        for (const p of this.players.values()) {
+          const cap = CLASS_DEFS[p.classId].maxHpCap;
+          const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
+          p.maxHp = Math.max(2, Math.min(cap, CLASS_DEFS[p.classId].maxHp + this.bonusMaxHp) - cursePenalty);
+          if (pk.upgradeId === 'max_heart' && !p.downed) {
+            p.hp = Math.min(p.maxHp, p.hp + 2);
+          } else {
+            p.hp = Math.min(p.maxHp, p.hp);
+          }
+          if (pk.upgradeId === 'combo_guard') {
+            p.comboGuardCharges += 1;
+          }
+        }
+      }
+      this.merchantBuysInVisit += 1;
+      const nextCost = getMerchantUpgradeCost(
+        this.wave,
+        this.merchantBuysInVisit,
+        this.upgradeMode === 'individual'
+      );
+      for (const other of this.pedestals) {
+        if (other.kind === 'upgrade' && !other.purchased) {
+          other.cost = nextCost;
+        }
+      }
+      this.pendingEvents.push({
+        type: 'upgrade_picked',
+        name: pk.label,
+        accent: pk.accent,
+      });
+    }
+
+    this.pendingEvents.push({
+      type: 'purchase',
+      x: pk.x,
+      y: pk.y,
+      label: pk.label,
+      accent: pk.accent,
+      cost: pk.cost,
+    });
+    return false;
+  }
+
+  private grantTeamXp(amount: number): void {
+    const res = addXp(this.stats, amount);
+    this.stats = res.next;
+    if (res.leveledUp && !this.isUpgradePending()) {
+      if (this.upgradeMode === 'individual') {
+        this.rollIndividualUpgrades();
+        const firstChoices = this.playerUpgradeChoices.values().next().value ?? [];
+        this.pendingEvents.push({
+          type: 'levelup',
+          level: this.stats.level,
+          choices: firstChoices,
+        });
+      } else {
+        const allPlayersAtHpCap =
+          this.players.size > 0 &&
+          Array.from(this.players.values()).every(
+            (pl) => pl.maxHp >= CLASS_DEFS[pl.classId].maxHpCap
+          );
+        this.upgradeBannerChoices = allPlayersAtHpCap
+          ? rollUpgradeChoices(
+              this.stats.upgrades,
+              Math.random,
+              3,
+              'knight',
+              CLASS_DEFS.knight.maxHpCap
+            )
+          : rollUpgradeChoices(this.stats.upgrades, Math.random, 3);
+        this.upgradeTimer = 0;
+        this.pendingEvents.push({
+          type: 'levelup',
+          level: this.stats.level,
+          choices: this.upgradeBannerChoices,
+        });
+      }
+    }
   }
 
   private getLivingPlayers(): ServerPlayer[] {
@@ -1153,7 +1528,8 @@ export class CoopRoom {
       const derived = computeDerivedCombat(
         this.getPlayerUpgrades(p),
         p.classId,
-        p.activePowerUp?.id ?? null
+        p.activePowerUp?.id ?? null,
+        this.activeCurses
       );
       p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       p.flashTimer = Math.max(0, p.flashTimer - dt);
@@ -1244,6 +1620,26 @@ export class CoopRoom {
           classId: p.classId,
           slot: p.slot,
         });
+        if (derived.echoDashLevel > 0) {
+          const echoAngle = Math.atan2(p.dashDirY, p.dashDirX);
+          this.projectiles.push({
+            id: this.nextId++,
+            x: p.x + p.dashDirX * 5,
+            y: p.y + p.dashDirY * 5,
+            vx: p.dashDirX * 210,
+            vy: p.dashDirY * 210,
+            life: 0.42,
+            damage: derived.echoDashDamage,
+            angle: echoAngle,
+            owner: 'player',
+            style: 'fireball',
+            pierce: 2,
+            knockSpeed: 95,
+            hitEnemyIds: new Set(),
+            attackerId: p.id,
+            bouncesLeft: 0,
+          });
+        }
       }
 
       if (p.slashBuffer > 0 && p.slashCooldown <= 0) {
@@ -1339,6 +1735,7 @@ export class CoopRoom {
           dropVy: 0,
           dropStartDist: derived.projectileDropStartDist,
           maxDist: derived.projectileMaxDist,
+          bouncesLeft: derived.ricochetBounces,
           ...(isFinisher
             ? {
                 finisher: true,
@@ -1467,11 +1864,17 @@ export class CoopRoom {
             e.kind === 'boss'
           );
           if (hit.applyBurn) {
+            if (e.slowTimer > 0) {
+              this.triggerThermalShock(e, p);
+            }
             e.burnTimer = Math.max(e.burnTimer, hit.burnDuration);
             e.burnTickDamage = Math.max(e.burnTickDamage, hit.burnTickDamage);
             if (e.burnTickTimer <= 0) e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
           }
           if (hit.applyFrost) {
+            if (e.burnTimer > 0) {
+              this.triggerThermalShock(e, p);
+            }
             e.slowTimer = Math.max(e.slowTimer, hit.frostDuration);
             e.slowFactor = Math.min(e.slowFactor, hit.frostSlowFactor);
           }
@@ -1488,9 +1891,59 @@ export class CoopRoom {
           if (derived.lightningLevel > 0) {
             this.triggerChainLightning(e, derived.lightningDamage, p);
           }
+          if (isFinisher && derived.ricochetLevel > 0) {
+            this.triggerMeleeRicochet(e, Math.max(1, Math.round(hit.damage * 0.65)), p);
+          }
         }
       }
     }
+  }
+
+  private triggerThermalShock(source: ServerEnemy, attacker?: ServerPlayer): void {
+    source.burnTimer = 0;
+    source.slowTimer = 0;
+    source.slowFactor = 1;
+    const dmg = computeThermalShockDamage(this.wave);
+    this.pendingEvents.push({
+      type: 'thermal_shock',
+      x: source.x,
+      y: source.y,
+      radius: THERMAL_SHOCK_RADIUS,
+    });
+    for (const other of this.enemies) {
+      if (other.dyingTimer > 0) continue;
+      const d = Math.hypot(other.x - source.x, other.y - source.y);
+      if (d <= THERMAL_SHOCK_RADIUS + other.radius) {
+        const dir = normalizeVector(other.x - source.x, other.y - source.y);
+        this.damageEnemy(other, dmg, dir.x * 75, dir.y * 75, attacker, '#fff3b0');
+      }
+    }
+  }
+
+  private triggerMeleeRicochet(
+    source: ServerEnemy,
+    damage: number,
+    attacker: ServerPlayer
+  ): void {
+    let best: ServerEnemy | null = null;
+    let bestDist = RICOCHET_SEARCH_RADIUS;
+    for (const other of this.enemies) {
+      if (other.id === source.id || other.dyingTimer > 0) continue;
+      const d = Math.hypot(other.x - source.x, other.y - source.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = other;
+      }
+    }
+    if (!best) return;
+    this.pendingEvents.push({
+      type: 'lightning',
+      points: [
+        { x: source.x, y: source.y },
+        { x: best.x, y: best.y },
+      ],
+    });
+    this.damageEnemy(best, damage, 0, 0, attacker, '#f7cf4f');
   }
 
   private triggerChainLightning(
@@ -1520,7 +1973,27 @@ export class CoopRoom {
         { x: best.x, y: best.y },
       ],
     });
+    const wasChilled = best.slowTimer > 0;
     this.damageEnemy(best, damage, 0, 0, attacker, '#38b6d6');
+    if (wasChilled) {
+      best.slowTimer = 0;
+      best.slowFactor = 1;
+      const shatterDmg = computeShatterDamage(damage, this.wave);
+      this.pendingEvents.push({
+        type: 'shatter',
+        x: best.x,
+        y: best.y,
+        radius: SHATTER_RADIUS,
+      });
+      for (const other of this.enemies) {
+        if (other.dyingTimer > 0 || other.id === best.id) continue;
+        const d = Math.hypot(other.x - best.x, other.y - best.y);
+        if (d <= SHATTER_RADIUS + other.radius) {
+          const dir = normalizeVector(other.x - best.x, other.y - best.y);
+          this.damageEnemy(other, shatterDmg, dir.x * 80, dir.y * 80, attacker, '#9cecff');
+        }
+      }
+    }
   }
 
   private breakProp(prop: ServerProp, index: number): void {
@@ -1538,8 +2011,8 @@ export class CoopRoom {
     const roll = Math.random();
     if (roll < 0.3) {
       this.spawnPickup('heart', cx, cy, 2);
-    } else if (roll < 0.78) {
-      this.spawnPickup('coin', cx, cy, 2);
+    } else if (roll < 0.65) {
+      this.spawnPickup('coin', cx, cy, 1);
     }
   }
 
@@ -1624,7 +2097,12 @@ export class CoopRoom {
       this.stats.score += applyComboScoreBonus(e.score, this.teamCombo);
       if (attacker) attacker.kills += 1;
 
-      const derived = computeDerivedCombat(this.getPlayerUpgrades(attacker));
+      const derived = computeDerivedCombat(
+        this.getPlayerUpgrades(attacker),
+        attacker?.classId ?? 'knight',
+        attacker?.activePowerUp?.id ?? null,
+        this.activeCurses
+      );
       if (derived.vampEveryKills > 0 && attacker && !attacker.downed) {
         if (this.upgradeMode === 'individual') {
           attacker.vampKillCounter += 1;
@@ -1642,6 +2120,24 @@ export class CoopRoom {
       }
 
       this.pendingEvents.push({ type: 'kill', x: e.x, y: e.y, kind: e.kind });
+
+      if (e.slowTimer > 0 && derived.frostNovaLevel > 0) {
+        this.pendingEvents.push({
+          type: 'frost_nova',
+          x: e.x,
+          y: e.y,
+          radius: derived.frostNovaRadius,
+        });
+        for (const other of this.enemies) {
+          if (other.id === e.id || other.dyingTimer > 0) continue;
+          const d = Math.hypot(other.x - e.x, other.y - e.y);
+          if (d <= derived.frostNovaRadius + other.radius) {
+            other.slowTimer = Math.max(other.slowTimer, 2.2);
+            other.slowFactor = Math.min(other.slowFactor, 0.55);
+            this.damageEnemy(other, derived.frostNovaDamage, 0, 0, attacker, '#9cecff');
+          }
+        }
+      }
 
       if (shouldSlimeSplit(e.kind, this.wave)) {
         const splitCount = e.isElite ? 3 : 2;
@@ -1664,7 +2160,7 @@ export class CoopRoom {
             ? 4
             : e.isElite
               ? 3
-              : Math.random() < 0.72
+              : Math.random() < (e.kind === 'miniSlime' ? 0.3 : 0.55)
                 ? 1
                 : 0;
       const coinVal = Math.max(1, Math.round(e.coins / Math.max(1, coinCount)));
@@ -1706,7 +2202,12 @@ export class CoopRoom {
     p.knockX = dir.x * 135;
     p.knockY = dir.y * 135;
 
-    this.resetTeamCombo(p.x, p.y);
+    if (p.comboGuardCharges > 0 && this.teamCombo > 0) {
+      p.comboGuardCharges -= 1;
+      this.pendingEvents.push({ type: 'combo_guard', x: p.x, y: p.y, playerId: p.id });
+    } else {
+      this.resetTeamCombo(p.x, p.y);
+    }
     this.pendingEvents.push({ type: 'hurt', playerId: p.id, x: p.x, y: p.y, amount });
 
     if (p.hp <= 0) {
@@ -1864,7 +2365,13 @@ export class CoopRoom {
         for (const e of this.enemies) {
           if (e.dyingTimer > 0) continue;
           if (Math.hypot(e.x - f.x, e.y - f.y) < e.radius + 9) {
-            this.damageEnemy(e, f.damage, 0, 0, undefined, '#e86a24');
+            if (e.burnTimer > 0) {
+              const burst = computeWildfireDamage(f.damage, this.wave);
+              this.pendingEvents.push({ type: 'wildfire', x: e.x, y: e.y });
+              this.damageEnemy(e, burst, 0, 0, undefined, '#fff3b0');
+            } else {
+              this.damageEnemy(e, f.damage, 0, 0, undefined, '#e86a24');
+            }
           }
         }
       }
@@ -2377,9 +2884,11 @@ export class CoopRoom {
         const derived = computeDerivedCombat(
           this.getPlayerUpgrades(attacker),
           attacker?.classId ?? 'knight',
-          attacker?.activePowerUp?.id ?? null
+          attacker?.activePowerUp?.id ?? null,
+          this.activeCurses
         );
         let consumed = false;
+        let ricocheted = false;
         for (const e of this.enemies) {
           if (e.dyingTimer > 0 || pr.hitEnemyIds.has(e.id)) continue;
           if (Math.hypot(pr.x - e.x, pr.y - e.y) < e.radius + 4) {
@@ -2390,11 +2899,17 @@ export class CoopRoom {
               e.kind === 'boss'
             );
             if (hit.applyBurn) {
+              if (e.slowTimer > 0) {
+                this.triggerThermalShock(e, attacker);
+              }
               e.burnTimer = Math.max(e.burnTimer, hit.burnDuration);
               e.burnTickDamage = Math.max(e.burnTickDamage, hit.burnTickDamage);
               if (e.burnTickTimer <= 0) e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
             }
             if (hit.applyFrost) {
+              if (e.burnTimer > 0) {
+                this.triggerThermalShock(e, attacker);
+              }
               e.slowTimer = Math.max(e.slowTimer, hit.frostDuration);
               e.slowFactor = Math.min(e.slowFactor, hit.frostSlowFactor);
             }
@@ -2448,13 +2963,37 @@ export class CoopRoom {
             }
             if (pr.pierce > 0) {
               pr.pierce -= 1;
+            } else if ((pr.bouncesLeft ?? 0) > 0) {
+              let best: ServerEnemy | null = null;
+              let bestDist = RICOCHET_SEARCH_RADIUS;
+              for (const cand of this.enemies) {
+                if (cand.dyingTimer > 0 || pr.hitEnemyIds.has(cand.id)) continue;
+                const d = Math.hypot(cand.x - pr.x, cand.y - pr.y);
+                if (d < bestDist) {
+                  bestDist = d;
+                  best = cand;
+                }
+              }
+              if (best) {
+                const spd = Math.hypot(pr.vx, pr.vy) || 180;
+                const ang = Math.atan2(best.y - pr.y, best.x - pr.x);
+                pr.vx = Math.cos(ang) * spd;
+                pr.vy = Math.sin(ang) * spd;
+                pr.angle = ang;
+                pr.bouncesLeft = (pr.bouncesLeft ?? 0) - 1;
+                pr.life = Math.max(pr.life, 0.6);
+                ricocheted = true;
+                break;
+              }
+              consumed = true;
+              break;
             } else {
               consumed = true;
               break;
             }
           }
         }
-        if (consumed) {
+        if (consumed && !ricocheted) {
           this.projectiles.splice(i, 1);
         }
         continue;
@@ -2506,7 +3045,15 @@ export class CoopRoom {
         const dx = near.x - pk.x;
         const dy = near.y - pk.y;
         const dist = Math.hypot(dx, dy);
-        const magnetRadius = pk.kind === 'heart' || pk.kind === 'powerup' ? 30 : 48;
+        const collectorDerived = computeDerivedCombat(
+          this.getPlayerUpgrades(near),
+          near.classId,
+          near.activePowerUp?.id ?? null,
+          this.activeCurses
+        );
+        const magnetRadius =
+          (pk.kind === 'heart' || pk.kind === 'powerup' ? 30 : 48) +
+          collectorDerived.magnetBonus;
         if (dist < magnetRadius && dist > 1) {
           const pull = 145 * (1 - dist / magnetRadius) + 55;
           pk.vx += (dx / dist) * pull * dt * 6;
@@ -2534,44 +3081,12 @@ export class CoopRoom {
             continue;
           }
           if (pk.kind === 'coin') {
-            this.stats.coins += pk.value;
-            this.stats.score += pk.value * 10;
-            near.coins += pk.value;
+            const coinAmount = scaleCoinValue(pk.value, collectorDerived.coinValueMult);
+            this.stats.coins += coinAmount;
+            this.stats.score += coinAmount * 10;
+            near.coins += coinAmount;
           } else if (pk.kind === 'xp') {
-            const res = addXp(this.stats, applyComboXpBonus(pk.value, this.teamCombo));
-            this.stats = res.next;
-            if (res.leveledUp && !this.isUpgradePending()) {
-              if (this.upgradeMode === 'individual') {
-                this.rollIndividualUpgrades();
-                const firstChoices = this.playerUpgradeChoices.values().next().value ?? [];
-                this.pendingEvents.push({
-                  type: 'levelup',
-                  level: this.stats.level,
-                  choices: firstChoices,
-                });
-              } else {
-                const allPlayersAtHpCap =
-                  this.players.size > 0 &&
-                  Array.from(this.players.values()).every(
-                    (pl) => pl.maxHp >= CLASS_DEFS[pl.classId].maxHpCap
-                  );
-                this.upgradeBannerChoices = allPlayersAtHpCap
-                  ? rollUpgradeChoices(
-                      this.stats.upgrades,
-                      Math.random,
-                      3,
-                      'knight',
-                      CLASS_DEFS.knight.maxHpCap
-                    )
-                  : rollUpgradeChoices(this.stats.upgrades, Math.random, 3);
-                this.upgradeTimer = 0;
-                this.pendingEvents.push({
-                  type: 'levelup',
-                  level: this.stats.level,
-                  choices: this.upgradeBannerChoices,
-                });
-              }
-            }
+            this.grantTeamXp(applyComboXpBonus(pk.value, this.teamCombo));
           } else if (pk.kind === 'heart') {
             near.hp = Math.min(near.maxHp, near.hp + pk.value);
           }
@@ -2603,7 +3118,8 @@ export class CoopRoom {
       const derived = computeDerivedCombat(
         this.getPlayerUpgrades(p),
         p.classId,
-        p.activePowerUp?.id ?? null
+        p.activePowerUp?.id ?? null,
+        this.activeCurses
       );
       const dashReadyRatio =
         derived.dashCooldown <= 0
@@ -2638,6 +3154,7 @@ export class CoopRoom {
         ...(this.upgradeMode === 'individual' ? { activeUpgrades: { ...p.upgrades } } : {}),
         ...(p.attackStepTimer > 0 && p.attackStep === 2 ? { attackStep: 2 } : {}),
         ...(!p.downed && p.aimLock ? { aimLock: true } : {}),
+        ...(p.comboGuardCharges > 0 ? { comboGuardCharges: p.comboGuardCharges } : {}),
       });
     }
     players.sort((a, b) => a.slot - b.slot);
@@ -2733,6 +3250,9 @@ export class CoopRoom {
       pendingDoorId: this.pendingDoorId,
       doorCountdown: Math.max(0, Math.round(this.doorCountdown * 100) / 100),
       entrySide: this.entrySide,
+      inMerchantRoom: this.inMerchantRoom,
+      activeCurses: [...this.activeCurses],
+      pedestals: this.pedestals.map((pk) => ({ ...pk })),
     };
 
     if (!includeLayout) {

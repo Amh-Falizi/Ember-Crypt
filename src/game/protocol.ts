@@ -5,9 +5,11 @@ import {
   ChamberDoorDef,
   ClassId,
   ComboTierId,
+  CurseId,
   DoorSide,
   EnemyKind,
   LavaPoolDef,
+  MerchantPedestal,
   PillarDef,
   PowerUpId,
   ProjectileStyle,
@@ -64,6 +66,7 @@ export interface NetPlayerState {
   activeUpgrades?: Partial<Record<UpgradeId, number>>;
   attackStep?: number;
   aimLock?: boolean;
+  comboGuardCharges?: number;
 }
 
 export interface NetEnemyState {
@@ -164,6 +167,9 @@ export interface NetRoomSnapshot {
   pendingDoorId: number | null;
   doorCountdown: number;
   entrySide: DoorSide;
+  inMerchantRoom?: boolean;
+  activeCurses?: CurseId[];
+  pedestals?: MerchantPedestal[];
 }
 
 export type NetRoomDeltaSnapshot = Omit<
@@ -232,7 +238,15 @@ export type NetEvent =
   | { type: 'shift_lock'; blocks: { x: number; y: number }[] }
   | { type: 'shift_drop'; blocks: { x: number; y: number }[] }
   | { type: 'doors_open'; isBossDoor: boolean }
-  | { type: 'chamber_enter'; side: DoorSide; biome: BiomeId; shape: RoomShapeId }
+  | { type: 'chamber_enter'; side: DoorSide; biome: BiomeId; shape: RoomShapeId; isMerchantRoom?: boolean }
+  | { type: 'shatter'; x: number; y: number; radius: number }
+  | { type: 'thermal_shock'; x: number; y: number; radius: number }
+  | { type: 'wildfire'; x: number; y: number }
+  | { type: 'frost_nova'; x: number; y: number; radius: number }
+  | { type: 'combo_guard'; x: number; y: number; playerId?: string }
+  | { type: 'purchase'; x: number; y: number; label: string; accent: string; cost: number }
+  | { type: 'shrine_accept'; x: number; y: number; curseId: CurseId; label: string; accent: string }
+  | { type: 'pedestal_denied'; x: number; y: number }
   | { type: 'gameover' }
   | { type: 'restart' };
 

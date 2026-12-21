@@ -334,7 +334,12 @@ export type UpgradeId =
   | 'quick_dash'
   | 'searing_brand'
   | 'frostbite'
-  | 'wrath';
+  | 'wrath'
+  | 'ricochet'
+  | 'frost_nova'
+  | 'combo_guard'
+  | 'echo_dash'
+  | 'gilded_greed';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -420,6 +425,41 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
     name: 'WRATH',
     desc: '+14% crit chance & stronger crits',
     accent: '#c92a3e',
+    maxLevel: 3,
+  },
+  {
+    id: 'ricochet',
+    name: 'RICOCHET',
+    desc: 'Shots & finishers bounce to nearby foe',
+    accent: '#f7cf4f',
+    maxLevel: 3,
+  },
+  {
+    id: 'frost_nova',
+    name: 'FROST NOVA',
+    desc: 'Chilled kills burst & slow nearby foes',
+    accent: '#38b6d6',
+    maxLevel: 3,
+  },
+  {
+    id: 'combo_guard',
+    name: 'COMBO GUARD',
+    desc: 'Absorbs 1 combo break per wave (+1/lv)',
+    accent: '#6de058',
+    maxLevel: 3,
+  },
+  {
+    id: 'echo_dash',
+    name: 'ECHO DASH',
+    desc: 'Dash launches a burning ember wave',
+    accent: '#e86a24',
+    maxLevel: 3,
+  },
+  {
+    id: 'gilded_greed',
+    name: 'GILDED GREED',
+    desc: '+35% coin value & wider pickup range',
+    accent: '#f7cf4f',
     maxLevel: 3,
   },
 ];
@@ -797,20 +837,23 @@ export function rollUpgradeChoices(
       ? fallbackPool.filter((u) => !excludeIds.has(u.id))
       : fallbackPool;
 
-  const pool = [...(preferredEligible.length >= count
-    ? preferredEligible
-    : eligible.length >= count
-      ? eligible
-      : preferredFallback.length >= count
-        ? preferredFallback
-        : fallbackPool)];
-  const picks: UpgradeDef[] = [];
+  const pickFrom = (source: UpgradeDef[], pickedIds: Set<UpgradeId>, picks: UpgradeDef[]) => {
+    const pool = source.filter((u) => !pickedIds.has(u.id));
+    while (picks.length < count && pool.length > 0) {
+      const idx = Math.floor(rng() * pool.length);
+      const clampedIdx = Math.max(0, Math.min(pool.length - 1, idx));
+      const next = pool.splice(clampedIdx, 1)[0];
+      picks.push(next);
+      pickedIds.add(next.id);
+    }
+  };
 
-  while (picks.length < count && pool.length > 0) {
-    const idx = Math.floor(rng() * pool.length);
-    const clampedIdx = Math.max(0, Math.min(pool.length - 1, idx));
-    picks.push(pool.splice(clampedIdx, 1)[0]);
-  }
+  const picks: UpgradeDef[] = [];
+  const pickedIds = new Set<UpgradeId>();
+  pickFrom(preferredEligible, pickedIds, picks);
+  pickFrom(eligible, pickedIds, picks);
+  pickFrom(preferredFallback, pickedIds, picks);
+  pickFrom(fallbackPool, pickedIds, picks);
   return picks;
 }
 
@@ -857,7 +900,8 @@ export function resolveProjectileAngles(
 export function computeDerivedCombat(
   upgrades: Partial<Record<UpgradeId, number>>,
   classId: ClassId = 'knight',
-  activePowerUp: PowerUpId | null = null
+  activePowerUp: PowerUpId | null = null,
+  activeCurses: readonly CurseId[] = []
 ) {
   const cls = CLASS_DEFS[classId];
   const swift = upgrades.swift_boots ?? 0;
@@ -870,6 +914,11 @@ export function computeDerivedCombat(
   const searing = upgrades.searing_brand ?? 0;
   const frostbite = upgrades.frostbite ?? 0;
   const wrath = upgrades.wrath ?? 0;
+  const ricochet = upgrades.ricochet ?? 0;
+  const frostNova = upgrades.frost_nova ?? 0;
+  const comboGuard = upgrades.combo_guard ?? 0;
+  const echoDash = upgrades.echo_dash ?? 0;
+  const greed = upgrades.gilded_greed ?? 0;
 
   const isFury = activePowerUp === 'fury';
   const isHaste = activePowerUp === 'haste';
@@ -877,10 +926,14 @@ export function computeDerivedCombat(
   const isFrost = activePowerUp === 'frost';
   const isWrath = activePowerUp === 'wrath';
 
+  const hasBloodPact = activeCurses.includes('blood_pact');
+  const hasEmberTithe = activeCurses.includes('ember_tithe');
+  const hasGildedGamble = activeCurses.includes('gilded_gamble');
+
   const baseMoveSpeed = 68 * cls.speedMult * (1 + swift * 0.16);
   const moveSpeed = isHaste ? baseMoveSpeed * 1.2 : baseMoveSpeed;
 
-  const baseDamage = cls.baseDamage * (1 + edge * 0.22);
+  const baseDamage = cls.baseDamage * (1 + edge * 0.22) * (hasBloodPact ? 1.3 : 1);
   const slashDamage = Math.round(isFury ? baseDamage * 1.45 : baseDamage);
 
   const baseRadius = cls.slashRadius + edge * (cls.dualArc ? 2 : 3);
@@ -888,7 +941,7 @@ export function computeDerivedCombat(
 
   const baseCooldown = Math.max(
     cls.id === 'rogue' ? 0.13 : 0.19,
-    cls.attackCooldown - swift * 0.015
+    (cls.attackCooldown - swift * 0.015) * (hasEmberTithe ? 0.78 : 1)
   );
   const minHasteCooldown = cls.id === 'rogue' ? 0.09 : 0.13;
   const slashCooldown = isHaste
@@ -903,7 +956,7 @@ export function computeDerivedCombat(
     ? POWERUP_DEFS[activePowerUp].accent
     : cls.slashColor;
 
-  const burnLevel = searing + (isFury ? 2 : 0);
+  const burnLevel = searing + (isFury ? 2 : 0) + (hasEmberTithe ? 1 : 0);
   const frostLevel = frostbite + (isFrost ? 2 : 0);
 
   const critChance = Math.min(0.85, wrath * 0.14 + (isWrath ? 0.45 : 0));
@@ -956,6 +1009,17 @@ export function computeDerivedCombat(
         : 1,
     critChance,
     critMultiplier,
+    ricochetLevel: ricochet,
+    ricochetBounces: ricochet,
+    frostNovaLevel: frostNova,
+    frostNovaRadius: frostNova > 0 ? 30 + frostNova * 6 : 0,
+    frostNovaDamage: frostNova > 0 ? 10 + frostNova * 6 : 0,
+    comboGuardMax: comboGuard,
+    echoDashLevel: echoDash,
+    echoDashDamage: echoDash > 0 ? Math.max(8, Math.round(slashDamage * (0.75 + echoDash * 0.25))) : 0,
+    greedLevel: greed,
+    coinValueMult: (1 + greed * 0.35) * (hasGildedGamble ? 2 : 1),
+    magnetBonus: greed * 22,
     activePowerUp,
   };
 }
@@ -1106,7 +1170,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
         speed: 26 * speedScale,
         radius: 6,
         xp: 14,
-        coins: 2,
+        coins: 1,
         score: 50,
         damage: 1,
       };
@@ -1126,7 +1190,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
         speed: 22 * speedScale,
         radius: 6,
         xp: 20,
-        coins: 3,
+        coins: 2,
         score: 80,
         damage: 1,
       };
@@ -1136,7 +1200,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
         speed: 44 * speedScale,
         radius: 5,
         xp: 18,
-        coins: 2,
+        coins: 1,
         score: 70,
         damage: 1,
       };
@@ -1146,7 +1210,7 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
         speed: 28 * Math.min(1.28, speedScale),
         radius: 10,
         xp: 120,
-        coins: 20,
+        coins: 12,
         score: 550,
         damage: 2,
       };
@@ -1172,7 +1236,7 @@ export function applyEliteModifiers<
       speed: base.speed * 1.28,
       radius: base.radius + 2,
       xp: Math.round(base.xp * 3.6),
-      coins: Math.round(base.coins * 4),
+      coins: Math.round(base.coins * 3),
       score: Math.round(base.score * 4),
       damage: base.damage + 1,
     };
@@ -1183,7 +1247,7 @@ export function applyEliteModifiers<
     speed: base.speed * 1.22,
     radius: base.radius + 1,
     xp: Math.round(base.xp * 2.4),
-    coins: Math.round(base.coins * 2.5),
+    coins: Math.round(base.coins * 2),
     score: Math.round(base.score * 2.5),
     damage: base.damage + 1,
   };
@@ -2177,6 +2241,7 @@ export interface ChamberDoorDef {
   targetShape: RoomShapeId;
   isBossDoor: boolean;
   targetBossKind?: BossKind;
+  isMerchantDoor?: boolean;
 }
 
 export type ShiftBlockPhase = 'retracted' | 'telegraph_rise' | 'solid' | 'telegraph_drop';
@@ -2309,7 +2374,8 @@ export function rollChamberDoors(
   currentShape: RoomShapeId,
   entrySide: DoorSide,
   rng: () => number = Math.random,
-  forcedBossKind?: BossKind
+  forcedBossKind?: BossKind,
+  allowMerchantDoor = true
 ): ChamberDoorDef[] {
   const randPick = <T,>(arr: readonly T[]): T =>
     arr[Math.floor(Math.min(0.999999, Math.max(0, rng())) * arr.length)];
@@ -2358,13 +2424,22 @@ export function rollChamberDoors(
     const bIdx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * biomePool.length);
     const targetBiome = biomePool.splice(bIdx, 1)[0] ?? randPick(BIOME_ORDER);
     const geo = getDoorGeometry(side);
+    const isBossClear = currentWave >= 5 && currentWave % 5 === 0;
+    const isMerchantDoor =
+      allowMerchantDoor &&
+      currentWave >= 2 &&
+      i === 1 &&
+      (isBossClear || rng() < 0.3);
     doors.push({
       id: i + 1,
       side,
       ...geo,
       targetBiome,
-      targetShape: pickNextRoomShape(currentShape, false, rng, oppositeDoorSide(side)),
+      targetShape: isMerchantDoor
+        ? 'octagon'
+        : pickNextRoomShape(currentShape, false, rng, oppositeDoorSide(side)),
       isBossDoor: false,
+      ...(isMerchantDoor ? { isMerchantDoor: true } : {}),
     });
   }
 
@@ -2722,4 +2797,296 @@ export function stepAttackCombo(
     nextTimer: isFinisher ? 0 : ATTACK_COMBO_WINDOW,
   };
 }
+
+// ============================================================
+// ELEMENTAL SYNERGIES
+// ============================================================
+
+export const SHATTER_RADIUS = 34;
+export const THERMAL_SHOCK_RADIUS = 26;
+export const WILDFIRE_BURST_MULT = 1.6;
+export const RICOCHET_SEARCH_RADIUS = 88;
+
+export function computeShatterDamage(lightningDamage: number, wave: number): number {
+  return Math.max(10, Math.round(lightningDamage * 1.45 + Math.max(1, wave) * 1.5));
+}
+
+export function computeThermalShockDamage(wave: number): number {
+  return Math.max(8, Math.round(9 + Math.max(1, wave) * 1.8));
+}
+
+export function computeWildfireDamage(baseDamage: number, wave: number): number {
+  return Math.max(8, Math.round(Math.max(baseDamage, 6 + Math.max(1, wave) * 1.2) * WILDFIRE_BURST_MULT));
+}
+
+export function scaleCoinValue(baseValue: number, coinValueMult: number): number {
+  const scaled = baseValue * Math.max(1, coinValueMult);
+  return Math.max(1, Math.round(scaled));
+}
+
+// ============================================================
+// MERCHANT ECONOMY, PEDESTALS & CURSED SHRINES
+// ============================================================
+
+export type CurseId = 'blood_pact' | 'ember_tithe' | 'gilded_gamble';
+
+export interface CurseDef {
+  id: CurseId;
+  name: string;
+  shortLabel: string;
+  gift: string;
+  curse: string;
+  accent: string;
+}
+
+export const CURSE_ORDER: readonly CurseId[] = ['blood_pact', 'ember_tithe', 'gilded_gamble'];
+
+export const CURSE_DEFS: Record<CurseId, CurseDef> = {
+  blood_pact: {
+    id: 'blood_pact',
+    name: 'BLOOD PACT',
+    shortLabel: 'PACT',
+    gift: '+30% DMG',
+    curse: '-1 MAX HEART',
+    accent: '#c92a3e',
+  },
+  ember_tithe: {
+    id: 'ember_tithe',
+    name: 'EMBER TITHE',
+    shortLabel: 'TITHE',
+    gift: '+SPD & BURN',
+    curse: 'FOES +20% SPD',
+    accent: '#e86a24',
+  },
+  gilded_gamble: {
+    id: 'gilded_gamble',
+    name: 'GILDED GAMBLE',
+    shortLabel: 'GAMBLE',
+    gift: '2X COINS',
+    curse: '+2 ELITES/WAVE',
+    accent: '#f7cf4f',
+  },
+};
+
+export type PedestalKind =
+  | 'supply_heart'
+  | 'supply_powerup'
+  | 'supply_xp'
+  | 'upgrade'
+  | 'reroll'
+  | 'shrine';
+
+export interface MerchantPedestal {
+  id: number;
+  kind: PedestalKind;
+  x: number;
+  y: number;
+  cost: number;
+  purchased: boolean;
+  progress: number;
+  upgradeId?: UpgradeId;
+  powerUpId?: PowerUpId;
+  curseId?: CurseId;
+  label: string;
+  subLabel: string;
+  accent: string;
+}
+
+export const PEDESTAL_TRIGGER_RADIUS = 17;
+export const PEDESTAL_BUY_SECONDS = 0.45;
+
+export const MERCHANT_INDIVIDUAL_DISCOUNT = 0.7;
+export const MERCHANT_BUY_ESCALATION = 0.5;
+
+export function merchantPriceScale(wave: number): number {
+  return 1 + Math.max(0, Math.floor(wave) - 1) * 0.08;
+}
+
+export function getSupplyPedestalCost(kind: 'supply_heart' | 'supply_powerup' | 'supply_xp', wave: number): number {
+  const base = kind === 'supply_heart' ? 12 : kind === 'supply_powerup' ? 16 : 14;
+  return Math.max(base, Math.round(base * merchantPriceScale(wave)));
+}
+
+export function getMerchantUpgradeCost(
+  wave: number,
+  purchasesInVisit = 0,
+  isIndividualMode = false
+): number {
+  const teamBase = Math.max(24, Math.round(24 * merchantPriceScale(wave)));
+  const modeBase = isIndividualMode
+    ? Math.max(16, Math.round(teamBase * MERCHANT_INDIVIDUAL_DISCOUNT))
+    : teamBase;
+  const escalation = 1 + Math.max(0, Math.floor(purchasesInVisit)) * MERCHANT_BUY_ESCALATION;
+  return Math.max(modeBase, Math.round(modeBase * escalation));
+}
+
+export function getMerchantRerollCost(wave: number, rerollCount: number): number {
+  return Math.max(10, Math.round((10 + Math.max(0, rerollCount) * 8) * (1 + Math.max(0, wave - 1) * 0.04)));
+}
+
+export function pickRandomCurse(
+  activeCurses: readonly CurseId[],
+  rng: () => number = Math.random
+): CurseId | null {
+  const available = CURSE_ORDER.filter((c) => !activeCurses.includes(c));
+  if (available.length === 0) return null;
+  const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * available.length);
+  return available[idx] ?? available[0];
+}
+
+export function rollPostBossPedestals(
+  wave: number,
+  activeCurses: readonly CurseId[],
+  rng: () => number = Math.random,
+  allocId: () => number
+): MerchantPedestal[] {
+  const pwr = POWERUP_ORDER[Math.floor(Math.min(0.999999, Math.max(0, rng())) * POWERUP_ORDER.length)];
+  const pwrDef = POWERUP_DEFS[pwr];
+  const curseCandidate = rng() < 0.45 ? pickRandomCurse(activeCurses, rng) : null;
+  const third: MerchantPedestal = curseCandidate
+    ? {
+        id: allocId(),
+        kind: 'shrine',
+        x: 212,
+        y: 92,
+        cost: 0,
+        purchased: false,
+        progress: 0,
+        curseId: curseCandidate,
+        label: CURSE_DEFS[curseCandidate].name,
+        subLabel: `${CURSE_DEFS[curseCandidate].gift} · ${CURSE_DEFS[curseCandidate].curse}`,
+        accent: CURSE_DEFS[curseCandidate].accent,
+      }
+    : {
+        id: allocId(),
+        kind: 'supply_xp',
+        x: 212,
+        y: 92,
+        cost: getSupplyPedestalCost('supply_xp', wave),
+        purchased: false,
+        progress: 0,
+        label: 'EMBER TOME',
+        subLabel: '+BOOST XP',
+        accent: '#38b6d6',
+      };
+
+  return [
+    {
+      id: allocId(),
+      kind: 'supply_heart',
+      x: 108,
+      y: 92,
+      cost: getSupplyPedestalCost('supply_heart', wave),
+      purchased: false,
+      progress: 0,
+      label: 'HEART TONIC',
+      subLabel: 'HEAL +4 HP',
+      accent: '#ff6b81',
+    },
+    {
+      id: allocId(),
+      kind: 'supply_powerup',
+      x: 160,
+      y: 92,
+      cost: getSupplyPedestalCost('supply_powerup', wave),
+      purchased: false,
+      progress: 0,
+      powerUpId: pwr,
+      label: pwrDef.shortName,
+      subLabel: 'TEMP BUFF',
+      accent: pwrDef.accent,
+    },
+    third,
+  ];
+}
+
+export function rollMerchantRoomPedestals(
+  wave: number,
+  rerollCount: number,
+  ownedUpgrades: Partial<Record<UpgradeId, number>>,
+  activeCurses: readonly CurseId[],
+  rng: () => number = Math.random,
+  allocId: () => number,
+  purchasesInVisit = 0,
+  isIndividualMode = false
+): MerchantPedestal[] {
+  const upgChoices = rollUpgradeChoices(ownedUpgrades, rng, 2);
+  const upgCost = getMerchantUpgradeCost(wave, purchasesInVisit, isIndividualMode);
+  const rerollCost = getMerchantRerollCost(wave, rerollCount);
+  const curse = pickRandomCurse(activeCurses, rng);
+  const fallbackPwr = POWERUP_ORDER[Math.floor(Math.min(0.999999, Math.max(0, rng())) * POWERUP_ORDER.length)];
+
+  const pedestals: MerchantPedestal[] = [];
+  const positions = [
+    { x: 88, y: 86 },
+    { x: 136, y: 86 },
+    { x: 184, y: 86 },
+    { x: 232, y: 86 },
+  ];
+
+  upgChoices.forEach((u, idx) => {
+    const pos = positions[idx];
+    pedestals.push({
+      id: allocId(),
+      kind: 'upgrade',
+      x: pos.x,
+      y: pos.y,
+      cost: upgCost,
+      purchased: false,
+      progress: 0,
+      upgradeId: u.id,
+      label: u.name,
+      subLabel: isIndividualMode ? '1 HERO' : u.desc,
+      accent: u.accent,
+    });
+  });
+
+  pedestals.push({
+    id: allocId(),
+    kind: 'reroll',
+    x: positions[2].x,
+    y: positions[2].y,
+    cost: rerollCost,
+    purchased: false,
+    progress: 0,
+    label: 'RESTOCK',
+    subLabel: 'REFRESH OFFERS',
+    accent: '#f7cf4f',
+  });
+
+  if (curse) {
+    const def = CURSE_DEFS[curse];
+    pedestals.push({
+      id: allocId(),
+      kind: 'shrine',
+      x: positions[3].x,
+      y: positions[3].y,
+      cost: 0,
+      purchased: false,
+      progress: 0,
+      curseId: curse,
+      label: def.name,
+      subLabel: `${def.gift} · ${def.curse}`,
+      accent: def.accent,
+    });
+  } else {
+    const def = POWERUP_DEFS[fallbackPwr];
+    pedestals.push({
+      id: allocId(),
+      kind: 'supply_powerup',
+      x: positions[3].x,
+      y: positions[3].y,
+      cost: getSupplyPedestalCost('supply_powerup', wave),
+      purchased: false,
+      progress: 0,
+      powerUpId: fallbackPwr,
+      label: def.shortName,
+      subLabel: 'TEMP BUFF',
+      accent: def.accent,
+    });
+  }
+
+  return pedestals;
+}
+
 

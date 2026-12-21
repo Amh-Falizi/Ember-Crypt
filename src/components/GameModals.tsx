@@ -4,6 +4,8 @@ import {
   CLASS_DEFS,
   CLASS_ORDER,
   ClassId,
+  CURSE_DEFS,
+  CurseId,
   MAX_INITIALS_LEN,
   sanitizeInitials,
 } from '../game/rules';
@@ -553,6 +555,7 @@ interface PauseModalProps {
   isCoop?: boolean;
   isLocalCoop?: boolean;
   isHost?: boolean;
+  activeCurses?: CurseId[];
   onToggleSfx: () => void;
   onToggleMusic: () => void;
   onOpenControls?: () => void;
@@ -567,6 +570,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   isCoop = false,
   isLocalCoop = false,
   isHost = true,
+  activeCurses = [],
   onToggleSfx,
   onToggleMusic,
   onOpenControls,
@@ -589,6 +593,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           </h2>
           {isOnlineLive && (
             <p className="text-[8px] text-[#38b6d6]">CO-OP STAYS LIVE</p>
+          )}
+          {activeCurses.length > 0 && (
+            <p className="text-[7px] text-[#e86a24] leading-relaxed">
+              {activeCurses.map((c) => `${CURSE_DEFS[c].shortLabel} (${CURSE_DEFS[c].gift})`).join(' · ')}
+            </p>
           )}
         </div>
 

@@ -1060,4 +1060,50 @@ export class RetroAudio {
       this.playNoise(0.08, 0.07, 1600);
     }
   }
+
+  public sfxPurchase(): void {
+    this.playTone(587.33, 'triangle', 0.07, 0.065, 880);
+    this.playTone(880, 'square', 0.09, 0.045, 1174.66, 0.055);
+    this.playTone(1318.51, 'sine', 0.11, 0.04, 1567.98, 0.11);
+  }
+
+  public sfxDenied(): void {
+    this.playTone(165, 'square', 0.09, 0.05, 120);
+    this.playTone(120, 'square', 0.09, 0.04, 98, 0.06);
+  }
+
+  public sfxShrineAccept(): void {
+    this.playTone(110, 'sawtooth', 0.24, 0.085, 65);
+    this.playTone(233.08, 'triangle', 0.22, 0.06, 155.56, 0.03);
+    this.playNoise(0.18, 0.075, 1200);
+  }
+
+  public sfxShatter(): void {
+    this.playTone(1567.98, 'triangle', 0.09, 0.06, 2349.32);
+    this.playTone(1046.5, 'square', 0.08, 0.045, 523.25, 0.02);
+    this.playNoise(0.09, 0.065, 4200);
+  }
+
+  public sfxThermalShock(): void {
+    this.playTone(280, 'sawtooth', 0.12, 0.075, 92);
+    this.playTone(987.77, 'sine', 0.1, 0.045, 440, 0.02);
+    this.playNoise(0.12, 0.075, 2200);
+  }
+
+  public sfxWildfire(): void {
+    this.playTone(190, 'sawtooth', 0.14, 0.075, 480);
+    this.playNoise(0.14, 0.07, 1400);
+  }
+
+  public sfxFrostNova(): void {
+    this.playTone(880, 'triangle', 0.11, 0.055, 1760);
+    this.playTone(1318.51, 'sine', 0.14, 0.045, 659.25, 0.04);
+    this.playNoise(0.08, 0.05, 3800);
+  }
+
+  public sfxComboGuard(): void {
+    this.playTone(523.25, 'triangle', 0.09, 0.065, 783.99);
+    this.playTone(1046.5, 'sine', 0.16, 0.05, 1318.51, 0.035);
+  }
 }
+

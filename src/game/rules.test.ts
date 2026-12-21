@@ -20,8 +20,13 @@ import {
   CLASS_ORDER,
   computeDerivedCombat,
   computeEnemyHpScale,
+  computeShatterDamage,
+  computeThermalShockDamage,
+  computeWildfireDamage,
   createInitialShiftBlocks,
   createInitialStats,
+  CURSE_DEFS,
+  CURSE_ORDER,
   findRandomLavaEruptionSpot,
   generateWaveLayout,
   getBossDef,
@@ -30,6 +35,8 @@ import {
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  getMerchantRerollCost,
+  getMerchantUpgradeCost,
   getShapeBlockedRects,
   getShapeChasmRects,
   getShapeRockRects,
@@ -57,8 +64,11 @@ import {
   resolveCircleRect,
   resolveProjectileAngles,
   rollChamberDoors,
+  rollMerchantRoomPedestals,
+  rollPostBossPedestals,
   rollPowerUpDrop,
   rollUpgradeChoices,
+  scaleCoinValue,
   ROOM_GRID_COLS,
   ROOM_GRID_ROWS,
   ROOM_LEFT,
@@ -883,3 +893,113 @@ test('stepAttackCombo cycles 0 -> 1 -> 2 (finisher) -> 0 and resets after window
   assert.ok(FINISHER_SPECS.archer.bonusPierce >= 1);
   assert.ok(FINISHER_SPECS.mage.splashRadius > 0);
 });
+
+test('rollUpgradeChoices uses all remaining unclaimed eligible cards before overlapping', () => {
+  const unclaimed = new Set(UPGRADE_POOL.slice(-2).map((u) => u.id));
+  const excludeIds = new Set(UPGRADE_POOL.slice(0, -2).map((u) => u.id));
+  const picks = rollUpgradeChoices({}, () => 0, 3, 'knight', CLASS_DEFS.knight.maxHp, excludeIds);
+
+  assert.equal(picks.length, 3);
+  assert.equal(new Set(picks.map((p) => p.id)).size, 3);
+  for (const id of unclaimed) {
+    assert.ok(picks.some((p) => p.id === id), `Expected unclaimed upgrade ${id} to be included`);
+  }
+});
+
+test('new upgrade cards and curse modifiers extend UPGRADE_POOL and computeDerivedCombat', () => {
+  const newIds = ['ricochet', 'frost_nova', 'combo_guard', 'echo_dash', 'gilded_greed'] as const;
+  for (const id of newIds) {
+    assert.ok(UPGRADE_POOL.some((u) => u.id === id), `Missing upgrade ${id}`);
+  }
+  assert.equal(UPGRADE_POOL.length, 16);
+
+  const base = computeDerivedCombat({}, 'knight', null, []);
+  const upgraded = computeDerivedCombat(
+    { ricochet: 2, frost_nova: 2, combo_guard: 2, echo_dash: 2, gilded_greed: 2 },
+    'archer',
+    null,
+    ['blood_pact', 'ember_tithe', 'gilded_gamble']
+  );
+
+  assert.equal(upgraded.ricochetBounces, 2);
+  assert.ok(upgraded.frostNovaRadius > 30);
+  assert.ok(upgraded.frostNovaDamage > 0);
+  assert.equal(upgraded.comboGuardMax, 2);
+  assert.ok(upgraded.echoDashDamage > 0);
+  assert.ok(upgraded.coinValueMult > base.coinValueMult * 2);
+  assert.ok(upgraded.magnetBonus > 0);
+  assert.ok(upgraded.burnLevel >= 1);
+
+  assert.ok(computeShatterDamage(12, 3) >= 10);
+  assert.ok(computeThermalShockDamage(3) >= 8);
+  assert.ok(computeWildfireDamage(10, 3) >= 16);
+  assert.equal(scaleCoinValue(3, 2), 6);
+
+  for (const c of CURSE_ORDER) {
+    assert.ok(CURSE_DEFS[c].gift.length > 0 && CURSE_DEFS[c].curse.length > 0);
+  }
+});
+
+test('rollChamberDoors spawns a merchant door when allowed and pedestal generators return valid offers', () => {
+  // rng returning 0 triggers merchant door (< 0.3) on wave >= 2 non-boss clears
+  const doorsWithShop = rollChamberDoors(2, 'crypt', 'hall', 'south', () => 0, undefined, true);
+  assert.equal(doorsWithShop.length, 2);
+  assert.equal(doorsWithShop.some((d) => d.isMerchantDoor), true);
+
+  // Non-boss clear with rng = 0.5 should not spawn a merchant door (30% chance)
+  const doorsMidRng = rollChamberDoors(2, 'crypt', 'hall', 'south', () => 0.5, undefined, true);
+  assert.equal(doorsMidRng.some((d) => d.isMerchantDoor), false);
+
+  // Boss clear (wave 5) guarantees a merchant door even at high rng
+  const doorsAfterBoss = rollChamberDoors(5, 'crypt', 'hall', 'south', () => 0.99, undefined, true);
+  assert.equal(doorsAfterBoss.some((d) => d.isMerchantDoor), true);
+
+  const doorsNoShop = rollChamberDoors(2, 'crypt', 'hall', 'south', () => 0, undefined, false);
+  assert.equal(doorsNoShop.some((d) => d.isMerchantDoor), false);
+
+  let id = 1;
+  const postBoss = rollPostBossPedestals(5, [], () => 0.1, () => id++);
+  assert.equal(postBoss.length, 3);
+  assert.equal(postBoss[0].kind, 'supply_heart');
+  assert.equal(postBoss[1].kind, 'supply_powerup');
+  assert.equal(postBoss[2].kind, 'shrine');
+
+  const shop = rollMerchantRoomPedestals(3, 0, {}, [], () => 0.1, () => id++);
+  assert.equal(shop.length, 4);
+  assert.equal(shop[0].kind, 'upgrade');
+  assert.equal(shop[1].kind, 'upgrade');
+  assert.equal(shop[2].kind, 'reroll');
+  assert.equal(shop[3].kind, 'shrine');
+
+  // Individual-mode merchant offers carry discounted cost and 1 HERO sublabel
+  const indivShop = rollMerchantRoomPedestals(3, 0, {}, [], () => 0.1, () => id++, 0, true);
+  assert.equal(indivShop[0].subLabel, '1 HERO');
+  assert.ok(indivShop[0].cost < shop[0].cost);
+});
+
+test('economy rebalance reduces coin drops and escalates merchant upgrade prices per buy', () => {
+  assert.equal(getEnemyBaseStats('slime', 1, 1).coins, 1);
+  assert.equal(getEnemyBaseStats('skeleton', 1, 1).coins, 2);
+  assert.equal(getEnemyBaseStats('bat', 1, 1).coins, 1);
+  assert.equal(getEnemyBaseStats('boss', 1, 5).coins, 12);
+
+  const baseSkel = getEnemyBaseStats('skeleton', 1, 1);
+  assert.equal(applyEliteModifiers(baseSkel, true, false).coins, 4);
+  assert.equal(applyEliteModifiers(baseSkel, true, true).coins, 6);
+
+  const teamFirst = getMerchantUpgradeCost(3, 0, false);
+  const teamSecond = getMerchantUpgradeCost(3, 1, false);
+  const teamThird = getMerchantUpgradeCost(3, 2, false);
+  assert.ok(teamSecond > teamFirst);
+  assert.ok(teamThird > teamSecond);
+  assert.equal(teamSecond, Math.round(teamFirst * 1.5));
+
+  const indivFirst = getMerchantUpgradeCost(3, 0, true);
+  const indivSecond = getMerchantUpgradeCost(3, 1, true);
+  assert.ok(indivFirst < teamFirst);
+  assert.equal(indivSecond, Math.round(indivFirst * 1.5));
+
+  assert.equal(getMerchantRerollCost(1, 0), 10);
+});
+
+

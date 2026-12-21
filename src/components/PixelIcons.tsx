@@ -199,6 +199,48 @@ export const PixelUpgradeIcon: React.FC<{ id: UpgradeId; className?: string }> =
           <rect x="5" y="6" width="2" height="2" fill="#f4eedc" />
         </svg>
       );
+    case 'ricochet':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M1 9h2v2H1V9zM3 7h2v2H3V7zM5 5h2v2H5V5z" fill="#f7cf4f" />
+          <path d="M6 3h2v2H6V3zM8 1h3v3H9V3H8V1z" fill="#f4eedc" />
+          <path d="M7 7h2v2H7V7zM9 9h2v2H9V9z" fill="#e86a24" />
+        </svg>
+      );
+    case 'frost_nova':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M5 1h2v2h2v2h2v2H9v2H7v2H5V9H3V7H1V5h2V3h2V1z" fill="#38b6d6" />
+          <path d="M5 3h2v2h2v2H7v2H5V7H3V5h2V3z" fill="#9cecff" />
+          <rect x="5" y="5" width="2" height="2" fill="#f4eedc" />
+        </svg>
+      );
+    case 'combo_guard':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M2 1h8v5H9v2H8v1H7v1H5V9H4V8H3V6H2V1z" fill="#f7cf4f" />
+          <path d="M3 2h6v4H8v1H7v1H5V7H4V6H3V2z" fill="#38b6d6" />
+          <rect x="5" y="3" width="2" height="4" fill="#f4eedc" />
+          <rect x="4" y="4" width="4" height="1" fill="#f4eedc" />
+        </svg>
+      );
+    case 'echo_dash':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M1 5h3v2H1V5zM2 3h2v1H2V3zM2 8h2v1H2V8z" fill="#e86a24" />
+          <path d="M4 3h3v6H4V3z" fill="#f7cf4f" />
+          <path d="M7 2h2v2h2v4H9v2H7V2z" fill="#f4eedc" />
+        </svg>
+      );
+    case 'gilded_greed':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M3 1h6v1h1v1h1v6h-1v1H9v1H3v-1H2V9H1V3h1V2h1V1z" fill="#f7cf4f" />
+          <path d="M3 2h6v8H3V2z" fill="#e86a24" />
+          <rect x="4" y="3" width="4" height="6" fill="#f7cf4f" />
+          <rect x="5" y="4" width="2" height="4" fill="#fff3b0" />
+        </svg>
+      );
   }
 };
 

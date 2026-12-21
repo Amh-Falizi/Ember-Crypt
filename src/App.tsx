@@ -132,6 +132,13 @@ export default function App() {
   }, [showCoopLobby, titleStep, hud.mode]);
 
   useEffect(() => {
+    engineRef.current?.setControlsModalOpen(showControlsModal);
+    return () => {
+      engineRef.current?.setControlsModalOpen(false);
+    };
+  }, [showControlsModal]);
+
+  useEffect(() => {
     if (hud.mode !== 'title') return;
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -703,6 +710,7 @@ export default function App() {
               isCoop={hud.isCoop}
               isLocalCoop={hud.isLocalCoop}
               isHost={!hud.isCoop || hud.coopIsHost}
+              activeCurses={hud.activeCurses}
               onToggleSfx={() => engineRef.current?.toggleMute()}
               onToggleMusic={() => engineRef.current?.toggleMusicMute()}
               onOpenControls={() => setShowControlsModal(true)}

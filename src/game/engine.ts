@@ -26,8 +26,13 @@ import {
   ComboTierId,
   computeDerivedCombat,
   computeEnemyHpScale,
+  computeShatterDamage,
+  computeThermalShockDamage,
+  computeWildfireDamage,
   createInitialShiftBlocks,
   createInitialStats,
+  CURSE_DEFS,
+  CurseId,
   DEFAULT_TITLE_PROPS,
   DOOR_TRIGGER_RADIUS,
   DoorSide,
@@ -47,6 +52,7 @@ import {
   getEnemyBaseStats,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
+  getMerchantUpgradeCost,
   getShapeBlockedRects,
   getShapeChasmRects,
   getShapeTile,
@@ -61,8 +67,11 @@ import {
   LavaPoolDef,
   loadRecords,
   LocalScoreEntry,
+  MerchantPedestal,
   normalizeVector,
   oppositeDoorSide,
+  PEDESTAL_BUY_SECONDS,
+  PEDESTAL_TRIGGER_RADIUS,
   pickRandomBossKind,
   pickShapeEnemySpawnPoint,
   PillarDef,
@@ -78,7 +87,10 @@ import {
   resolveAttackHit,
   resolveProjectileAngles,
   resolveWorldObstacles,
+  RICOCHET_SEARCH_RADIUS,
   rollChamberDoors,
+  rollMerchantRoomPedestals,
+  rollPostBossPedestals,
   rollPowerUpDrop,
   rollUpgradeChoices,
   ROOM_BOTTOM,
@@ -92,7 +104,9 @@ import {
   sanitizeClassId,
   sanitizeInitials,
   saveRecords,
+  scaleCoinValue,
   ScheduledMeleeStrike,
+  SHATTER_RADIUS,
   SHIFT_INTERVAL_MAX,
   SHIFT_INTERVAL_MIN,
   SHIFT_TELEGRAPH_SECONDS,
@@ -103,6 +117,7 @@ import {
   stepArrowBallistics,
   stepAttackCombo,
   stepShiftBlocks,
+  THERMAL_SHOCK_RADIUS,
   tickLavaPools,
   TILE,
   triggerRandomShift,
@@ -176,6 +191,15 @@ const MINI_FONT: Record<string, string[]> = {
   W: ['101', '101', '111', '111', '101'],
   X: ['101', '101', '010', '101', '101'],
   Y: ['101', '101', '010', '010', '010'],
+  J: ['001', '001', '001', '101', '111'],
+  Q: ['111', '101', '101', '111', '001'],
+  Z: ['111', '001', '010', '100', '111'],
+  '.': ['000', '000', '000', '000', '010'],
+  '·': ['000', '000', '010', '000', '000'],
+  ':': ['000', '010', '000', '010', '000'],
+  '/': ['001', '001', '010', '100', '100'],
+  '%': ['101', '001', '010', '100', '101'],
+  '&': ['010', '101', '010', '101', '011'],
 };
 
 const DEFEAT_DURATION_SECONDS = 2.6;
@@ -226,6 +250,9 @@ export interface HudSnapshot {
   selectedUpgradeIndex: number;
   activeUpgrades: Partial<Record<UpgradeId, number>>;
   activePowerUp?: ActivePowerUp | null;
+  inMerchantRoom?: boolean;
+  activeCurses?: CurseId[];
+  comboGuardCharges?: number;
   endReason: 'defeat' | null;
   startingRun?: boolean;
   defeating?: boolean;
@@ -340,6 +367,7 @@ interface ProjectileEntity {
   finisher?: boolean;
   splashRadius?: number;
   splashDamageRatio?: number;
+  bouncesLeft?: number;
 }
 
 interface PickupEntity {
@@ -461,6 +489,12 @@ export class EmberCryptEngine {
   private doorsOpen = false;
   private entrySide: DoorSide = 'south';
   private pendingForcedBossKind?: BossKind;
+  private inMerchantRoom = false;
+  private activeCurses: CurseId[] = [];
+  private pedestals: MerchantPedestal[] = [];
+  private merchantRerollCount = 0;
+  private merchantBuysInVisit = 0;
+  private pedestalDeniedCooldown = new Map<number, number>();
   private wipeActive = false;
   private wipeProgress = 0;
   private wipeSwapped = false;
@@ -557,6 +591,7 @@ export class EmberCryptEngine {
   private coopEnemyDeathTimers = new Map<number, number>();
   private flameDropTimer = 0;
   private vampKillCounter = 0;
+  private comboGuardCharges = 0;
   private combo = 0;
   private maxCombo = 0;
   private comboTierIndex = 0;
@@ -568,6 +603,8 @@ export class EmberCryptEngine {
     maxRadius: number;
     timer: number;
     duration: number;
+    outerColor?: string;
+    innerColor?: string;
   }> = [];
   private activePowerUp: ActivePowerUp | null = null;
   private squashX = 1;
@@ -651,6 +688,7 @@ export class EmberCryptEngine {
   private localPadPollTimer = 0;
   private localConnectedPads: ConnectedPadInfo[] = [];
   private localPauseLatch = false;
+  private controlsModalOpen = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -1174,6 +1212,14 @@ export class EmberCryptEngine {
     this.localInput.setCaptureSuspended(suspended);
   }
 
+  public setControlsModalOpen(open: boolean): void {
+    if (this.controlsModalOpen === open) return;
+    this.controlsModalOpen = open;
+    this.keysHeld.clear();
+    this.localInput.clear();
+    this.localPauseLatch = open;
+  }
+
   public getLocalRoster(): LocalRosterSlot[] {
     return this.localRoster.map((slot) => ({ ...slot }));
   }
@@ -1202,7 +1248,7 @@ export class EmberCryptEngine {
     const room = new CoopRoom('LOCAL', { upgradeMode: 'individual' });
     active.forEach((slotCfg, idx) => {
       const pid = `local_${idx}`;
-      room.addPlayer(pid, slotCfg.name || `P${slotCfg.slot + 1}`, slotCfg.classId);
+      room.addPlayer(pid, slotCfg.name || `P${slotCfg.slot + 1}`, slotCfg.classId, slotCfg.slot);
       if (slotCfg.deviceId !== 'off') {
         this.localPlayerDevices.set(pid, slotCfg.deviceId);
       }
@@ -1215,7 +1261,7 @@ export class EmberCryptEngine {
     this.coopError = '';
     this.coopRoomCode = '';
     this.coopPlayerId = 'local_0';
-    this.coopSlot = 0;
+    this.coopSlot = active[0].slot;
     this.selectedClass = active[0].classId;
     this.upgradeChoices = [];
     this.selectedUpgradeIndex = 0;
@@ -1723,6 +1769,94 @@ export class EmberCryptEngine {
           this.wipeSwapped = true;
           this.wipeSide = ev.side;
           this.audio.sfxChamberWipe();
+          if (ev.isMerchantRoom) {
+            this.spawnFloatText('MERCHANT', 160, 62, PALETTE_HEX.gold);
+          }
+          break;
+        case 'shatter':
+          this.burstRings.push({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: ev.radius,
+            timer: 0.24,
+            duration: 0.24,
+            outerColor: '#9cecff',
+            innerColor: PALETTE_HEX.bone,
+          });
+          this.spawnBurst(ev.x, ev.y, 12, '#9cecff', 64, 2);
+          this.spawnFloatText('SHATTER!', ev.x, ev.y - 12, '#9cecff');
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+          this.audio.sfxShatter();
+          break;
+        case 'thermal_shock':
+          this.burstRings.push({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: ev.radius,
+            timer: 0.22,
+            duration: 0.22,
+            outerColor: '#fff3b0',
+            innerColor: PALETTE_HEX.ember,
+          });
+          this.spawnBurst(ev.x, ev.y, 10, '#fff3b0', 54, 2);
+          this.spawnFloatText('SHOCK!', ev.x, ev.y - 12, '#fff3b0');
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
+          this.audio.sfxThermalShock();
+          break;
+        case 'wildfire':
+          this.spawnBurst(ev.x, ev.y, 8, '#fff3b0', 46, 2);
+          this.spawnFloatText('FLARE!', ev.x, ev.y - 10, PALETTE_HEX.gold);
+          this.audio.sfxWildfire();
+          break;
+        case 'frost_nova':
+          this.burstRings.push({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: ev.radius,
+            timer: 0.26,
+            duration: 0.26,
+            outerColor: PALETTE_HEX.cyan,
+            innerColor: '#9cecff',
+          });
+          this.spawnBurst(ev.x, ev.y, 12, '#9cecff', 52, 2);
+          this.audio.sfxFrostNova();
+          break;
+        case 'combo_guard':
+          this.burstRings.push({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: 20,
+            timer: 0.26,
+            duration: 0.26,
+            outerColor: PALETTE_HEX.gold,
+            innerColor: PALETTE_HEX.cyan,
+          });
+          this.spawnFloatText('GUARDED!', ev.x, ev.y - 14, PALETTE_HEX.gold);
+          this.audio.sfxComboGuard();
+          break;
+        case 'purchase':
+          this.spawnBurst(ev.x, ev.y, 14, ev.accent, 52, 2);
+          this.spawnFloatText(ev.label, ev.x, ev.y - 14, ev.accent);
+          this.audio.sfxPurchase();
+          break;
+        case 'shrine_accept':
+          this.burstRings.push({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: 34,
+            timer: 0.36,
+            duration: 0.36,
+            outerColor: ev.accent,
+            innerColor: PALETTE_HEX.gold,
+          });
+          this.spawnBurst(ev.x, ev.y, 18, ev.accent, 64, 2);
+          this.spawnFloatText(ev.label, ev.x, ev.y - 16, ev.accent);
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+          this.audio.sfxShrineAccept();
+          break;
+        case 'pedestal_denied':
+          this.spawnFloatText('LOW GOLD', ev.x, ev.y - 14, PALETTE_HEX.crimson);
+          this.audio.sfxDenied();
           break;
         case 'levelup':
           if (this.isLocalCoop && this.localCoopRoom) {
@@ -1785,6 +1919,10 @@ export class EmberCryptEngine {
       target instanceof HTMLInputElement ||
       target instanceof HTMLTextAreaElement
     ) {
+      return;
+    }
+
+    if (this.controlsModalOpen) {
       return;
     }
 
@@ -2236,6 +2374,13 @@ export class EmberCryptEngine {
     this.coopEnemyDeathTimers.clear();
     this.activePowerUp = null;
     this.vampKillCounter = 0;
+    this.comboGuardCharges = 0;
+    this.inMerchantRoom = false;
+    this.activeCurses = [];
+    this.pedestals = [];
+    this.merchantRerollCount = 0;
+    this.merchantBuysInVisit = 0;
+    this.pedestalDeniedCooldown.clear();
     this.combo = 0;
     this.maxCombo = 0;
     this.comboTierIndex = 0;
@@ -2322,6 +2467,13 @@ export class EmberCryptEngine {
     this.wipeSwapped = false;
     this.wipeKind = 'door';
     this.pendingDoorTransition = null;
+    this.inMerchantRoom = false;
+    this.activeCurses = [];
+    this.pedestals = [];
+    this.merchantRerollCount = 0;
+    this.merchantBuysInVisit = 0;
+    this.pedestalDeniedCooldown.clear();
+    this.comboGuardCharges = 0;
     this.setChamberState('crypt', 'hall', 'south');
     this.resetTitleLayout();
     this.savedRunId = null;
@@ -2383,6 +2535,13 @@ export class EmberCryptEngine {
     const picked = this.upgradeChoices[index];
     if (!picked) return;
     this.stats = applyUpgrade(this.stats, picked.id, this.selectedClass);
+    if (picked.id === 'max_heart' && this.activeCurses.includes('blood_pact')) {
+      this.stats.maxHp = Math.max(2, this.stats.maxHp - 2);
+      this.stats.hp = Math.min(this.stats.hp, this.stats.maxHp);
+    }
+    if (picked.id === 'combo_guard') {
+      this.comboGuardCharges += 1;
+    }
     this.upgradeChoices = [];
     this.selectedUpgradeIndex = 0;
     this.mode = 'playing';
@@ -2713,7 +2872,24 @@ export class EmberCryptEngine {
     this.pendingSpawns = [...plan.spawns];
     this.pendingSpawnModifiers = [...plan.spawnModifiers];
     this.hpScale = plan.hpScale;
-    this.speedScale = plan.speedScale;
+    this.speedScale = plan.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
+    if (this.activeCurses.includes('gilded_gamble')) {
+      let boosted = 0;
+      for (let i = 0; i < this.pendingSpawnModifiers.length && boosted < 2; i++) {
+        if (this.pendingSpawns[i] === 'boss') continue;
+        if (!this.pendingSpawnModifiers[i].isElite) {
+          this.pendingSpawnModifiers[i] = { ...this.pendingSpawnModifiers[i], isElite: true };
+          boosted += 1;
+        }
+      }
+    }
+    const waveDerived = computeDerivedCombat(
+      this.stats.upgrades,
+      this.selectedClass,
+      this.activePowerUp?.id ?? null,
+      this.activeCurses
+    );
+    this.comboGuardCharges = waveDerived.comboGuardMax;
     this.spawnTimer = waveNum === 1 ? 0.85 : 0.3;
     this.waveClearDelay = 0;
 
@@ -2996,6 +3172,10 @@ export class EmberCryptEngine {
     if (this.mode === 'paused' || this.mode === 'upgrade') {
       if (this.isLocalCoop && this.localCoopRoom) {
         if (this.mode === 'paused') {
+          if (this.controlsModalOpen) {
+            this.localInput.endFrame();
+            return;
+          }
           const activeDevices = Array.from(this.localPlayerDevices.values());
           if (this.localInput.didAnyPadPressPause(activeDevices)) {
             this.togglePause();
@@ -3114,14 +3294,21 @@ export class EmberCryptEngine {
       return;
     }
 
-    this.updateWaveSpawns(dt);
-    this.updateShiftBlocks(dt);
+    if (!this.inMerchantRoom) {
+      this.updateWaveSpawns(dt);
+      this.updateShiftBlocks(dt);
+    }
     this.updateSoloDoors();
+    this.updateSoloPedestals(dt);
     this.updatePlayer(dt);
-    this.updateTraps(dt);
-    this.updateLava(dt);
+    if (!this.inMerchantRoom) {
+      this.updateTraps(dt);
+      this.updateLava(dt);
+    }
     this.updateFlames(dt);
-    this.updateEnemies(dt);
+    if (!this.inMerchantRoom) {
+      this.updateEnemies(dt);
+    }
     this.updateProjectiles(dt);
     this.updateShockwaves(dt);
     this.updatePickups(dt);
@@ -3198,13 +3385,15 @@ export class EmberCryptEngine {
     }
   }
 
-  private openSoloDoors(): void {
+  private openSoloDoors(allowMerchantDoor = true): void {
     this.doors = rollChamberDoors(
       this.wave,
       this.biome,
       this.roomShape,
       this.entrySide,
-      Math.random
+      Math.random,
+      undefined,
+      allowMerchantDoor && !this.inMerchantRoom
     );
     this.doorsOpen = true;
     this.shiftBlocks = this.shiftBlocks.map((b) =>
@@ -3212,9 +3401,20 @@ export class EmberCryptEngine {
         ? { ...b, phase: 'retracted', timer: 0 }
         : b
     );
-    this.waveBannerText = this.doors.some((d) => d.isBossDoor)
-      ? 'BOSS DOOR OPEN'
-      : 'CHOOSE A DOOR';
+    if (this.isBossWave && !this.inMerchantRoom) {
+      this.pedestals = rollPostBossPedestals(
+        this.wave,
+        this.activeCurses,
+        Math.random,
+        () => this.nextId++
+      );
+      this.pedestalDeniedCooldown.clear();
+    }
+    this.waveBannerText = this.inMerchantRoom
+      ? 'EMBER MERCHANT'
+      : this.doors.some((d) => d.isBossDoor)
+        ? 'BOSS DOOR OPEN'
+        : 'CHOOSE A DOOR';
     this.waveBannerTimer = 2.6;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
     this.audio.sfxDoorOpen();
@@ -3243,6 +3443,7 @@ export class EmberCryptEngine {
     this.flames = [];
     this.shockwaves = [];
     this.pickups = [];
+    this.pedestalDeniedCooldown.clear();
 
     const spawn = getDoorSpawnPoint(entrySide);
     this.px = spawn.x;
@@ -3262,7 +3463,179 @@ export class EmberCryptEngine {
     this.afterimages = [];
     this.bolts = [];
     this.invulnTimer = Math.max(this.invulnTimer, 0.9);
+
+    if (door.isMerchantDoor) {
+      this.inMerchantRoom = true;
+      this.merchantRerollCount = 0;
+      this.merchantBuysInVisit = 0;
+      this.enemies = [];
+      this.pendingSpawns = [];
+      this.pendingSpawnModifiers = [];
+      this.pillars = [];
+      this.spikes = [];
+      this.lava = [];
+      this.props = [];
+      this.isBossWave = false;
+      this.activeBossKind = undefined;
+      this.activeBossName = 'CRYPT KNIGHT';
+      this.pedestals = rollMerchantRoomPedestals(
+        this.wave,
+        0,
+        this.stats.upgrades,
+        this.activeCurses,
+        Math.random,
+        () => this.nextId++,
+        this.merchantBuysInVisit,
+        false
+      );
+      this.openSoloDoors(false);
+      this.emitHud();
+      return;
+    }
+
+    this.inMerchantRoom = false;
+    this.merchantBuysInVisit = 0;
+    this.pedestals = [];
     this.beginWave(this.wave + 1);
+  }
+
+  private updateSoloPedestals(dt: number): void {
+    if (this.pedestals.length === 0) return;
+    for (const [id, cd] of this.pedestalDeniedCooldown.entries()) {
+      const nextCd = cd - dt;
+      if (nextCd <= 0) this.pedestalDeniedCooldown.delete(id);
+      else this.pedestalDeniedCooldown.set(id, nextCd);
+    }
+
+    for (let i = 0; i < this.pedestals.length; i++) {
+      const pk = this.pedestals[i];
+      if (pk.purchased) {
+        pk.progress = 0;
+        continue;
+      }
+      const dist = Math.hypot(this.px - pk.x, this.py - pk.y);
+      if (dist > PEDESTAL_TRIGGER_RADIUS) {
+        pk.progress = Math.max(0, pk.progress - dt * 2.2);
+        continue;
+      }
+      pk.progress = Math.min(1, pk.progress + dt / PEDESTAL_BUY_SECONDS);
+      if (pk.progress >= 1) {
+        if (this.completeSoloPedestalPurchase(pk)) {
+          break;
+        }
+      }
+    }
+  }
+
+  private completeSoloPedestalPurchase(pk: MerchantPedestal): boolean {
+    if (pk.kind !== 'shrine' && this.stats.coins < pk.cost) {
+      pk.progress = 0;
+      if (!this.pedestalDeniedCooldown.has(pk.id)) {
+        this.pedestalDeniedCooldown.set(pk.id, 0.9);
+        this.audio.sfxDenied();
+        this.spawnFloatText('LOW GOLD', pk.x, pk.y - 14, PALETTE_HEX.crimson);
+      }
+      return false;
+    }
+
+    if (pk.kind === 'reroll') {
+      this.stats.coins -= pk.cost;
+      this.merchantRerollCount += 1;
+      const keptShrine = this.pedestals.find((p) => p.kind === 'shrine' && !p.purchased);
+      const next = rollMerchantRoomPedestals(
+        this.wave,
+        this.merchantRerollCount,
+        this.stats.upgrades,
+        this.activeCurses,
+        Math.random,
+        () => this.nextId++,
+        this.merchantBuysInVisit,
+        false
+      );
+      if (!keptShrine && next.length === 4 && next[3].kind === 'shrine') {
+        next[3].purchased = true;
+      }
+      this.pedestals = next;
+      this.audio.sfxPurchase();
+      this.spawnBurst(pk.x, pk.y, 14, pk.accent, 52, 2);
+      this.spawnFloatText('RESTOCKED', pk.x, pk.y - 14, pk.accent);
+      this.emitHud();
+      return true;
+    }
+
+    if (pk.kind === 'shrine' && pk.curseId) {
+      pk.purchased = true;
+      pk.progress = 0;
+      if (!this.activeCurses.includes(pk.curseId)) {
+        this.activeCurses.push(pk.curseId);
+        if (pk.curseId === 'blood_pact') {
+          this.stats.maxHp = Math.max(2, this.stats.maxHp - 2);
+          this.stats.hp = Math.min(this.stats.hp, this.stats.maxHp);
+        }
+      }
+      const def = CURSE_DEFS[pk.curseId];
+      this.burstRings.push({
+        x: pk.x,
+        y: pk.y,
+        maxRadius: 34,
+        timer: 0.36,
+        duration: 0.36,
+        outerColor: def.accent,
+        innerColor: PALETTE_HEX.gold,
+      });
+      this.spawnBurst(pk.x, pk.y, 18, def.accent, 64, 2);
+      this.spawnFloatText(def.name, pk.x, pk.y - 16, def.accent);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
+      this.audio.sfxShrineAccept();
+      this.emitHud();
+      return false;
+    }
+
+    this.stats.coins -= pk.cost;
+    pk.purchased = true;
+    pk.progress = 0;
+
+    if (pk.kind === 'supply_heart') {
+      this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 4);
+      this.spawnFloatText('+2 HEARTS', pk.x, pk.y - 14, pk.accent);
+    } else if (pk.kind === 'supply_powerup' && pk.powerUpId) {
+      const def = POWERUP_DEFS[pk.powerUpId];
+      this.activePowerUp = {
+        id: pk.powerUpId,
+        remaining: def.duration,
+        duration: def.duration,
+      };
+      this.spawnFloatText(def.pickupText, pk.x, pk.y - 14, def.accent);
+    } else if (pk.kind === 'supply_xp') {
+      const res = addXp(this.stats, 45);
+      this.stats = res.next;
+      this.spawnFloatText('+45 XP', pk.x, pk.y - 14, pk.accent);
+      if (res.leveledUp) {
+        this.triggerLevelUp();
+      }
+    } else if (pk.kind === 'upgrade' && pk.upgradeId) {
+      this.stats = applyUpgrade(this.stats, pk.upgradeId, this.selectedClass);
+      if (pk.upgradeId === 'max_heart' && this.activeCurses.includes('blood_pact')) {
+        this.stats.maxHp = Math.max(2, this.stats.maxHp - 2);
+        this.stats.hp = Math.min(this.stats.hp, this.stats.maxHp);
+      }
+      if (pk.upgradeId === 'combo_guard') {
+        this.comboGuardCharges += 1;
+      }
+      this.merchantBuysInVisit += 1;
+      const nextCost = getMerchantUpgradeCost(this.wave, this.merchantBuysInVisit, false);
+      for (const other of this.pedestals) {
+        if (other.kind === 'upgrade' && !other.purchased) {
+          other.cost = nextCost;
+        }
+      }
+      this.spawnFloatText(pk.label, pk.x, pk.y - 14, pk.accent);
+    }
+
+    this.spawnBurst(pk.x, pk.y, 14, pk.accent, 52, 2);
+    this.audio.sfxPurchase();
+    this.emitHud();
+    return false;
   }
 
   private updateWaveSpawns(dt: number): void {
@@ -3324,7 +3697,8 @@ export class EmberCryptEngine {
     const derived = computeDerivedCombat(
       this.stats.upgrades,
       this.selectedClass,
-      this.activePowerUp?.id ?? null
+      this.activePowerUp?.id ?? null,
+      this.activeCurses
     );
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -3387,6 +3761,24 @@ export class EmberCryptEngine {
       this.squashY = 0.8;
       this.audio.sfxDash();
       this.spawnBurst(this.px, this.py + 3, 6, PALETTE_HEX.bone, 38);
+      if (derived.echoDashLevel > 0) {
+        const echoAngle = Math.atan2(this.dashDirY, this.dashDirX);
+        this.projectiles.push({
+          x: this.px + this.dashDirX * 5,
+          y: this.py + this.dashDirY * 5,
+          vx: this.dashDirX * 210,
+          vy: this.dashDirY * 210,
+          life: 0.42,
+          damage: derived.echoDashDamage,
+          angle: echoAngle,
+          owner: 'player',
+          style: 'fireball',
+          pierce: 2,
+          knockSpeed: 95,
+          hitEnemyIds: new Set(),
+          bouncesLeft: 0,
+        });
+      }
     }
 
     // Attack trigger
@@ -3495,6 +3887,7 @@ export class EmberCryptEngine {
           dropVy: 0,
           dropStartDist: derived.projectileDropStartDist,
           maxDist: derived.projectileMaxDist,
+          bouncesLeft: derived.ricochetBounces,
           ...(isFinisher
             ? {
                 finisher: true,
@@ -3669,11 +4062,17 @@ export class EmberCryptEngine {
             e.kind === 'boss'
           );
           if (hit.applyBurn) {
+            if (e.slowTimer > 0) {
+              this.triggerSoloThermalShock(e);
+            }
             e.burnTimer = hit.burnDuration;
             e.burnTickDamage = Math.max(e.burnTickDamage, hit.burnTickDamage);
             if (e.burnTickTimer <= 0) e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
           }
           if (hit.applyFrost) {
+            if (e.burnTimer > 0) {
+              this.triggerSoloThermalShock(e);
+            }
             const wasChilled = e.slowTimer > 0;
             e.slowTimer = Math.max(e.slowTimer, hit.frostDuration);
             e.slowFactor = Math.min(e.slowFactor, hit.frostSlowFactor);
@@ -3693,6 +4092,9 @@ export class EmberCryptEngine {
           if (derived.lightningLevel > 0) {
             this.triggerChainLightning(e, derived.lightningDamage);
           }
+          if (isFinisher && derived.ricochetLevel > 0) {
+            this.triggerSoloMeleeRicochet(e, Math.max(1, Math.round(hit.damage * 0.65)));
+          }
         }
       }
     }
@@ -3701,6 +4103,55 @@ export class EmberCryptEngine {
       this.hitstopTimer = Math.max(this.hitstopTimer, heavyKill ? 0.042 : 0.024);
       this.shakeTrauma = Math.min(1, this.shakeTrauma + (heavyKill ? 0.34 : 0.18));
     }
+  }
+
+  private triggerSoloThermalShock(source: EnemyEntity): void {
+    source.burnTimer = 0;
+    source.slowTimer = 0;
+    source.slowFactor = 1;
+    const dmg = computeThermalShockDamage(this.wave);
+    this.burstRings.push({
+      x: source.x,
+      y: source.y,
+      maxRadius: THERMAL_SHOCK_RADIUS,
+      timer: 0.22,
+      duration: 0.22,
+      outerColor: '#fff3b0',
+      innerColor: PALETTE_HEX.ember,
+    });
+    this.spawnBurst(source.x, source.y, 10, '#fff3b0', 54, 2);
+    this.spawnFloatText('SHOCK!', source.x, source.y - 12, '#fff3b0');
+    this.audio.sfxThermalShock();
+    for (const other of this.enemies) {
+      if (other.dyingTimer > 0) continue;
+      if (Math.hypot(other.x - source.x, other.y - source.y) <= THERMAL_SHOCK_RADIUS + other.radius) {
+        const dir = normalizeVector(other.x - source.x, other.y - source.y);
+        this.damageEnemy(other, dmg, dir.x * 75, dir.y * 75, '#fff3b0');
+      }
+    }
+  }
+
+  private triggerSoloMeleeRicochet(source: EnemyEntity, damage: number): void {
+    let best: EnemyEntity | null = null;
+    let bestDist = RICOCHET_SEARCH_RADIUS;
+    for (const other of this.enemies) {
+      if (other.id === source.id || other.dyingTimer > 0) continue;
+      const d = Math.hypot(other.x - source.x, other.y - source.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = other;
+      }
+    }
+    if (!best) return;
+    this.bolts.push({
+      points: [
+        { x: source.x, y: source.y },
+        { x: best.x, y: best.y },
+      ],
+      life: 0.14,
+    });
+    this.audio.sfxLightning();
+    this.damageEnemy(best, damage, 0, 0, PALETTE_HEX.gold);
   }
 
   private triggerChainLightning(source: EnemyEntity, damage: number): void {
@@ -3727,7 +4178,32 @@ export class EmberCryptEngine {
       life: 0.16,
     });
     this.audio.sfxLightning();
+    const wasChilled = best.slowTimer > 0;
     this.damageEnemy(best, damage, 0, 0, PALETTE_HEX.cyan);
+    if (wasChilled) {
+      best.slowTimer = 0;
+      best.slowFactor = 1;
+      const shatterDmg = computeShatterDamage(damage, this.wave);
+      this.burstRings.push({
+        x: best.x,
+        y: best.y,
+        maxRadius: SHATTER_RADIUS,
+        timer: 0.24,
+        duration: 0.24,
+        outerColor: '#9cecff',
+        innerColor: PALETTE_HEX.bone,
+      });
+      this.spawnBurst(best.x, best.y, 12, '#9cecff', 64, 2);
+      this.spawnFloatText('SHATTER!', best.x, best.y - 12, '#9cecff');
+      this.audio.sfxShatter();
+      for (const other of this.enemies) {
+        if (other.dyingTimer > 0 || other.id === best.id) continue;
+        if (Math.hypot(other.x - best.x, other.y - best.y) <= SHATTER_RADIUS + other.radius) {
+          const dir = normalizeVector(other.x - best.x, other.y - best.y);
+          this.damageEnemy(other, shatterDmg, dir.x * 80, dir.y * 80, '#9cecff');
+        }
+      }
+    }
   }
 
   private breakProp(prop: PropEntity, index: number): void {
@@ -3766,8 +4242,8 @@ export class EmberCryptEngine {
       const roll = Math.random();
       if (roll < 0.28 && this.stats.hp < this.stats.maxHp) {
         this.spawnPickup('heart', cx, cy, 2);
-      } else if (roll < 0.72) {
-        this.spawnPickup('coin', cx, cy, 2);
+      } else if (roll >= 0.28 && roll < 0.63) {
+        this.spawnPickup('coin', cx, cy, 1);
       }
     }
   }
@@ -3880,7 +4356,12 @@ export class EmberCryptEngine {
     }
 
     // Vampiric Blade healing check
-    const derived = computeDerivedCombat(this.stats.upgrades);
+    const derived = computeDerivedCombat(
+      this.stats.upgrades,
+      this.selectedClass,
+      this.activePowerUp?.id ?? null,
+      this.activeCurses
+    );
     if (derived.vampEveryKills > 0) {
       this.vampKillCounter += 1;
       if (this.vampKillCounter >= derived.vampEveryKills) {
@@ -3888,6 +4369,28 @@ export class EmberCryptEngine {
         if (this.stats.hp < this.stats.maxHp) {
           this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 1);
           this.spawnFloatText('+1HP', this.px, this.py - 12, PALETTE_HEX.slime);
+        }
+      }
+    }
+
+    if (e.slowTimer > 0 && derived.frostNovaLevel > 0) {
+      this.burstRings.push({
+        x: e.x,
+        y: e.y,
+        maxRadius: derived.frostNovaRadius,
+        timer: 0.26,
+        duration: 0.26,
+        outerColor: PALETTE_HEX.cyan,
+        innerColor: '#9cecff',
+      });
+      this.spawnBurst(e.x, e.y, 12, '#9cecff', 52, 2);
+      this.audio.sfxFrostNova();
+      for (const other of this.enemies) {
+        if (other.id === e.id || other.dyingTimer > 0) continue;
+        if (Math.hypot(other.x - e.x, other.y - e.y) <= derived.frostNovaRadius + other.radius) {
+          other.slowTimer = Math.max(other.slowTimer, 2.2);
+          other.slowFactor = Math.min(other.slowFactor, 0.55);
+          this.damageEnemy(other, derived.frostNovaDamage, 0, 0, '#9cecff');
         }
       }
     }
@@ -3926,7 +4429,7 @@ export class EmberCryptEngine {
           ? 4
           : e.isElite
             ? 3
-            : Math.random() < 0.7
+            : Math.random() < (e.kind === 'miniSlime' ? 0.3 : 0.55)
               ? 1
               : 0;
     const coinVal = Math.max(1, Math.round(e.coins / Math.max(1, coinCount)));
@@ -4009,7 +4512,22 @@ export class EmberCryptEngine {
     this.knockX = dir.x * 135;
     this.knockY = dir.y * 135;
 
-    this.resetCombo();
+    if (this.comboGuardCharges > 0 && this.combo > 0) {
+      this.comboGuardCharges -= 1;
+      this.burstRings.push({
+        x: this.px,
+        y: this.py,
+        maxRadius: 20,
+        timer: 0.26,
+        duration: 0.26,
+        outerColor: PALETTE_HEX.gold,
+        innerColor: PALETTE_HEX.cyan,
+      });
+      this.spawnFloatText('GUARDED!', this.px, this.py - 14, PALETTE_HEX.gold);
+      this.audio.sfxComboGuard();
+    } else {
+      this.resetCombo();
+    }
     this.audio.sfxHurt();
     this.spawnBurst(this.px, this.py, 12, PALETTE_HEX.crimson, 65);
     this.spawnFloatText(`-${amount}`, this.px, this.py - 10, PALETTE_HEX.crimson);
@@ -4151,7 +4669,15 @@ export class EmberCryptEngine {
         for (const e of this.enemies) {
           if (e.dyingTimer > 0) continue;
           if (Math.hypot(e.x - f.x, e.y - f.y) < e.radius + 9) {
-            this.damageEnemy(e, f.damage, 0, 0, PALETTE_HEX.ember, false, false);
+            if (e.burnTimer > 0) {
+              const burst = computeWildfireDamage(f.damage, this.wave);
+              this.spawnBurst(e.x, e.y, 8, '#fff3b0', 46, 2);
+              this.spawnFloatText('FLARE!', e.x, e.y - 10, PALETTE_HEX.gold);
+              this.audio.sfxWildfire();
+              this.damageEnemy(e, burst, 0, 0, '#fff3b0', false, false);
+            } else {
+              this.damageEnemy(e, f.damage, 0, 0, PALETTE_HEX.ember, false, false);
+            }
           }
         }
       }
@@ -4697,9 +5223,11 @@ export class EmberCryptEngine {
         const derived = computeDerivedCombat(
           this.stats.upgrades,
           this.selectedClass,
-          this.activePowerUp?.id ?? null
+          this.activePowerUp?.id ?? null,
+          this.activeCurses
         );
         let consumed = false;
+        let ricocheted = false;
         for (const e of this.enemies) {
           if (e.dyingTimer > 0 || pr.hitEnemyIds.has(e.id)) continue;
           if (Math.hypot(pr.x - e.x, pr.y - e.y) < e.radius + 4) {
@@ -4712,11 +5240,17 @@ export class EmberCryptEngine {
               e.kind === 'boss'
             );
             if (hit.applyBurn) {
+              if (e.slowTimer > 0) {
+                this.triggerSoloThermalShock(e);
+              }
               e.burnTimer = hit.burnDuration;
               e.burnTickDamage = Math.max(e.burnTickDamage, hit.burnTickDamage);
               if (e.burnTickTimer <= 0) e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
             }
             if (hit.applyFrost) {
+              if (e.burnTimer > 0) {
+                this.triggerSoloThermalShock(e);
+              }
               const wasChilled = e.slowTimer > 0;
               e.slowTimer = Math.max(e.slowTimer, hit.frostDuration);
               e.slowFactor = Math.min(e.slowFactor, hit.frostSlowFactor);
@@ -4781,13 +5315,37 @@ export class EmberCryptEngine {
             }
             if (pr.pierce > 0) {
               pr.pierce -= 1;
+            } else if ((pr.bouncesLeft ?? 0) > 0) {
+              let best: EnemyEntity | null = null;
+              let bestDist = RICOCHET_SEARCH_RADIUS;
+              for (const cand of this.enemies) {
+                if (cand.dyingTimer > 0 || pr.hitEnemyIds.has(cand.id)) continue;
+                const d = Math.hypot(cand.x - pr.x, cand.y - pr.y);
+                if (d < bestDist) {
+                  bestDist = d;
+                  best = cand;
+                }
+              }
+              if (best) {
+                const spd = Math.hypot(pr.vx, pr.vy) || 180;
+                const ang = Math.atan2(best.y - pr.y, best.x - pr.x);
+                pr.vx = Math.cos(ang) * spd;
+                pr.vy = Math.sin(ang) * spd;
+                pr.angle = ang;
+                pr.bouncesLeft = (pr.bouncesLeft ?? 0) - 1;
+                pr.life = Math.max(pr.life, 0.6);
+                ricocheted = true;
+                break;
+              }
+              consumed = true;
+              break;
             } else {
               consumed = true;
               break;
             }
           }
         }
-        if (consumed) {
+        if (consumed && !ricocheted) {
           this.projectiles.splice(i, 1);
         }
         continue;
@@ -4835,8 +5393,16 @@ export class EmberCryptEngine {
       const dy = this.py - pk.y;
       const dist = Math.hypot(dx, dy);
 
+      const pickupDerived = computeDerivedCombat(
+        this.stats.upgrades,
+        this.selectedClass,
+        this.activePowerUp?.id ?? null,
+        this.activeCurses
+      );
       // Magnetize toward player when nearby
-      const magnetRadius = pk.kind === 'heart' || pk.kind === 'powerup' ? 30 : 48;
+      const magnetRadius =
+        (pk.kind === 'heart' || pk.kind === 'powerup' ? 30 : 48) +
+        pickupDerived.magnetBonus;
       if (dist < magnetRadius && dist > 1) {
         const pull = 145 * (1 - dist / magnetRadius) + 55;
         pk.vx += (dx / dist) * pull * dt * 6;
@@ -4857,8 +5423,9 @@ export class EmberCryptEngine {
 
       if (dist < 11) {
         if (pk.kind === 'coin') {
-          this.stats.coins += pk.value;
-          this.stats.score += pk.value * 10;
+          const coinGain = scaleCoinValue(pk.value, pickupDerived.coinValueMult);
+          this.stats.coins += coinGain;
+          this.stats.score += coinGain * 10;
           if (this.stats.score > this.highScore) {
             this.highScore = this.stats.score;
             this.persistRecords();
@@ -5043,6 +5610,15 @@ export class EmberCryptEngine {
 
     // 2d. Unlocked glowing archway doors between dungeon chambers
     this.drawChamberDoors(ctx, this.doors, this.doorsOpen, null, 0);
+
+    // 2e. Merchant sanctuary overlay + pedestals / cursed shrines
+    if (this.inMerchantRoom) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.06)';
+      ctx.fillRect(ROOM_LEFT, ROOM_TOP, ROOM_RIGHT - ROOM_LEFT, ROOM_BOTTOM - ROOM_TOP);
+      ctx.restore();
+    }
+    this.drawPedestals(ctx, this.pedestals, this.stats.coins, [{ x: this.px, y: this.py }]);
 
     // 3. Flame trail patches
     for (const f of this.flames) {
@@ -5491,8 +6067,17 @@ export class EmberCryptEngine {
 
     for (const door of doors) {
       const target = BIOME_DEFS[door.targetBiome];
-      const accent = door.isBossDoor ? PALETTE_HEX.crimson : target.accent;
-      const glow = door.isBossDoor ? PALETTE_HEX.gold : target.accent;
+      const isShop = Boolean(door.isMerchantDoor);
+      const accent = door.isBossDoor
+        ? PALETTE_HEX.crimson
+        : isShop
+          ? PALETTE_HEX.gold
+          : target.accent;
+      const glow = door.isBossDoor
+        ? PALETTE_HEX.gold
+        : isShop
+          ? '#fff3b0'
+          : target.accent;
 
       // Dark open archway cavity
       ctx.fillStyle = PALETTE_HEX.ink;
@@ -5502,6 +6087,15 @@ export class EmberCryptEngine {
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1;
       ctx.strokeRect(door.x + 0.5, door.y + 0.5, door.w - 1, door.h - 1);
+
+      // Extra brass trim dots for merchant archway
+      if (isShop) {
+        ctx.fillStyle = PALETTE_HEX.gold;
+        ctx.fillRect(door.x - 1, door.y - 1, 2, 2);
+        ctx.fillRect(door.x + door.w - 1, door.y - 1, 2, 2);
+        ctx.fillRect(door.x - 1, door.y + door.h - 1, 2, 2);
+        ctx.fillRect(door.x + door.w - 1, door.y + door.h - 1, 2, 2);
+      }
 
       // Soft pulsing doorway floor spill
       ctx.save();
@@ -5515,11 +6109,11 @@ export class EmberCryptEngine {
       const rx = Math.round(door.x + door.w / 2);
       const ry = Math.round(door.y + door.h / 2);
       ctx.fillRect(rx - 2, ry - 2, 4, 4);
-      ctx.fillStyle = PALETTE_HEX.bone;
+      ctx.fillStyle = isShop ? PALETTE_HEX.ember : PALETTE_HEX.bone;
       ctx.fillRect(rx - 1, ry - 1, 2, 2);
 
       // Floating destination biome label
-      const label = door.isBossDoor ? 'BOSS' : target.shortName;
+      const label = door.isBossDoor ? 'BOSS' : isShop ? 'SHOP' : target.shortName;
       const lx =
         door.side === 'west'
           ? door.triggerX + 8
@@ -5532,11 +6126,128 @@ export class EmberCryptEngine {
           : door.side === 'south'
             ? door.triggerY - 14 - bob
             : door.triggerY - 14 + bob;
-      this.drawMiniText(ctx, label, lx, ly, door.isBossDoor ? PALETTE_HEX.gold : glow, true);
+      this.drawMiniText(
+        ctx,
+        label,
+        lx,
+        ly,
+        door.isBossDoor || isShop ? PALETTE_HEX.gold : glow,
+        true
+      );
 
       if (pendingDoorId === door.id && countdown > 0) {
         const secs = Math.max(1, Math.ceil(countdown));
         this.drawMiniText(ctx, `${secs}`, door.triggerX, door.triggerY - 4, PALETTE_HEX.gold, true);
+      }
+    }
+  }
+
+  private drawPedestals(
+    ctx: CanvasRenderingContext2D,
+    pedestals: readonly MerchantPedestal[],
+    teamCoins: number,
+    playerPositions: readonly { x: number; y: number }[]
+  ): void {
+    if (!pedestals || pedestals.length === 0) return;
+    const pulse = Math.sin(this.elapsedTime * 5.5) * 0.5 + 0.5;
+    const bob = Math.round(Math.sin(this.elapsedTime * 4.5) * 1.4);
+
+    for (const pk of pedestals) {
+      const cx = Math.round(pk.x);
+      const cy = Math.round(pk.y);
+      const isShrine = pk.kind === 'shrine';
+      const canAfford = isShrine || teamCoins >= pk.cost;
+
+      // Ground interaction ring
+      if (!pk.purchased) {
+        ctx.save();
+        ctx.globalAlpha = pk.progress > 0 ? 0.55 : 0.22 + pulse * 0.1;
+        ctx.strokeStyle = isShrine ? pk.accent : canAfford ? PALETTE_HEX.gold : PALETTE_HEX.crimson;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy + 2, PEDESTAL_TRIGGER_RADIUS - 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Stone pedestal / cursed altar base
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(cx - 8, cy - 2, 16, 9);
+      ctx.fillStyle = isShrine ? '#3b1e2e' : '#463959';
+      ctx.fillRect(cx - 7, cy - 1, 14, 7);
+      ctx.fillStyle = isShrine ? '#7a2b44' : '#6b5d7a';
+      ctx.fillRect(cx - 7, cy - 1, 14, 2);
+      ctx.fillStyle = isShrine ? pk.accent : PALETTE_HEX.gold;
+      ctx.fillRect(cx - 5, cy + 3, 10, 1);
+
+      if (pk.purchased) {
+        this.drawMiniText(ctx, isShrine ? 'SEAL' : 'SOLD', cx, cy - 11, '#9ea2b8', true);
+        continue;
+      }
+
+      // Floating pixel glyph icon above pedestal
+      const iy = cy - 9 + bob;
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(cx - 4, iy - 4, 8, 8);
+      ctx.fillStyle = pk.accent;
+      if (pk.kind === 'supply_heart') {
+        ctx.fillRect(cx - 3, iy - 2, 2, 2);
+        ctx.fillRect(cx + 1, iy - 2, 2, 2);
+        ctx.fillRect(cx - 3, iy, 6, 2);
+        ctx.fillRect(cx - 1, iy + 2, 2, 1);
+      } else if (pk.kind === 'reroll') {
+        ctx.fillRect(cx - 2, iy - 3, 4, 1);
+        ctx.fillRect(cx + 2, iy - 2, 1, 4);
+        ctx.fillRect(cx - 2, iy + 2, 4, 1);
+        ctx.fillRect(cx - 3, iy - 2, 1, 4);
+      } else if (pk.kind === 'shrine') {
+        ctx.fillRect(cx - 1, iy - 3, 2, 6);
+        ctx.fillRect(cx - 3, iy - 1, 6, 2);
+        ctx.fillStyle = PALETTE_HEX.gold;
+        ctx.fillRect(cx - 1, iy - 1, 2, 2);
+      } else if (pk.kind === 'supply_xp') {
+        ctx.fillRect(cx - 2, iy - 2, 4, 4);
+        ctx.fillStyle = PALETTE_HEX.bone;
+        ctx.fillRect(cx - 1, iy - 1, 2, 2);
+      } else {
+        ctx.fillRect(cx - 3, iy - 3, 6, 6);
+        ctx.fillStyle = PALETTE_HEX.bone;
+        ctx.fillRect(cx - 1, iy - 2, 2, 4);
+      }
+
+      // Radial dwell progress arc while player stands inside ring
+      if (pk.progress > 0) {
+        ctx.save();
+        ctx.strokeStyle = isShrine ? pk.accent : canAfford ? PALETTE_HEX.gold : PALETTE_HEX.crimson;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(
+          cx,
+          cy + 2,
+          PEDESTAL_TRIGGER_RADIUS - 3,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * pk.progress
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Always-visible compact numeric price / FREE tag
+      const priceText = isShrine ? 'CURSE' : `${pk.cost}G`;
+      const priceColor = isShrine
+        ? pk.accent
+        : canAfford
+          ? PALETTE_HEX.gold
+          : PALETTE_HEX.crimson;
+      this.drawMiniText(ctx, priceText, cx, cy + 9, priceColor, true);
+
+      // Compact world tooltip when a player approaches
+      const near = playerPositions.some((pl) => Math.hypot(pl.x - pk.x, pl.y - pk.y) <= 28);
+      if (near) {
+        this.drawMiniText(ctx, pk.label, cx, cy - 23, isShrine ? pk.accent : PALETTE_HEX.bone, true);
+        if (isShrine || pk.subLabel === '1 HERO') {
+          this.drawMiniText(ctx, pk.subLabel, cx, cy - 16, PALETTE_HEX.gold, true);
+        }
       }
     }
   }
@@ -5676,12 +6387,12 @@ export class EmberCryptEngine {
       const r = 4 + (ring.maxRadius - 4) * progress;
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - progress);
-      ctx.strokeStyle = PALETTE_HEX.gold;
+      ctx.strokeStyle = ring.outerColor ?? PALETTE_HEX.gold;
       ctx.lineWidth = Math.max(1, 3 - progress * 2);
       ctx.beginPath();
       ctx.arc(Math.round(ring.x), Math.round(ring.y), r, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = PALETTE_HEX.cyan;
+      ctx.strokeStyle = ring.innerColor ?? PALETTE_HEX.cyan;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(Math.round(ring.x), Math.round(ring.y), Math.max(1, r - 3), 0, Math.PI * 2);
@@ -6726,6 +7437,19 @@ export class EmberCryptEngine {
       snap.doorCountdown ?? 0
     );
 
+    if (snap.inMerchantRoom) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.06)';
+      ctx.fillRect(ROOM_LEFT, ROOM_TOP, ROOM_RIGHT - ROOM_LEFT, ROOM_BOTTOM - ROOM_TOP);
+      ctx.restore();
+    }
+    this.drawPedestals(
+      ctx,
+      snap.pedestals ?? [],
+      snap.teamCoins,
+      snap.players.filter((p) => !p.downed).map((p) => ({ x: p.x, y: p.y }))
+    );
+
     // Flames
     for (const f of snap.flames) {
       const r = 4 + (Math.floor(this.elapsedTime * 12 + f.x) % 2);
@@ -7143,6 +7867,9 @@ export class EmberCryptEngine {
         this.isCoopHost() ? 1 : 0,
         self?.activePowerUp?.id ?? '',
         self?.activePowerUp ? Math.ceil(self.activePowerUp.remaining * 4) : 0,
+        snap.inMerchantRoom ? 1 : 0,
+        (snap.activeCurses ?? []).join(','),
+        self?.comboGuardCharges ?? 0,
         snap.players.map((p) => `${p.id}:${p.hp}/${p.maxHp}:${p.downed ? 1 : 0}:${p.activePowerUp?.id ?? ''}`).join(','),
         localUpgradeStates
           ? localUpgradeStates.map((u) => `${u.playerId}:${u.cursorIndex}:${u.lockedIndex ?? -1}`).join(',')
@@ -7200,6 +7927,9 @@ export class EmberCryptEngine {
         selectedUpgradeIndex: this.selectedUpgradeIndex,
         activeUpgrades: snap.activeUpgrades,
         activePowerUp: self?.activePowerUp ?? null,
+        inMerchantRoom: Boolean(snap.inMerchantRoom),
+        activeCurses: snap.activeCurses ?? [],
+        comboGuardCharges: self?.comboGuardCharges ?? 0,
         endReason: this.endReason,
         defeating: this.defeatActive,
         defeatProgress: this.getDefeatProgress(),
@@ -7237,7 +7967,8 @@ export class EmberCryptEngine {
     const derived = computeDerivedCombat(
       this.stats.upgrades,
       this.selectedClass,
-      this.activePowerUp?.id ?? null
+      this.activePowerUp?.id ?? null,
+      this.activeCurses
     );
     const dashReadyRatio =
       derived.dashCooldown <= 0
@@ -7292,6 +8023,9 @@ export class EmberCryptEngine {
       selectedUpgradeIndex: this.selectedUpgradeIndex,
       activeUpgrades: this.stats.upgrades,
       activePowerUp: this.activePowerUp ? { ...this.activePowerUp } : null,
+      inMerchantRoom: this.inMerchantRoom,
+      activeCurses: [...this.activeCurses],
+      comboGuardCharges: this.comboGuardCharges,
       endReason: this.endReason,
       startingRun: this.mode === 'title' && this.wipeActive && this.wipeKind === 'solo_start',
       defeating: this.defeatActive,

@@ -1042,3 +1042,322 @@ test('CoopRoom Aim button plants feet so directional input rotates facing in pla
   assert.equal(releasedSnap.facing, 'left');
   assert.equal(releasedSnap.aimLock ?? false, false);
 });
+
+test('CoopRoom.addPlayer honors preferredSlot when unused and falls back on collision or invalid slot', () => {
+  const room = new CoopRoom('SLOTS', { upgradeMode: 'individual' });
+  const p2 = room.addPlayer('local_0', 'P2', 'rogue', 1);
+  const p3 = room.addPlayer('local_1', 'P3', 'mage', 2);
+  assert.equal(p2?.slot, 1);
+  assert.equal(p3?.slot, 2);
+
+  // Duplicate preferredSlot falls back to first open slot (0)
+  const fallbackDup = room.addPlayer('local_2', 'P1', 'knight', 1);
+  assert.equal(fallbackDup?.slot, 0);
+
+  // Out-of-range preferredSlot falls back to remaining open slot (3)
+  const fallbackInvalid = room.addPlayer('local_3', 'P4', 'archer', 9);
+  assert.equal(fallbackInvalid?.slot, 3);
+
+  const slots = room.getSnapshot().players.map((p) => `${p.slot}:${p.name}`);
+  assert.deepEqual(slots, ['0:P1', '1:P2', '2:P3', '3:P4']);
+});
+
+test('CoopRoom enters Merchant room without advancing wave, supports purchase/denied/reroll/shrine curses', () => {
+  const room = new CoopRoom('SHOP');
+  const p1 = room.addPlayer('p1', 'Alice', 'knight')!;
+  const p2 = room.addPlayer('p2', 'Bob', 'archer')!;
+
+  const roomAny = room as unknown as {
+    wave: number;
+    stats: { coins: number };
+    enterChamberDoor: (door: {
+      id: number;
+      side: 'north';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      triggerX: number;
+      triggerY: number;
+      targetBiome: 'crypt';
+      targetShape: 'octagon';
+      isBossDoor: boolean;
+      isMerchantDoor: boolean;
+    }) => void;
+    pedestals: Array<{
+      id: number;
+      kind: string;
+      x: number;
+      y: number;
+      cost: number;
+      purchased: boolean;
+      progress: number;
+      curseId?: string;
+    }>;
+  };
+
+  roomAny.wave = 2;
+  roomAny.stats.coins = 5; // too poor to buy upgrade
+  roomAny.enterChamberDoor({
+    id: 1,
+    side: 'north',
+    x: 146,
+    y: 16,
+    w: 28,
+    h: 16,
+    triggerX: 160,
+    triggerY: 36,
+    targetBiome: 'crypt',
+    targetShape: 'octagon',
+    isBossDoor: false,
+    isMerchantDoor: true,
+  });
+
+  const shopSnap = room.getSnapshot();
+  assert.equal(shopSnap.inMerchantRoom, true);
+  assert.equal(shopSnap.wave, 2, 'Merchant room must not advance wave number');
+  assert.equal(shopSnap.doorsOpen, true);
+  assert.equal(shopSnap.pedestals?.length, 4);
+
+  // Move onto upgrade pedestal with low gold -> denied event
+  const upg = roomAny.pedestals[0];
+  p1.x = upg.x;
+  p1.y = upg.y;
+  p2.x = 260;
+  p2.y = 140;
+  room.drainEvents();
+  for (let i = 0; i < 20; i++) room.step(1 / 30);
+  assert.ok(room.drainEvents().some((e) => e.type === 'pedestal_denied'));
+  assert.equal(upg.purchased, false);
+
+  // Fund team gold and buy upgrade -> remaining upgrade price escalates immediately
+  roomAny.stats.coins = 200;
+  const firstUpgCost = upg.cost;
+  const secondUpg = roomAny.pedestals[1];
+  for (let i = 0; i < 20; i++) room.step(1 / 30);
+  assert.ok(room.drainEvents().some((e) => e.type === 'purchase'));
+  assert.equal(upg.purchased, true);
+  assert.equal(roomAny.stats.coins, 200 - firstUpgCost);
+  assert.ok(secondUpg.cost > firstUpgCost, 'Remaining upgrade pedestal should cost more after a buy');
+  const escalatedCost = secondUpg.cost;
+
+  // Trigger restock pedestal -> restocked upgrades preserve escalated cost
+  const reroll = roomAny.pedestals[2];
+  const prevId = upg.id;
+  p1.x = reroll.x;
+  p1.y = reroll.y;
+  for (let i = 0; i < 20; i++) room.step(1 / 30);
+  assert.notEqual(roomAny.pedestals[0].id, prevId, 'Restock should refresh pedestal IDs');
+  assert.equal(roomAny.pedestals[0].cost, escalatedCost, 'Restock should keep escalated price within visit');
+
+  // Force blood_pact shrine and verify maxHp decreases by 2 (min 2)
+  const shrine = roomAny.pedestals[3];
+  shrine.kind = 'shrine';
+  shrine.curseId = 'blood_pact';
+  shrine.purchased = false;
+  shrine.progress = 0;
+  const maxBefore = p1.maxHp;
+  p1.x = shrine.x;
+  p1.y = shrine.y;
+  room.drainEvents();
+  for (let i = 0; i < 20; i++) room.step(1 / 30);
+  const shrineEvents = room.drainEvents();
+  assert.ok(shrineEvents.some((e) => e.type === 'shrine_accept' && e.curseId === 'blood_pact'));
+  assert.equal(p1.maxHp, Math.max(2, maxBefore - 2));
+  assert.ok(room.getSnapshot().activeCurses?.includes('blood_pact'));
+});
+
+test('CoopRoom individual mode discounts shop upgrades, labels 1 HERO, and grants upgrade to buyer only', () => {
+  const shared = new CoopRoom('SHRD', { upgradeMode: 'shared' });
+  const indiv = new CoopRoom('INDV', { upgradeMode: 'individual' });
+  const p1 = indiv.addPlayer('p1', 'Alice', 'knight')!;
+  const p2 = indiv.addPlayer('p2', 'Bob', 'archer')!;
+  shared.addPlayer('s1', 'Alice', 'knight');
+
+  const merchantDoor = {
+    id: 1,
+    side: 'north' as const,
+    x: 146,
+    y: 16,
+    w: 28,
+    h: 16,
+    triggerX: 160,
+    triggerY: 36,
+    targetBiome: 'crypt' as const,
+    targetShape: 'octagon' as const,
+    isBossDoor: false,
+    isMerchantDoor: true,
+  };
+
+  type ShopRoom = {
+    wave: number;
+    stats: { coins: number };
+    enterChamberDoor: (door: typeof merchantDoor) => void;
+    pedestals: Array<{
+      id: number;
+      kind: string;
+      x: number;
+      y: number;
+      cost: number;
+      purchased: boolean;
+      upgradeId?: string;
+      subLabel: string;
+    }>;
+  };
+  const sharedAny = shared as unknown as ShopRoom;
+  const indivAny = indiv as unknown as ShopRoom;
+
+  sharedAny.wave = 3;
+  indivAny.wave = 3;
+  sharedAny.enterChamberDoor(merchantDoor);
+  indivAny.enterChamberDoor(merchantDoor);
+
+  const sharedCost = sharedAny.pedestals[0].cost;
+  const indivCost = indivAny.pedestals[0].cost;
+  assert.ok(indivCost < sharedCost, 'Individual mode upgrades should be cheaper than shared upgrades');
+  assert.equal(indivAny.pedestals[0].subLabel, '1 HERO');
+
+  indivAny.stats.coins = 100;
+  const boughtId = indivAny.pedestals[0].upgradeId!;
+  p1.x = indivAny.pedestals[0].x;
+  p1.y = indivAny.pedestals[0].y;
+  p2.x = 260;
+  p2.y = 140;
+  for (let i = 0; i < 20; i++) indiv.step(1 / 30);
+
+  assert.equal(indivAny.pedestals[0].purchased, true);
+  assert.equal(p1.upgrades[boughtId as keyof typeof p1.upgrades] ?? 0, 1);
+  assert.equal(p2.upgrades[boughtId as keyof typeof p2.upgrades] ?? 0, 0);
+  assert.ok(indivAny.pedestals[1].cost > indivCost);
+});
+
+test('CoopRoom Combo Guard preserves team combo on hit and synergies emit shatter/frost_nova', () => {
+  const room = new CoopRoom('SYNR');
+  const p1 = room.addPlayer('p1', 'Alice', 'knight')!;
+  const roomAny = room as unknown as {
+    teamCombo: number;
+    players: Map<string, { comboGuardCharges: number; invulnTimer: number; upgrades: Record<string, number> }>;
+    damagePlayer: (p: unknown, amount: number, fromX: number, fromY: number) => void;
+    enemies: Array<{
+      id: number;
+      kind: 'slime';
+      x: number;
+      y: number;
+      radius: number;
+      hp: number;
+      maxHp: number;
+      dyingTimer: number;
+      slowTimer: number;
+      slowFactor: number;
+      burnTimer: number;
+      burnTickTimer: number;
+      burnTickDamage: number;
+      flashTimer: number;
+      knockX: number;
+      knockY: number;
+      score: number;
+      xp: number;
+      coins: number;
+      damage: number;
+      speed: number;
+      state: 'idle';
+      stateTimer: number;
+      cooldown: number;
+      hopPhase: number;
+      aimX: number;
+      aimY: number;
+      facingLeft: boolean;
+      slashHitIds: number;
+      lavaBurnTimer: number;
+    }>;
+    triggerChainLightning: (source: unknown, damage: number, attacker: unknown) => void;
+    stats: { upgrades: Record<string, number> };
+  };
+
+  // Combo Guard test
+  const sp = roomAny.players.get('p1')!;
+  sp.comboGuardCharges = 1;
+  sp.invulnTimer = 0;
+  roomAny.teamCombo = 12;
+  room.drainEvents();
+  roomAny.damagePlayer(sp, 1, p1.x + 10, p1.y);
+  assert.equal(roomAny.teamCombo, 12, 'Combo Guard should preserve team combo');
+  assert.equal(sp.comboGuardCharges, 0);
+  assert.ok(room.drainEvents().some((e) => e.type === 'combo_guard'));
+
+  // Shatter & Frost Nova synergy test
+  roomAny.stats.upgrades = { frost_nova: 1, chain_lightning: 1 };
+  roomAny.enemies = [
+    {
+      id: 901,
+      kind: 'slime',
+      x: 150,
+      y: 90,
+      radius: 6,
+      hp: 50,
+      maxHp: 50,
+      dyingTimer: 0,
+      slowTimer: 0,
+      slowFactor: 1,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnTickDamage: 0,
+      flashTimer: 0,
+      knockX: 0,
+      knockY: 0,
+      score: 10,
+      xp: 5,
+      coins: 1,
+      damage: 1,
+      speed: 20,
+      state: 'idle',
+      stateTimer: 0,
+      cooldown: 0,
+      hopPhase: 0,
+      aimX: 0,
+      aimY: 0,
+      facingLeft: false,
+      slashHitIds: 0,
+      lavaBurnTimer: 0,
+    },
+    {
+      id: 902,
+      kind: 'slime',
+      x: 170,
+      y: 90,
+      radius: 6,
+      hp: 5,
+      maxHp: 20,
+      dyingTimer: 0,
+      slowTimer: 2,
+      slowFactor: 0.6,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnTickDamage: 0,
+      flashTimer: 0,
+      knockX: 0,
+      knockY: 0,
+      score: 10,
+      xp: 5,
+      coins: 1,
+      damage: 1,
+      speed: 20,
+      state: 'idle',
+      stateTimer: 0,
+      cooldown: 0,
+      hopPhase: 0,
+      aimX: 0,
+      aimY: 0,
+      facingLeft: false,
+      slashHitIds: 0,
+      lavaBurnTimer: 0,
+    },
+  ];
+  room.drainEvents();
+  roomAny.triggerChainLightning(roomAny.enemies[0], 10, sp);
+  const events = room.drainEvents();
+  assert.ok(events.some((e) => e.type === 'shatter'), 'Expected shatter event on chilled lightning target');
+  assert.ok(events.some((e) => e.type === 'frost_nova'), 'Expected frost_nova event on chilled kill');
+});
+
+
