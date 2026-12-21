@@ -636,14 +636,16 @@ export default function App() {
           localRoster={localRoster}
           controlSettings={localControls}
           connectedPads={hud.localConnectedPads ?? []}
+          controlsOpen={showControlsModal}
           onChangeLocalRoster={(next) => {
             setLocalRoster(next);
             engineRef.current?.setLocalRoster(next);
           }}
           onOpenControls={() => setShowControlsModal(true)}
+          onMenuSound={() => engineRef.current?.playMenuClick()}
           onStartLocal={() => {
             setShowCoopLobby(false);
-            engineRef.current?.startLocalCoop(localRoster);
+            engineRef.current?.startLocalCoop();
           }}
           onCreate={(name) => engineRef.current?.startCoop({ create: true, name })}
           onJoin={(roomCode, name) => engineRef.current?.startCoop({ roomCode, name })}

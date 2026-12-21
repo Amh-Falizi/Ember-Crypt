@@ -266,8 +266,10 @@ interface CoopLobbyModalProps {
   localRoster: LocalRosterSlot[];
   controlSettings: LocalControlSettings;
   connectedPads: ConnectedPadInfo[];
+  controlsOpen?: boolean;
   onChangeLocalRoster: (next: LocalRosterSlot[]) => void;
   onOpenControls: () => void;
+  onMenuSound?: () => void;
   onStartLocal: () => void;
   onCreate: (name: string) => void;
   onJoin: (code: string, name: string) => void;
@@ -281,8 +283,10 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
   localRoster,
   controlSettings,
   connectedPads,
+  controlsOpen = false,
   onChangeLocalRoster,
   onOpenControls,
+  onMenuSound,
   onStartLocal,
   onCreate,
   onJoin,
@@ -364,7 +368,9 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
             roster={localRoster}
             controlSettings={controlSettings}
             connectedPads={connectedPads}
+            controlsOpen={controlsOpen}
             onChangeRoster={onChangeLocalRoster}
+            onMenuSound={onMenuSound}
             onStart={onStartLocal}
           />
         </div>

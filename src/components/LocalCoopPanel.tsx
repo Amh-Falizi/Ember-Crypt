@@ -43,7 +43,9 @@ interface LocalCoopLobbyPanelProps {
   roster: LocalRosterSlot[];
   controlSettings: LocalControlSettings;
   connectedPads: ConnectedPadInfo[];
+  controlsOpen?: boolean;
   onChangeRoster: (next: LocalRosterSlot[]) => void;
+  onMenuSound?: () => void;
   onStart: () => void;
 }
 
@@ -54,9 +56,14 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
   roster,
   controlSettings,
   connectedPads,
+  controlsOpen = false,
   onChangeRoster,
+  onMenuSound,
   onStart,
 }) => {
+  const rosterRef = React.useRef(roster);
+  rosterRef.current = roster;
+
   const activeSlots = roster.filter((s) => s.enabled && s.deviceId !== 'off');
   const deviceCounts = new Map<string, number>();
   for (const s of activeSlots) {
@@ -67,9 +74,85 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
   const canStart = activeSlots.length >= 2 && !hasDuplicateDevices;
 
   const updateSlot = (slotIdx: number, patch: Partial<LocalRosterSlot>) => {
-    const next = roster.map((s, idx) => (idx === slotIdx ? { ...s, ...patch } : s));
+    const next = rosterRef.current.map((s, idx) => (idx === slotIdx ? { ...s, ...patch } : s));
+    rosterRef.current = next;
     onChangeRoster(next);
   };
+
+  React.useEffect(() => {
+    if (controlsOpen) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+
+      const code = e.code;
+      const current = rosterRef.current;
+      let handled = false;
+      let mutated = false;
+
+      const next = current.map((slot) => {
+        if (slot.deviceId !== 'kb1' && slot.deviceId !== 'kb2') return slot;
+        const b = controlSettings[slot.deviceId];
+        if (code === b.left) {
+          handled = true;
+          mutated = true;
+          const curIdx = CLASS_ORDER.indexOf(slot.classId);
+          const nextClass = CLASS_ORDER[(curIdx + CLASS_ORDER.length - 1) % CLASS_ORDER.length];
+          return { ...slot, enabled: true, classId: nextClass };
+        }
+        if (code === b.right) {
+          handled = true;
+          mutated = true;
+          const curIdx = CLASS_ORDER.indexOf(slot.classId);
+          const nextClass = CLASS_ORDER[(curIdx + 1) % CLASS_ORDER.length];
+          return { ...slot, enabled: true, classId: nextClass };
+        }
+        if (code === b.attack) {
+          handled = true;
+          if (!slot.enabled) {
+            mutated = true;
+            return { ...slot, enabled: true };
+          }
+          return slot;
+        }
+        if (code === b.dash) {
+          handled = true;
+          if (slot.enabled) {
+            mutated = true;
+            return { ...slot, enabled: false };
+          }
+          return slot;
+        }
+        return slot;
+      });
+
+      if (handled) {
+        e.preventDefault();
+        if (mutated) {
+          rosterRef.current = next;
+          onChangeRoster(next);
+          onMenuSound?.();
+        }
+        return;
+      }
+
+      if (code === 'Enter' && !(target instanceof HTMLButtonElement) && canStart) {
+        e.preventDefault();
+        onStart();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canStart, controlSettings, controlsOpen, onChangeRoster, onMenuSound, onStart]);
 
   return (
     <div className="flex-1 flex flex-col justify-between gap-5 sm:gap-6 min-h-0">
@@ -251,17 +334,22 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
 
       {/* Bottom Launch Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-[#2e223d]">
-        <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-[9px] sm:text-[10px] text-[#d6cfe3]">
-          <span>
-            {connectedPads.length > 0
-              ? `GAMEPADS: ${connectedPads.map((p) => p.label).join(' · ')}`
-              : 'Press any button on a gamepad to connect'}
-          </span>
-          {kbConflicts.length > 0 && (
-            <span className="text-[#ff6b81]">
-              · {kbConflicts.length} key conflict{kbConflicts.length > 1 ? 's' : ''}
+        <div className="flex flex-col items-center sm:items-start gap-1 text-[9px] sm:text-[10px] text-[#d6cfe3]">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1">
+            <span>
+              {connectedPads.length > 0
+                ? `GAMEPADS: ${connectedPads.map((p) => p.label).join(' · ')}`
+                : 'Press any button on a gamepad to connect'}
             </span>
-          )}
+            {kbConflicts.length > 0 && (
+              <span className="text-[#ff6b81]">
+                · {kbConflicts.length} key conflict{kbConflicts.length > 1 ? 's' : ''}
+              </span>
+            )}
+          </div>
+          <span className="text-[8px] text-[#9ea2b8]">
+            LEFT/RIGHT CLASS · ATK JOIN · DASH LEAVE · ENTER START · ESC BACK
+          </span>
         </div>
 
         <button
