@@ -1029,4 +1029,35 @@ export class RetroAudio {
     this.playTone(1318.51, 'sine', 0.07, 0.035, 1760);
     this.playNoise(0.04, 0.03, 4200);
   }
+
+  public sfxComboTier(tierIndex: number): void {
+    const base = [440, 523.25, 659.25, 783.99, 987.77][Math.max(0, Math.min(4, tierIndex))];
+    this.playTone(base, 'triangle', 0.1, 0.055, base * 1.12);
+    this.playTone(base * 1.25, 'square', 0.12, 0.04, base * 1.5, 0.055);
+  }
+
+  public sfxComboBreak(): void {
+    this.playTone(320, 'sawtooth', 0.11, 0.07, 140);
+    this.playTone(210, 'triangle', 0.16, 0.06, 95, 0.05);
+    this.playNoise(0.11, 0.065, 900);
+  }
+
+  public sfxFinisher(kind: 'knight' | 'rogue' | 'archer' | 'mage'): void {
+    if (kind === 'mage') {
+      this.playTone(260, 'triangle', 0.14, 0.07, 620);
+      this.playTone(780, 'square', 0.1, 0.04, 340, 0.04);
+      this.playNoise(0.09, 0.055, 2200);
+    } else if (kind === 'archer') {
+      this.playTone(540, 'triangle', 0.08, 0.06, 1280);
+      this.playNoise(0.07, 0.06, 3000);
+    } else if (kind === 'rogue') {
+      this.playTone(760, 'square', 0.05, 0.045, 360);
+      this.playTone(920, 'square', 0.06, 0.045, 420, 0.045);
+      this.playNoise(0.05, 0.045, 3200);
+    } else {
+      this.playTone(185, 'sawtooth', 0.12, 0.08, 72);
+      this.playTone(520, 'square', 0.07, 0.045, 240, 0.02);
+      this.playNoise(0.08, 0.07, 1600);
+    }
+  }
 }

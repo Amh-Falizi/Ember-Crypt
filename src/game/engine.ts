@@ -5,6 +5,9 @@ import { TitleSceneRenderer } from './titleScene';
 import {
   ActivePowerUp,
   addXp,
+  applyComboDamageBonus,
+  applyComboScoreBonus,
+  applyComboXpBonus,
   applyEliteModifiers,
   applyUpgrade,
   ARENA_PILLARS,
@@ -18,6 +21,9 @@ import {
   ChamberDoorDef,
   CLASS_DEFS,
   ClassId,
+  COMBO_BREAK_CUE_MIN,
+  COMBO_TIERS,
+  ComboTierId,
   computeDerivedCombat,
   computeEnemyHpScale,
   createInitialShiftBlocks,
@@ -28,11 +34,14 @@ import {
   ENEMY_BURN_TICK_INTERVAL,
   EnemyKind,
   findRandomLavaEruptionSpot,
+  FINISHER_SPECS,
   GAME_H,
   GAME_W,
   GameMode,
   generateWaveLayout,
   getBossDef,
+  getComboTier,
+  getComboTierIndex,
   getDoorSpawnPoint,
   getDoorwayAprons,
   getEnemyBaseStats,
@@ -92,6 +101,7 @@ import {
   SpawnModifier,
   SpikeDef,
   stepArrowBallistics,
+  stepAttackCombo,
   stepShiftBlocks,
   tickLavaPools,
   TILE,
@@ -188,6 +198,14 @@ export interface HudSnapshot {
   score: number;
   highScore: number;
   bestWave: number;
+  combo?: number;
+  maxCombo?: number;
+  comboTier?: ComboTierId;
+  comboLabel?: string;
+  comboAccent?: string;
+  comboScoreMult?: number;
+  comboXpMult?: number;
+  comboDamageMult?: number;
   highScores: LocalScoreEntry[];
   lastInitials: string;
   lastRunId: string | null;
@@ -319,6 +337,9 @@ interface ProjectileEntity {
   dropVy?: number;
   dropStartDist?: number;
   maxDist?: number;
+  finisher?: boolean;
+  splashRadius?: number;
+  splashDamageRatio?: number;
 }
 
 interface PickupEntity {
@@ -343,6 +364,7 @@ interface SlashArcEffect {
   duration: number;
   color: string;
   sweep?: number;
+  finisher?: boolean;
 }
 
 interface ShockwaveEffect {
@@ -535,6 +557,18 @@ export class EmberCryptEngine {
   private coopEnemyDeathTimers = new Map<number, number>();
   private flameDropTimer = 0;
   private vampKillCounter = 0;
+  private combo = 0;
+  private maxCombo = 0;
+  private comboTierIndex = 0;
+  private attackStep = 0;
+  private attackStepTimer = 0;
+  private burstRings: Array<{
+    x: number;
+    y: number;
+    maxRadius: number;
+    timer: number;
+    duration: number;
+  }> = [];
   private activePowerUp: ActivePowerUp | null = null;
   private squashX = 1;
   private squashY = 1;
@@ -576,6 +610,7 @@ export class EmberCryptEngine {
   private keysHeld = new Set<string>();
   private virtualMoveX = 0;
   private virtualMoveY = 0;
+  private virtualAimLock = false;
 
   // Cached DOM body dataset mirror
   private lastBodyState = '';
@@ -595,6 +630,7 @@ export class EmberCryptEngine {
   private netSendTimer = 0;
   private lastSentInputDx = 0;
   private lastSentInputDy = 0;
+  private lastSentAimLock = false;
   private netSlashQueued = false;
   private netDashQueued = false;
   private coopLocalSlashSuppress = 0;
@@ -1392,6 +1428,7 @@ export class EmberCryptEngine {
         this.resetCoopTransientState();
         this.lastSentInputDx = 0;
         this.lastSentInputDy = 0;
+        this.lastSentAimLock = false;
         this.netSnapshot = null;
         this.syncMusicState();
         this.syncBodyState();
@@ -1408,34 +1445,38 @@ export class EmberCryptEngine {
   private handleNetEvents(events: NetEvent[]): void {
     for (const ev of events) {
       switch (ev.type) {
-        case 'slash':
+        case 'slash': {
           if (ev.playerId && ev.playerId === this.coopPlayerId && this.coopLocalSlashSuppress > 0) {
             this.coopLocalSlashSuppress = 0;
             break;
           }
+          const slashDur = ev.finisher ? 0.2 : 0.14;
           this.slashes.push({
             id: this.nextId++,
             x: ev.x,
             y: ev.y,
             angle: ev.angle,
             radius: ev.radius,
-            timer: 0.14,
-            duration: 0.14,
+            timer: slashDur,
+            duration: slashDur,
             color: ev.color,
             sweep: ev.sweep,
+            finisher: ev.finisher,
           });
+          const slashClassId =
+            ev.classId ?? this.netSnapshot?.players.find((pl) => pl.id === ev.playerId)?.classId ?? 'knight';
           if (ev.playerId) {
-            const classId =
-              ev.classId ?? this.netSnapshot?.players.find((pl) => pl.id === ev.playerId)?.classId;
-            const dur = classId === 'rogue' ? 0.14 : 0.26;
+            const dur = slashClassId === 'rogue' ? 0.14 : 0.26;
             this.coopAttackAnims.set(ev.playerId, {
               timer: dur,
               duration: dur,
-              hand: classId === 'rogue' ? ev.handIndex : undefined,
+              hand: slashClassId === 'rogue' ? ev.handIndex : undefined,
             });
           }
-          this.audio.sfxSwing();
+          if (ev.finisher) this.audio.sfxFinisher(slashClassId);
+          else this.audio.sfxSwing();
           break;
+        }
         case 'hit':
           this.spawnFloatText(
             ev.crit ? `${ev.amount}!` : `${ev.amount}`,
@@ -1572,10 +1613,39 @@ export class EmberCryptEngine {
             const dur = ev.style === 'bolt' ? 0.22 : 0.2;
             this.coopAttackAnims.set(ev.playerId, { timer: dur, duration: dur });
           }
-          if (ev.style === 'bolt') this.audio.sfxCastBolt();
+          if (ev.finisher && (ev.style === 'bolt' || ev.style === 'arrow')) {
+            this.audio.sfxFinisher(ev.style === 'bolt' ? 'mage' : 'archer');
+          } else if (ev.style === 'bolt') this.audio.sfxCastBolt();
           else if (ev.style === 'fireball') this.audio.sfxFireball();
           else if (ev.style === 'soul') this.audio.sfxCastBolt();
           else this.audio.sfxBowShot();
+          break;
+        case 'arcane_burst':
+          this.burstRings.push({
+            x: ev.x,
+            y: ev.y,
+            maxRadius: ev.radius,
+            timer: 0.24,
+            duration: 0.24,
+          });
+          this.spawnBurst(ev.x, ev.y, 14, PALETTE_HEX.gold, 68, 2);
+          this.spawnBurst(ev.x, ev.y, 10, PALETTE_HEX.cyan, 56, 1);
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.26);
+          break;
+        case 'combo_tier': {
+          const tierIdx = getComboTierIndex(ev.combo);
+          this.audio.sfxComboTier(tierIdx);
+          const focal = this.netSnapshot?.players.find((pl) => pl.id === this.coopPlayerId)
+            ?? this.netSnapshot?.players[0];
+          if (focal) {
+            this.spawnFloatText(ev.label, focal.x, focal.y - 20, ev.accent);
+          }
+          break;
+        }
+        case 'combo_break':
+          this.audio.sfxComboBreak();
+          this.spawnFloatText('BREAK!', ev.x, ev.y - 18, PALETTE_HEX.crimson);
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.28);
           break;
         case 'summon':
           this.spawnBurst(ev.x, ev.y, 12, PALETTE_HEX.violet, 48);
@@ -1878,6 +1948,7 @@ export class EmberCryptEngine {
     this.keysHeld.clear();
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
+    this.virtualAimLock = false;
     if (this.isCoop) {
       this.flushCoopInput(false);
     }
@@ -1888,6 +1959,7 @@ export class EmberCryptEngine {
       this.keysHeld.clear();
       this.virtualMoveX = 0;
       this.virtualMoveY = 0;
+      this.virtualAimLock = false;
       if (this.isCoop) {
         this.flushCoopInput(false);
       }
@@ -2164,6 +2236,12 @@ export class EmberCryptEngine {
     this.coopEnemyDeathTimers.clear();
     this.activePowerUp = null;
     this.vampKillCounter = 0;
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.comboTierIndex = 0;
+    this.attackStep = 0;
+    this.attackStepTimer = 0;
+    this.burstRings = [];
     this.squashX = 1;
     this.squashY = 1;
 
@@ -2327,6 +2405,13 @@ export class EmberCryptEngine {
   public setVirtualMove(dx: number, dy: number): void {
     this.virtualMoveX = dx;
     this.virtualMoveY = dy;
+    if (this.isCoop) {
+      this.flushCoopInput(false);
+    }
+  }
+
+  public setVirtualAimLock(locked: boolean): void {
+    this.virtualAimLock = locked;
     if (this.isCoop) {
       this.flushCoopInput(false);
     }
@@ -3219,6 +3304,14 @@ export class EmberCryptEngine {
     return normalizeVector(dx, dy);
   }
 
+  private isAimLocked(): boolean {
+    return (
+      this.virtualAimLock ||
+      this.keysHeld.has('KeyC') ||
+      this.keysHeld.has('KeyL')
+    );
+  }
+
   private updatePlayer(dt: number): void {
     if (this.activePowerUp) {
       this.activePowerUp.remaining -= dt;
@@ -3239,6 +3332,12 @@ export class EmberCryptEngine {
     this.slashBuffer = Math.max(0, this.slashBuffer - dt);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.dashBuffer = Math.max(0, this.dashBuffer - dt);
+    if (this.attackStepTimer > 0) {
+      this.attackStepTimer = Math.max(0, this.attackStepTimer - dt);
+      if (this.attackStepTimer <= 0) {
+        this.attackStep = 0;
+      }
+    }
 
     // Tick delayed follow-up melee Twin Slash strikes
     for (let i = this.pendingSlashes.length - 1; i >= 0; i--) {
@@ -3261,6 +3360,7 @@ export class EmberCryptEngine {
     this.squashY += (1 - this.squashY) * Math.min(1, dt * 16);
 
     const input = this.getInputVector();
+    const aimLocked = this.isAimLocked();
     if (Math.abs(input.x) > 0.01 || Math.abs(input.y) > 0.01) {
       this.facingAngle = Math.atan2(input.y, input.x);
       if (Math.abs(input.x) >= Math.abs(input.y)) {
@@ -3327,7 +3427,7 @@ export class EmberCryptEngine {
           });
         }
       }
-    } else {
+    } else if (!aimLocked) {
       vx = input.x * derived.moveSpeed;
       vy = input.y * derived.moveSpeed;
     }
@@ -3354,6 +3454,16 @@ export class EmberCryptEngine {
   }
 
   private performAttack(derived: ReturnType<typeof computeDerivedCombat>): void {
+    const comboStep = stepAttackCombo(this.attackStep, this.attackStepTimer);
+    this.attackStep = comboStep.nextStep;
+    this.attackStepTimer = comboStep.nextTimer;
+    const isFinisher = comboStep.isFinisher;
+    const finisherSpec = FINISHER_SPECS[this.selectedClass];
+    const comboDmg = applyComboDamageBonus(derived.slashDamage, this.combo);
+    const finalDmg = isFinisher
+      ? Math.max(1, Math.round(comboDmg * finisherSpec.damageMult))
+      : comboDmg;
+
     if (derived.attackStyle === 'projectile') {
       const angles = resolveProjectileAngles(
         this.facingAngle,
@@ -3361,27 +3471,37 @@ export class EmberCryptEngine {
         derived.bonusProjectiles,
         derived.maxProjectiles
       );
+      const speedMult = isFinisher ? finisherSpec.speedMult : 1;
+      const knockMult = isFinisher ? finisherSpec.knockbackMult : 1;
+      const pierceBonus = isFinisher ? finisherSpec.bonusPierce : 0;
       for (const angle of angles) {
         const dx = Math.cos(angle);
         const dy = Math.sin(angle);
         this.projectiles.push({
           x: this.px + dx * 6,
           y: this.py + dy * 6,
-          vx: dx * derived.projectileSpeed,
-          vy: dy * derived.projectileSpeed,
+          vx: dx * derived.projectileSpeed * speedMult,
+          vy: dy * derived.projectileSpeed * speedMult,
           life: 1.5,
-          damage: derived.slashDamage,
+          damage: finalDmg,
           angle,
           owner: 'player',
           style: derived.projectileStyle,
-          pierce: derived.projectilePierce,
-          knockSpeed: derived.knockback,
+          pierce: derived.projectilePierce + pierceBonus,
+          knockSpeed: derived.knockback * knockMult,
           hitEnemyIds: new Set(),
           dist: 0,
           drop: 0,
           dropVy: 0,
           dropStartDist: derived.projectileDropStartDist,
           maxDist: derived.projectileMaxDist,
+          ...(isFinisher
+            ? {
+                finisher: true,
+                splashRadius: finisherSpec.splashRadius,
+                splashDamageRatio: finisherSpec.splashDamageRatio,
+              }
+            : {}),
         });
       }
       this.squashX = derived.projectileStyle === 'bolt' ? 1.18 : 1.1;
@@ -3389,7 +3509,16 @@ export class EmberCryptEngine {
       this.attackAnimDuration = derived.projectileStyle === 'bolt' ? 0.22 : 0.2;
       this.attackAnimTimer = this.attackAnimDuration;
       this.attackAnimHand = undefined;
-      if (derived.projectileStyle === 'bolt') {
+      if (isFinisher) {
+        this.audio.sfxFinisher(this.selectedClass);
+        this.spawnBurst(
+          this.px + Math.cos(this.facingAngle) * 7,
+          this.py + Math.sin(this.facingAngle) * 7,
+          10,
+          PALETTE_HEX.gold,
+          52
+        );
+      } else if (derived.projectileStyle === 'bolt') {
         this.audio.sfxCastBolt();
         this.spawnBurst(
           this.px + Math.cos(this.facingAngle) * 7,
@@ -3404,14 +3533,43 @@ export class EmberCryptEngine {
       return;
     }
 
-    this.executeMeleeStrike(derived, this.facingAngle, derived.slashColor, derived.slashDamage, 0);
+    const slashRadiusMult = isFinisher ? finisherSpec.radiusMult : 1;
+    const knockMult = isFinisher ? finisherSpec.knockbackMult : 1;
+    const slashColor = isFinisher ? finisherSpec.color : derived.slashColor;
+    const strikeDerived = isFinisher
+      ? {
+          ...derived,
+          slashRadius: Math.round(derived.slashRadius * slashRadiusMult),
+          knockback: Math.round(derived.knockback * knockMult),
+        }
+      : derived;
+
+    this.executeMeleeStrike(
+      strikeDerived,
+      this.facingAngle,
+      slashColor,
+      finalDmg,
+      0,
+      isFinisher
+    );
+
+    if (isFinisher && this.selectedClass === 'rogue') {
+      this.executeMeleeStrike(
+        strikeDerived,
+        this.facingAngle,
+        PALETTE_HEX.bone,
+        Math.max(1, Math.round(finalDmg * 0.72)),
+        1,
+        true
+      );
+    }
 
     const delayed = buildMeleeSlashSchedule(
       this.selectedClass,
       derived.twinSlashLevel,
-      derived.slashColor,
+      slashColor,
       PALETTE_HEX.gold,
-      derived.slashDamage
+      finalDmg
     );
     for (const strike of delayed) {
       this.pendingSlashes.push(strike);
@@ -3423,9 +3581,11 @@ export class EmberCryptEngine {
     baseAngle: number,
     slashColor: string,
     damage: number,
-    handIndex?: number
+    handIndex?: number,
+    isFinisher = false
   ): void {
-    this.audio.sfxSwing();
+    if (isFinisher) this.audio.sfxFinisher(this.selectedClass);
+    else this.audio.sfxSwing();
     this.squashX = derived.dualArc ? 1.12 : 1.15;
     this.squashY = derived.dualArc ? 0.9 : 0.88;
     this.attackAnimDuration = derived.dualArc ? 0.14 : 0.26;
@@ -3437,9 +3597,9 @@ export class EmberCryptEngine {
       handIndex !== undefined
         ? allStrikes.filter((s) => s.handIndex === handIndex)
         : allStrikes;
-    const arcDuration = derived.dualArc ? 0.11 : 0.15;
+    const arcDuration = isFinisher ? 0.2 : derived.dualArc ? 0.11 : 0.15;
     let hitSomething = false;
-    let heavyKill = false;
+    let heavyKill = isFinisher;
 
     for (const spec of strikes) {
       const strikeSlashId = this.nextId++;
@@ -3453,6 +3613,7 @@ export class EmberCryptEngine {
         duration: arcDuration,
         color: slashColor,
         sweep: spec.sweep,
+        finisher: isFinisher,
       });
 
       // Check destructible props
@@ -3523,8 +3684,8 @@ export class EmberCryptEngine {
             hit.damage,
             Math.cos(spec.angle) * kb,
             Math.sin(spec.angle) * kb,
-            hit.isCrit ? PALETTE_HEX.gold : slashColor,
-            hit.isCrit
+            hit.isCrit || isFinisher ? PALETTE_HEX.gold : slashColor,
+            hit.isCrit || isFinisher
           );
           if (killed || hit.isCrit) heavyKill = true;
 
@@ -3611,18 +3772,51 @@ export class EmberCryptEngine {
     }
   }
 
+  private incrementCombo(amount = 1): void {
+    if (amount <= 0) return;
+    this.combo += amount;
+    if (this.combo > this.maxCombo) {
+      this.maxCombo = this.combo;
+    }
+    const nextIdx = getComboTierIndex(this.combo);
+    if (nextIdx > this.comboTierIndex) {
+      this.comboTierIndex = nextIdx;
+      const tier = COMBO_TIERS[nextIdx];
+      this.audio.sfxComboTier(nextIdx);
+      this.spawnFloatText(tier.label, this.px, this.py - 20, tier.accent);
+    }
+  }
+
+  private resetCombo(): void {
+    const broken = this.combo;
+    this.combo = 0;
+    this.comboTierIndex = 0;
+    if (broken >= COMBO_BREAK_CUE_MIN) {
+      this.audio.sfxComboBreak();
+      this.spawnFloatText('BREAK!', this.px, this.py - 20, PALETTE_HEX.crimson);
+    }
+  }
+
   private damageEnemy(
     e: EnemyEntity,
     amount: number,
     kx: number,
     ky: number,
     textColor: string,
-    isCrit = false
+    isCrit = false,
+    fromPlayerDirect = true
   ): boolean {
+    const wasAlive = e.hp > 0 && e.dyingTimer <= 0;
     e.hp -= amount;
     e.flashTimer = isCrit ? 0.12 : 0.08;
     e.knockX += kx;
     e.knockY += ky;
+
+    if (wasAlive && fromPlayerDirect) {
+      this.incrementCombo(e.hp <= 0 ? 2 : 1);
+    } else if (wasAlive && e.hp <= 0) {
+      this.incrementCombo(1);
+    }
 
     this.spawnFloatText(
       isCrit ? `${amount}!` : `${amount}`,
@@ -3679,7 +3873,7 @@ export class EmberCryptEngine {
 
   private onEnemyKilled(e: EnemyEntity): void {
     this.stats.kills += 1;
-    this.stats.score += e.score;
+    this.stats.score += applyComboScoreBonus(e.score, this.combo);
     if (this.stats.score > this.highScore) {
       this.highScore = this.stats.score;
       this.persistRecords();
@@ -3815,6 +4009,7 @@ export class EmberCryptEngine {
     this.knockX = dir.x * 135;
     this.knockY = dir.y * 135;
 
+    this.resetCombo();
     this.audio.sfxHurt();
     this.spawnBurst(this.px, this.py, 12, PALETTE_HEX.crimson, 65);
     this.spawnFloatText(`-${amount}`, this.px, this.py - 10, PALETTE_HEX.crimson);
@@ -3935,7 +4130,7 @@ export class EmberCryptEngine {
       for (const pool of this.lava) {
         if (isPointInLavaPool(e.x, e.y, pool)) {
           e.lavaBurnTimer = 0.45;
-          this.damageEnemy(e, burnDamage, 0, 0, PALETTE_HEX.ember);
+          this.damageEnemy(e, burnDamage, 0, 0, PALETTE_HEX.ember, false, false);
           break;
         }
       }
@@ -3956,7 +4151,7 @@ export class EmberCryptEngine {
         for (const e of this.enemies) {
           if (e.dyingTimer > 0) continue;
           if (Math.hypot(e.x - f.x, e.y - f.y) < e.radius + 9) {
-            this.damageEnemy(e, f.damage, 0, 0, PALETTE_HEX.ember);
+            this.damageEnemy(e, f.damage, 0, 0, PALETTE_HEX.ember, false, false);
           }
         }
       }
@@ -4002,7 +4197,7 @@ export class EmberCryptEngine {
         }
         if (e.burnTickTimer <= 0) {
           e.burnTickTimer = ENEMY_BURN_TICK_INTERVAL;
-          const killed = this.damageEnemy(e, e.burnTickDamage, 0, 0, PALETTE_HEX.ember);
+          const killed = this.damageEnemy(e, e.burnTickDamage, 0, 0, PALETTE_HEX.ember, false, false);
           if (killed) continue;
         }
         if (e.burnTimer <= 0) e.burnTickDamage = 0;
@@ -4532,24 +4727,53 @@ export class EmberCryptEngine {
               hit.damage,
               (pr.vx / len) * kb,
               (pr.vy / len) * kb,
-              hit.isCrit
+              hit.isCrit || pr.finisher
                 ? PALETTE_HEX.gold
                 : derived.activePowerUp
                   ? derived.slashColor
                   : pr.style === 'bolt'
                     ? PALETTE_HEX.cyan
                     : PALETTE_HEX.gold,
-              hit.isCrit
+              hit.isCrit || Boolean(pr.finisher)
             );
+            if (pr.finisher && pr.splashRadius && pr.splashRadius > 0) {
+              this.burstRings.push({
+                x: pr.x,
+                y: pr.y,
+                maxRadius: pr.splashRadius,
+                timer: 0.24,
+                duration: 0.24,
+              });
+              this.spawnBurst(pr.x, pr.y, 14, PALETTE_HEX.gold, 68, 2);
+              this.spawnBurst(pr.x, pr.y, 10, PALETTE_HEX.cyan, 56, 1);
+              const splashDmg = Math.max(
+                1,
+                Math.round(hit.damage * (pr.splashDamageRatio ?? 0.6))
+              );
+              for (const other of this.enemies) {
+                if (other.id === e.id || other.dyingTimer > 0) continue;
+                if (Math.hypot(other.x - pr.x, other.y - pr.y) <= pr.splashRadius + other.radius) {
+                  const dir = normalizeVector(other.x - pr.x, other.y - pr.y);
+                  this.damageEnemy(
+                    other,
+                    splashDmg,
+                    dir.x * 55,
+                    dir.y * 55,
+                    PALETTE_HEX.gold,
+                    false
+                  );
+                }
+              }
+            }
             if (derived.lightningLevel > 0) {
               this.triggerChainLightning(e, derived.lightningDamage);
             }
             this.shakeTrauma = Math.min(
               1,
               this.shakeTrauma +
-                (hit.isCrit ? 0.28 : killed ? 0.28 : pr.style === 'bolt' ? 0.16 : 0.08)
+                (hit.isCrit || pr.finisher ? 0.28 : killed ? 0.28 : pr.style === 'bolt' ? 0.16 : 0.08)
             );
-            if (hit.isCrit) {
+            if (hit.isCrit || pr.finisher) {
               this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
             }
             if (pr.style === 'bolt') {
@@ -4642,7 +4866,7 @@ export class EmberCryptEngine {
           this.audio.sfxCoin();
           this.spawnBurst(pk.x, pk.y, 4, PALETTE_HEX.gold, 34);
         } else if (pk.kind === 'xp') {
-          const res = addXp(this.stats, pk.value);
+          const res = addXp(this.stats, applyComboXpBonus(pk.value, this.combo));
           this.stats = res.next;
           this.audio.sfxXp();
           if (res.leveledUp) {
@@ -4699,6 +4923,10 @@ export class EmberCryptEngine {
     for (let i = this.slashes.length - 1; i >= 0; i--) {
       this.slashes[i].timer -= dt;
       if (this.slashes[i].timer <= 0) this.slashes.splice(i, 1);
+    }
+    for (let i = this.burstRings.length - 1; i >= 0; i--) {
+      this.burstRings[i].timer -= dt;
+      if (this.burstRings[i].timer <= 0) this.burstRings.splice(i, 1);
     }
     for (let i = this.afterimages.length - 1; i >= 0; i--) {
       this.afterimages[i].life -= dt;
@@ -5055,8 +5283,9 @@ export class EmberCryptEngine {
 
     // 12. Projectiles (arrows, arcane bolts, fireballs, soul orbs)
     for (const pr of this.projectiles) {
-      this.drawProjectile(ctx, pr.style, pr.x, pr.y, pr.angle, pr.drop ?? 0);
+      this.drawProjectile(ctx, pr.style, pr.x, pr.y, pr.angle, pr.drop ?? 0, Boolean(pr.finisher));
     }
+    this.drawBurstRings(ctx);
 
     // 13. Particles
     for (const p of this.particles) {
@@ -5401,12 +5630,17 @@ export class EmberCryptEngine {
     x: number,
     y: number,
     angle: number,
-    drop = 0
+    drop = 0,
+    finisher = false
   ): void {
     const rx = Math.round(x);
     const ry = Math.round(y);
+    if (finisher) {
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.34)';
+      ctx.fillRect(rx - 6, ry - 6 + Math.round(drop), 12, 12);
+    }
     if (style === 'bolt') {
-      ctx.fillStyle = 'rgba(56, 182, 214, 0.28)';
+      ctx.fillStyle = finisher ? 'rgba(247, 207, 79, 0.36)' : 'rgba(56, 182, 214, 0.28)';
       ctx.fillRect(rx - 5, ry - 5, 10, 10);
       ctx.fillStyle = 'rgba(244, 238, 220, 0.25)';
       ctx.fillRect(rx - 3, ry - 3, 6, 6);
@@ -5428,8 +5662,86 @@ export class EmberCryptEngine {
       ctx.translate(rx, Math.round(y + drop));
       ctx.rotate(angle);
       ctx.drawImage(this.sprites.arrow, -4, -3);
+      if (finisher) {
+        ctx.fillStyle = PALETTE_HEX.gold;
+        ctx.fillRect(2, -1, 3, 2);
+      }
       ctx.restore();
     }
+  }
+
+  private drawBurstRings(ctx: CanvasRenderingContext2D): void {
+    for (const ring of this.burstRings) {
+      const progress = 1 - Math.max(0, ring.timer / ring.duration);
+      const r = 4 + (ring.maxRadius - 4) * progress;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - progress);
+      ctx.strokeStyle = PALETTE_HEX.gold;
+      ctx.lineWidth = Math.max(1, 3 - progress * 2);
+      ctx.beginPath();
+      ctx.arc(Math.round(ring.x), Math.round(ring.y), r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = PALETTE_HEX.cyan;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(Math.round(ring.x), Math.round(ring.y), Math.max(1, r - 3), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawFinisherPrimedGlint(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    const blink = Math.floor(this.elapsedTime * 14) % 2 === 0;
+    const cx = Math.round(x);
+    const cy = Math.round(y - 13);
+    ctx.save();
+    ctx.fillStyle = blink ? PALETTE_HEX.gold : PALETTE_HEX.bone;
+    ctx.fillRect(cx - 2, cy, 5, 1);
+    ctx.fillRect(cx, cy - 2, 1, 5);
+    ctx.restore();
+  }
+
+  private drawAimLockChevron(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    color: string
+  ): void {
+    const cx = x;
+    const cy = y + 4;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const px = -sin;
+    const py = cos;
+    // Place chevron slightly outside the hero's foot shadow along the locked aim angle
+    const tipX = Math.round(cx + cos * 11);
+    const tipY = Math.round(cy + sin * 7);
+    const w1x = Math.round(cx + cos * 8 + px * 2.5);
+    const w1y = Math.round(cy + sin * 5 + py * 2.5);
+    const w2x = Math.round(cx + cos * 8 - px * 2.5);
+    const w2y = Math.round(cy + sin * 5 - py * 2.5);
+    const mid1x = Math.round((tipX + w1x) * 0.5);
+    const mid1y = Math.round((tipY + w1y) * 0.5);
+    const mid2x = Math.round((tipX + w2x) * 0.5);
+    const mid2y = Math.round((tipY + w2y) * 0.5);
+
+    ctx.save();
+    // Subtle dark backing for crisp contrast over lava/bright floor tiles
+    ctx.fillStyle = 'rgba(13, 8, 20, 0.85)';
+    ctx.fillRect(tipX - 1, tipY, 3, 2);
+    ctx.fillRect(mid1x, mid1y + 1, 1, 1);
+    ctx.fillRect(mid2x, mid2y + 1, 1, 1);
+    ctx.fillRect(w1x, w1y + 1, 1, 1);
+    ctx.fillRect(w2x, w2y + 1, 1, 1);
+
+    ctx.fillStyle = color;
+    ctx.fillRect(tipX, tipY, 1, 1);
+    ctx.fillRect(mid1x, mid1y, 1, 1);
+    ctx.fillRect(mid2x, mid2y, 1, 1);
+    ctx.fillRect(w1x, w1y, 1, 1);
+    ctx.fillRect(w2x, w2y, 1, 1);
+    ctx.restore();
   }
 
   private getHeroDashSprite(
@@ -5568,9 +5880,14 @@ export class EmberCryptEngine {
       3
     );
 
+    if (this.mode === 'playing' && !this.defeatActive && this.heroDeathTimer <= 0 && this.isAimLocked()) {
+      this.drawAimLockChevron(ctx, this.px, this.py, this.facingAngle, PALETTE_HEX.gold);
+    }
+
     const moving =
       this.mode === 'playing' &&
       this.heroDeathTimer <= 0 &&
+      !this.isAimLocked() &&
       (Math.abs(this.getInputVector().x) > 0.05 || Math.abs(this.getInputVector().y) > 0.05);
 
     const heroSet = getHeroSpritesForClassAndSlot(this.selectedClass, 0);
@@ -5622,6 +5939,9 @@ export class EmberCryptEngine {
       dh
     );
     ctx.globalAlpha = 1;
+    if (this.mode === 'playing' && !this.defeatActive && this.attackStepTimer > 0 && this.attackStep === 2) {
+      this.drawFinisherPrimedGlint(ctx, this.px, this.py);
+    }
   }
 
   private drawPowerUpAura(
@@ -5859,28 +6179,46 @@ export class EmberCryptEngine {
 
   private drawSlashArc(ctx: CanvasRenderingContext2D, sl: SlashArcEffect): void {
     const progress = 1 - sl.timer / sl.duration;
-    const sweep = sl.sweep ?? Math.PI * 0.88;
+    const sweep = sl.sweep ?? (sl.finisher ? Math.PI * 1.12 : Math.PI * 0.88);
     const isMini = sweep < Math.PI * 0.7;
     const startA = sl.angle - sweep * 0.5;
     const endA = sl.angle + sweep * 0.5;
 
     ctx.save();
-    ctx.globalAlpha = Math.max(0, 1 - progress * 0.9);
+    ctx.globalAlpha = Math.max(0, 1 - progress * (sl.finisher ? 0.78 : 0.9));
     // Outer ember/accent glow stroke
-    ctx.strokeStyle = sl.color === PALETTE_HEX.bone
-      ? (isMini ? PALETTE_HEX.cyan : PALETTE_HEX.ember)
-      : sl.color;
-    ctx.lineWidth = isMini ? Math.max(1.5, 4 - progress * 2.5) : Math.max(2, 6 - progress * 4);
+    ctx.strokeStyle = sl.finisher
+      ? PALETTE_HEX.ember
+      : sl.color === PALETTE_HEX.bone
+        ? (isMini ? PALETTE_HEX.cyan : PALETTE_HEX.ember)
+        : sl.color;
+    ctx.lineWidth = sl.finisher
+      ? Math.max(3, 8.5 - progress * 5)
+      : isMini
+        ? Math.max(1.5, 4 - progress * 2.5)
+        : Math.max(2, 6 - progress * 4);
     ctx.beginPath();
     ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 2, startA, endA);
     ctx.stroke();
 
     // Inner razor blade arc
-    ctx.strokeStyle = sl.color;
-    ctx.lineWidth = isMini ? Math.max(1, 2.5 - progress * 1.8) : Math.max(1, 4 - progress * 3);
+    ctx.strokeStyle = sl.finisher ? PALETTE_HEX.gold : sl.color;
+    ctx.lineWidth = sl.finisher
+      ? Math.max(1.5, 5 - progress * 3.2)
+      : isMini
+        ? Math.max(1, 2.5 - progress * 1.8)
+        : Math.max(1, 4 - progress * 3);
     ctx.beginPath();
     ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 1, startA + 0.05, endA - 0.05);
     ctx.stroke();
+
+    if (sl.finisher) {
+      ctx.strokeStyle = PALETTE_HEX.bone;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius, startA + 0.12, endA - 0.12);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -5925,14 +6263,17 @@ export class EmberCryptEngine {
       return;
     }
     const input = this.getInputVector();
+    const aimLock = this.isAimLocked();
     const changed =
       Math.abs(input.x - this.lastSentInputDx) > 0.01 ||
-      Math.abs(input.y - this.lastSentInputDy) > 0.01;
+      Math.abs(input.y - this.lastSentInputDy) > 0.01 ||
+      aimLock !== this.lastSentAimLock;
     if (!force && !changed && !this.netSlashQueued && !this.netDashQueued) {
       return;
     }
     this.lastSentInputDx = input.x;
     this.lastSentInputDy = input.y;
+    this.lastSentAimLock = aimLock;
     this.netSendTimer = 0.05;
     this.sendWs({
       type: 'input',
@@ -5940,6 +6281,7 @@ export class EmberCryptEngine {
       dy: input.y,
       slash: this.netSlashQueued,
       dash: this.netDashQueued,
+      aimLock,
     });
     this.netSlashQueued = false;
     this.netDashQueued = false;
@@ -6075,7 +6417,7 @@ export class EmberCryptEngine {
 
     for (const [pid, dev] of this.localPlayerDevices.entries()) {
       const frame = this.localInput.sampleDevice(dev);
-      room.setPlayerInput(pid, frame.dx, frame.dy, frame.slash, frame.dash);
+      room.setPlayerInput(pid, frame.dx, frame.dy, frame.slash, frame.dash, frame.aimLock);
     }
     this.localInput.endFrame();
 
@@ -6648,6 +6990,10 @@ export class EmberCryptEngine {
             p.downed ? 14 : 10,
             3
           );
+          if (!p.downed && p.aimLock) {
+            const slotColor = PLAYER_SLOT_COLORS[p.slot % PLAYER_SLOT_COLORS.length];
+            this.drawAimLockChevron(ctx, interp.x, interp.y, p.facingAngle, slotColor);
+          }
 
           if (p.downed) {
             ctx.globalAlpha = Math.floor(this.elapsedTime * 5) % 2 === 0 ? 0.55 : 0.85;
@@ -6663,6 +7009,9 @@ export class EmberCryptEngine {
             Math.round(interp.y + 5 - variant.height + pad + downedBob)
           );
           ctx.globalAlpha = 1;
+          if (!p.downed && p.attackStep === 2) {
+            this.drawFinisherPrimedGlint(ctx, interp.x, interp.y);
+          }
 
           // Distinct colored player tag above each hero
           const tagColor = PLAYER_SLOT_COLORS[p.slot % PLAYER_SLOT_COLORS.length];
@@ -6702,9 +7051,11 @@ export class EmberCryptEngine {
         interp ? interp.x : pr.x,
         interp ? interp.y : pr.y,
         pr.angle,
-        pr.drop ?? 0
+        pr.drop ?? 0,
+        Boolean(pr.finisher)
       );
     }
+    this.drawBurstRings(ctx);
 
     // Particles & embers & floating numbers
     for (const p of this.particles) {
@@ -6774,6 +7125,8 @@ export class EmberCryptEngine {
         snap.teamCoins,
         snap.teamKills,
         snap.teamScore,
+        snap.teamCombo ?? 0,
+        snap.teamMaxCombo ?? 0,
         boss ? boss.hp : 0,
         boss ? boss.maxHp : 0,
         bossDef.id,
@@ -6799,6 +7152,7 @@ export class EmberCryptEngine {
         return;
       }
       this.lastCoopHudSig = sig;
+      const coopTier = getComboTier(snap.teamCombo ?? 0);
       this.onHudUpdate({
         mode: this.mode,
         hp: self ? self.hp : 0,
@@ -6813,6 +7167,14 @@ export class EmberCryptEngine {
         score: snap.teamScore,
         highScore: Math.max(this.highScore, snap.teamScore),
         bestWave: Math.max(this.bestWave, snap.wave),
+        combo: snap.teamCombo ?? 0,
+        maxCombo: snap.teamMaxCombo ?? 0,
+        comboTier: coopTier.id,
+        comboLabel: coopTier.label,
+        comboAccent: coopTier.accent,
+        comboScoreMult: coopTier.scoreMult,
+        comboXpMult: coopTier.xpMult,
+        comboDamageMult: coopTier.damageMult,
         highScores: this.highScores,
         lastInitials: this.lastInitials,
         lastRunId: this.lastRunSnapshot?.runId ?? null,
@@ -6882,6 +7244,7 @@ export class EmberCryptEngine {
         ? 1
         : Math.max(0, Math.min(1, 1 - this.dashCooldown / derived.dashCooldown));
 
+    const soloTier = getComboTier(this.combo);
     this.onHudUpdate({
       mode: this.mode,
       hp: this.stats.hp,
@@ -6896,6 +7259,14 @@ export class EmberCryptEngine {
       score: this.stats.score,
       highScore: this.highScore,
       bestWave: this.bestWave,
+      combo: this.combo,
+      maxCombo: this.maxCombo,
+      comboTier: soloTier.id,
+      comboLabel: soloTier.label,
+      comboAccent: soloTier.accent,
+      comboScoreMult: soloTier.scoreMult,
+      comboXpMult: soloTier.xpMult,
+      comboDamageMult: soloTier.damageMult,
       highScores: this.highScores,
       lastInitials: this.lastInitials,
       lastRunId: this.lastRunSnapshot?.runId ?? null,

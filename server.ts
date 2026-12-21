@@ -175,7 +175,14 @@ async function startServer() {
       if (msg.type === 'input') {
         const dx = typeof msg.dx === 'number' && Number.isFinite(msg.dx) ? msg.dx : 0;
         const dy = typeof msg.dy === 'number' && Number.isFinite(msg.dy) ? msg.dy : 0;
-        room.setPlayerInput(conn.id, dx, dy, Boolean(msg.slash), Boolean(msg.dash));
+        room.setPlayerInput(
+          conn.id,
+          dx,
+          dy,
+          Boolean(msg.slash),
+          Boolean(msg.dash),
+          Boolean(msg.aimLock)
+        );
       } else if (msg.type === 'restart') {
         if (!room.isHost(conn.id)) return;
         room.restartRun();

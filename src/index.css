@@ -183,8 +183,90 @@
   animation: gameover-fade-up 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes combo-pop {
+  0% {
+    opacity: 0.7;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes combo-hit {
+  0% {
+    transform: scale(1.32) translateY(-2px);
+  }
+  55% {
+    transform: scale(0.95);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes combo-tier {
+  0% {
+    opacity: 0.85;
+    transform: scale(1.18);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes combo-break {
+  0% {
+    opacity: 1;
+    transform: translateX(0) scale(1.12);
+  }
+  18% {
+    transform: translateX(-4px) scale(1.06);
+  }
+  36% {
+    transform: translateX(4px) scale(1.02);
+  }
+  54% {
+    transform: translateX(-2px) scale(1);
+  }
+  72% {
+    opacity: 0.9;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.92);
+  }
+}
+
+.animate-combo-pop {
+  animation: combo-pop 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-combo-hit {
+  animation: combo-hit 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-combo-tier {
+  animation: combo-tier 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-combo-break {
+  animation: combo-break 750ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-pixel-blink,
+  .animate-combo-pop,
+  .animate-combo-hit,
+  .animate-combo-tier,
+  .animate-combo-break,
   .gameover-stagger-1,
   .gameover-stagger-2,
   .gameover-stagger-3,

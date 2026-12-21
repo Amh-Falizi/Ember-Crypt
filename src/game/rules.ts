@@ -2599,3 +2599,127 @@ export function saveRecords(records: PersistedRecords): void {
     // Ignore storage quota or sandbox errors
   }
 }
+
+// ============================================================
+// COMBO SYSTEM & 3-HIT CLASS FINISHERS
+// ============================================================
+
+export type ComboTierId = 'none' | 'warm' | 'blazing' | 'inferno' | 'legend';
+
+export interface ComboTierDef {
+  id: ComboTierId;
+  minCombo: number;
+  label: string;
+  accent: string;
+  scoreMult: number;
+  xpMult: number;
+  damageMult: number;
+}
+
+export const COMBO_TIERS: readonly ComboTierDef[] = [
+  { id: 'none', minCombo: 0, label: '', accent: '#f4eedc', scoreMult: 1.0, xpMult: 1.0, damageMult: 1.0 },
+  { id: 'warm', minCombo: 5, label: 'WARM', accent: '#e86a24', scoreMult: 1.2, xpMult: 1.1, damageMult: 1.05 },
+  { id: 'blazing', minCombo: 15, label: 'BLAZING', accent: '#f7cf4f', scoreMult: 1.5, xpMult: 1.25, damageMult: 1.1 },
+  { id: 'inferno', minCombo: 30, label: 'INFERNO', accent: '#ff4d6d', scoreMult: 2.0, xpMult: 1.4, damageMult: 1.15 },
+  { id: 'legend', minCombo: 50, label: 'LEGEND', accent: '#38b6d6', scoreMult: 2.5, xpMult: 1.6, damageMult: 1.2 },
+];
+
+export const COMBO_BREAK_CUE_MIN = 3;
+export const ATTACK_COMBO_WINDOW = 1.0;
+
+export function getComboTierIndex(combo: number): number {
+  const c = Math.max(0, Math.floor(combo));
+  for (let i = COMBO_TIERS.length - 1; i >= 0; i--) {
+    if (c >= COMBO_TIERS[i].minCombo) return i;
+  }
+  return 0;
+}
+
+export function getComboTier(combo: number): ComboTierDef {
+  return COMBO_TIERS[getComboTierIndex(combo)];
+}
+
+export function applyComboDamageBonus(baseDamage: number, combo: number): number {
+  const mult = getComboTier(combo).damageMult;
+  return Math.max(1, Math.round(baseDamage * mult));
+}
+
+export function applyComboScoreBonus(baseScore: number, combo: number): number {
+  const mult = getComboTier(combo).scoreMult;
+  return Math.max(0, Math.round(baseScore * mult));
+}
+
+export function applyComboXpBonus(baseXp: number, combo: number): number {
+  const mult = getComboTier(combo).xpMult;
+  return Math.max(1, Math.round(baseXp * mult));
+}
+
+export interface ClassFinisherSpec {
+  damageMult: number;
+  knockbackMult: number;
+  radiusMult: number;
+  speedMult: number;
+  bonusPierce: number;
+  splashRadius: number;
+  splashDamageRatio: number;
+  color: string;
+}
+
+export const FINISHER_SPECS: Record<ClassId, ClassFinisherSpec> = {
+  knight: {
+    damageMult: 1.45,
+    knockbackMult: 1.45,
+    radiusMult: 1.3,
+    speedMult: 1.0,
+    bonusPierce: 0,
+    splashRadius: 0,
+    splashDamageRatio: 0,
+    color: '#f7cf4f',
+  },
+  rogue: {
+    damageMult: 1.4,
+    knockbackMult: 1.2,
+    radiusMult: 1.12,
+    speedMult: 1.0,
+    bonusPierce: 0,
+    splashRadius: 0,
+    splashDamageRatio: 0,
+    color: '#f7cf4f',
+  },
+  archer: {
+    damageMult: 1.45,
+    knockbackMult: 1.35,
+    radiusMult: 1.0,
+    speedMult: 1.25,
+    bonusPierce: 1,
+    splashRadius: 0,
+    splashDamageRatio: 0,
+    color: '#f7cf4f',
+  },
+  mage: {
+    damageMult: 1.35,
+    knockbackMult: 1.25,
+    radiusMult: 1.0,
+    speedMult: 1.08,
+    bonusPierce: 0,
+    splashRadius: 26,
+    splashDamageRatio: 0.6,
+    color: '#f7cf4f',
+  },
+};
+
+export function stepAttackCombo(
+  currentStep: number,
+  currentTimer: number
+): { isFinisher: boolean; executedStep: number; nextStep: number; nextTimer: number } {
+  const activeStep = currentTimer > 0 ? Math.max(0, Math.min(2, currentStep)) : 0;
+  const isFinisher = activeStep === 2;
+  const nextStep = isFinisher ? 0 : activeStep + 1;
+  return {
+    isFinisher,
+    executedStep: activeStep,
+    nextStep,
+    nextTimer: isFinisher ? 0 : ATTACK_COMBO_WINDOW,
+  };
+}
+

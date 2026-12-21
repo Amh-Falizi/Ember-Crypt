@@ -825,6 +825,220 @@ test('localInput defaults use Arrows+A/S for P1 and Numpad+K/L for P2 with confl
   assert.equal(formatPadButton(9), 'START');
 });
 
+test('CoopRoom shares teamCombo across players, emits tier/break cues, and resets on damage', () => {
+  const room = new CoopRoom('COMBO');
+  const p1 = room.addPlayer('p1', 'Hero1', 'knight')!;
+  const p2 = room.addPlayer('p2', 'Hero2', 'archer')!;
+  room.drainEvents();
 
+  const roomAny = room as unknown as {
+    damageEnemy: (
+      e: {
+        hp: number;
+        maxHp: number;
+        dyingTimer: number;
+        flashTimer: number;
+        knockX: number;
+        knockY: number;
+        x: number;
+        y: number;
+        kind: string;
+        bossMidDropDone?: boolean;
+      },
+      amount: number,
+      kx: number,
+      ky: number,
+      attacker?: typeof p1
+    ) => boolean;
+    damagePlayer: (p: typeof p1, amount: number, fromX: number, fromY: number) => void;
+    enemies: Array<{
+      id: number;
+      hp: number;
+      maxHp: number;
+      dyingTimer: number;
+      flashTimer: number;
+      knockX: number;
+      knockY: number;
+      x: number;
+      y: number;
+      kind: string;
+      xp?: number;
+      coins?: number;
+      score?: number;
+    }>;
+  };
 
+  // Step until wave 1 spawns durable enemies
+  for (let i = 0; i < 120 && roomAny.enemies.length < 2; i++) {
+    room.step(1 / 30);
+  }
+  const target = roomAny.enemies[0];
+  assert.ok(target);
+  target.hp = 500;
+  target.maxHp = 500;
+  target.dyingTimer = 0;
 
+  // Alternate hits between p1 and p2 -> shared teamCombo reaches 5 (WARM tier)
+  room.drainEvents();
+  roomAny.damageEnemy(target, 5, 0, 0, p1);
+  roomAny.damageEnemy(target, 5, 0, 0, p2);
+  roomAny.damageEnemy(target, 5, 0, 0, p1);
+  roomAny.damageEnemy(target, 5, 0, 0, p2);
+  roomAny.damageEnemy(target, 5, 0, 0, p1);
+
+  let snap = room.getSnapshot();
+  assert.equal(snap.teamCombo, 5);
+  assert.equal(snap.teamMaxCombo, 5);
+  const tierEv = room.drainEvents().find((e) => e.type === 'combo_tier');
+  assert.ok(tierEv);
+  assert.equal(tierEv.type === 'combo_tier' ? tierEv.label : '', 'WARM');
+
+  // Killing blow adds +2 (1 hit + 1 kill bonus)
+  target.hp = 1;
+  roomAny.damageEnemy(target, 10, 0, 0, p2);
+  snap = room.getSnapshot();
+  assert.equal(snap.teamCombo, 7);
+  assert.equal(snap.teamMaxCombo, 7);
+
+  // Passive damage (no attacker) on a hit does NOT add combo
+  const target2 = roomAny.enemies.find((e) => e.id !== target.id && e.dyingTimer <= 0);
+  if (target2) {
+    target2.hp = 100;
+    target2.maxHp = 100;
+    roomAny.damageEnemy(target2, 5, 0, 0, undefined);
+    assert.equal(room.getSnapshot().teamCombo, 7);
+  }
+
+  // Any player taking damage resets shared teamCombo and emits combo_break
+  room.drainEvents();
+  p2.invulnTimer = 0;
+  roomAny.damagePlayer(p2, 1, p2.x + 10, p2.y);
+  snap = room.getSnapshot();
+  assert.equal(snap.teamCombo, 0);
+  assert.equal(snap.teamMaxCombo, 7);
+  const breakEv = room.drainEvents().find((e) => e.type === 'combo_break');
+  assert.ok(breakEv);
+  assert.equal(breakEv.type === 'combo_break' ? breakEv.broken : 0, 7);
+});
+
+test('CoopRoom tracks per-player attackStep independently for 3-hit finishers', () => {
+  const room = new CoopRoom('FIN');
+  room.addPlayer('k1', 'Knight', 'knight');
+  room.addPlayer('a1', 'Archer', 'archer');
+  room.drainEvents();
+
+  const waitAndAttack = (id: string) => {
+    const collected: Array<{ type: string; playerId?: string; finisher?: boolean }> = [];
+    for (let i = 0; i < 30; i++) {
+      room.setPlayerInput(id, 1, 0, true, false);
+      room.step(1 / 30);
+      const evs = room.drainEvents();
+      for (const ev of evs) {
+        if ((ev.type === 'slash' || ev.type === 'shoot') && ev.playerId === id) {
+          collected.push(ev);
+        }
+      }
+      if (collected.length > 0) {
+        room.setPlayerInput(id, 1, 0, false, false);
+        break;
+      }
+    }
+    return collected[0];
+  };
+
+  // Knight executes 2 hits -> attackStep should be primed at 2 without affecting Archer
+  const kHit1 = waitAndAttack('k1');
+  const kHit2 = waitAndAttack('k1');
+  assert.equal(kHit1?.type, 'slash');
+  assert.equal(kHit2?.type, 'slash');
+  assert.equal(kHit1?.finisher ?? false, false);
+  assert.equal(kHit2?.finisher ?? false, false);
+
+  const primedSnap = room.getSnapshot();
+  assert.equal(primedSnap.players.find((p) => p.id === 'k1')?.attackStep, 2);
+  assert.equal(primedSnap.players.find((p) => p.id === 'a1')?.attackStep ?? 0, 0);
+
+  // Archer's first shot is NOT a finisher (independent rhythm)
+  const aHit1 = waitAndAttack('a1');
+  assert.equal(aHit1?.type, 'shoot');
+  assert.equal(aHit1?.finisher ?? false, false);
+
+  // Knight's 3rd strike IS a finisher
+  const kHit3 = waitAndAttack('k1');
+  assert.equal(kHit3?.type, 'slash');
+  assert.equal(kHit3?.finisher, true);
+});
+
+test('localInput defaults assign Aim-Lock to D (P1), J (P2), and LB/L1 (gamepad) with conflict detection', () => {
+  const defaults = createDefaultLocalControlSettings();
+  assert.equal(defaults.kb1.aim, 'KeyD');
+  assert.equal(defaults.kb2.aim, 'KeyJ');
+  assert.equal(defaults.pad.pad0.aim, 4);
+  assert.equal(formatPadButton(defaults.pad.pad0.aim), 'LB / L1');
+  assert.equal(findKeyboardConflicts(defaults).length, 0);
+
+  const clashing = createDefaultLocalControlSettings();
+  clashing.kb2.aim = 'KeyD';
+  const conflicts = findKeyboardConflicts(clashing);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].action, 'aim');
+});
+
+test('CoopRoom Aim button plants feet so directional input rotates facing in place without walking', () => {
+  const room = new CoopRoom('AIM');
+  room.addPlayer('a1', 'Archer', 'archer');
+  room.drainEvents();
+
+  // Face right first
+  room.setPlayerInput('a1', 1, 0, false, false, false);
+  room.step(1 / 30);
+  const startSnap = room.getSnapshot().players[0];
+  assert.equal(startSnap.facing, 'right');
+  assert.ok(Math.abs(startSnap.facingAngle) < 0.05);
+  assert.equal(startSnap.aimLock ?? false, false);
+
+  // Hold Aim while pressing left -> stays in place (x unchanged), rotates aim left, moving is false
+  const startX = startSnap.x;
+  const startY = startSnap.y;
+  room.setPlayerInput('a1', -1, 0, false, false, true);
+  for (let i = 0; i < 6; i++) {
+    room.step(1 / 30);
+  }
+  const aimedSnap = room.getSnapshot().players[0];
+  assert.equal(aimedSnap.x, startX);
+  assert.equal(aimedSnap.y, startY);
+  assert.equal(aimedSnap.facing, 'left');
+  assert.ok(Math.abs(Math.abs(aimedSnap.facingAngle) - Math.PI) < 0.05);
+  assert.equal(aimedSnap.moving, false);
+  assert.equal(aimedSnap.aimLock, true);
+
+  // Attack while holding Aim facing left -> fires left (angle ~PI) without walking
+  room.drainEvents();
+  room.setPlayerInput('a1', -1, 0, true, false, true);
+  room.step(1 / 30);
+  const arrowProj = room.getSnapshot().projectiles.find((pr) => pr.owner === 'player');
+  assert.ok(arrowProj);
+  assert.ok(Math.abs(Math.abs(arrowProj.angle) - Math.PI) < 0.1);
+  assert.equal(room.getSnapshot().players[0].x, startX);
+
+  // Dash while holding Aim pressing up -> dashes upward and faces up
+  const beforeDashY = room.getSnapshot().players[0].y;
+  room.setPlayerInput('a1', 0, -1, false, true, true);
+  for (let i = 0; i < 4; i++) {
+    room.step(1 / 30);
+  }
+  const afterDash = room.getSnapshot().players[0];
+  assert.ok(afterDash.y < beforeDashY - 5);
+  assert.equal(afterDash.facing, 'up');
+
+  // Releasing Aim resumes normal walking with movement
+  const xBeforeRelease = afterDash.x;
+  room.setPlayerInput('a1', -1, 0, false, false, false);
+  for (let i = 0; i < 4; i++) {
+    room.step(1 / 30);
+  }
+  const releasedSnap = room.getSnapshot().players[0];
+  assert.ok(releasedSnap.x < xBeforeRelease);
+  assert.equal(releasedSnap.facing, 'left');
+  assert.equal(releasedSnap.aimLock ?? false, false);
+});

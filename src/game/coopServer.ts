@@ -10,6 +10,9 @@ import {
 import {
   ActivePowerUp,
   addXp,
+  applyComboDamageBonus,
+  applyComboScoreBonus,
+  applyComboXpBonus,
   applyEliteModifiers,
   applyUpgrade,
   BIOME_DEFS,
@@ -20,6 +23,8 @@ import {
   ChamberDoorDef,
   CLASS_DEFS,
   ClassId,
+  COMBO_BREAK_CUE_MIN,
+  COMBO_TIERS,
   computeDerivedCombat,
   computeEnemyHpScale,
   COOP_DOOR_COUNTDOWN_SECONDS,
@@ -30,8 +35,10 @@ import {
   ENEMY_BURN_TICK_INTERVAL,
   EnemyKind,
   findRandomLavaEruptionSpot,
+  FINISHER_SPECS,
   generateWaveLayout,
   getBossDef,
+  getComboTierIndex,
   getDoorSpawnPoint,
   getDoorwayAprons,
   getEnemyBaseStats,
@@ -77,6 +84,7 @@ import {
   SpawnModifier,
   SpikeDef,
   stepArrowBallistics,
+  stepAttackCombo,
   stepShiftBlocks,
   tickLavaPools,
   triggerRandomShift,
@@ -113,6 +121,7 @@ interface ServerPlayer {
   lavaDashSparkTimer: number;
   inputDx: number;
   inputDy: number;
+  aimLock: boolean;
   kills: number;
   coins: number;
   pendingSlashes: ScheduledMeleeStrike[];
@@ -120,6 +129,8 @@ interface ServerPlayer {
   upgrades: Partial<Record<UpgradeId, number>>;
   bonusMaxHp: number;
   vampKillCounter: number;
+  attackStep: number;
+  attackStepTimer: number;
 }
 
 interface ServerEnemy {
@@ -191,6 +202,9 @@ interface ServerProjectile {
   dropVy?: number;
   dropStartDist?: number;
   maxDist?: number;
+  finisher?: boolean;
+  splashRadius?: number;
+  splashDamageRatio?: number;
 }
 
 interface ServerPickup {
@@ -267,6 +281,9 @@ export class CoopRoom {
   private speedScale = 1;
   private nextId = 1;
   private vampKillCounter = 0;
+  private teamCombo = 0;
+  private teamMaxCombo = 0;
+  private teamComboTierIndex = 0;
   private upgradeBannerChoices: UpgradeDef[] = [];
   private upgradeTimer = 0;
   private biome: BiomeId = 'crypt';
@@ -348,6 +365,7 @@ export class CoopRoom {
       lavaDashSparkTimer: 0,
       inputDx: 0,
       inputDy: 0,
+      aimLock: false,
       kills: 0,
       coins: 0,
       pendingSlashes: [],
@@ -355,6 +373,8 @@ export class CoopRoom {
       upgrades: {},
       bonusMaxHp: 0,
       vampKillCounter: 0,
+      attackStep: 0,
+      attackStepTimer: 0,
     };
 
     this.players.set(id, player);
@@ -399,11 +419,19 @@ export class CoopRoom {
     };
   }
 
-  public setPlayerInput(id: string, dx: number, dy: number, slash: boolean, dash: boolean): void {
+  public setPlayerInput(
+    id: string,
+    dx: number,
+    dy: number,
+    slash: boolean,
+    dash: boolean,
+    aimLock = false
+  ): void {
     const p = this.players.get(id);
     if (!p || p.downed) return;
     p.inputDx = Math.max(-1, Math.min(1, Number.isFinite(dx) ? dx : 0));
     p.inputDy = Math.max(-1, Math.min(1, Number.isFinite(dy) ? dy : 0));
+    p.aimLock = Boolean(aimLock);
     if (slash) p.slashBuffer = 0.14;
     if (dash) p.dashBuffer = 0.14;
   }
@@ -555,6 +583,9 @@ export class CoopRoom {
     this.flames = [];
     this.shockwaves = [];
     this.vampKillCounter = 0;
+    this.teamCombo = 0;
+    this.teamMaxCombo = 0;
+    this.teamComboTierIndex = 0;
     this.upgradeBannerChoices = [];
     this.upgradeTimer = 0;
     this.playerUpgradeChoices.clear();
@@ -584,6 +615,9 @@ export class CoopRoom {
       p.upgrades = {};
       p.bonusMaxHp = 0;
       p.vampKillCounter = 0;
+      p.attackStep = 0;
+      p.attackStepTimer = 0;
+      p.aimLock = false;
       p.kills = 0;
       p.coins = 0;
     }
@@ -1127,9 +1161,17 @@ export class CoopRoom {
       p.slashBuffer = Math.max(0, p.slashBuffer - dt);
       p.dashCooldown = Math.max(0, p.dashCooldown - dt);
       p.dashBuffer = Math.max(0, p.dashBuffer - dt);
+      if (p.attackStepTimer > 0) {
+        p.attackStepTimer = Math.max(0, p.attackStepTimer - dt);
+        if (p.attackStepTimer <= 0) {
+          p.attackStep = 0;
+        }
+      }
 
       if (p.downed) {
         p.pendingSlashes = [];
+        p.attackStep = 0;
+        p.attackStepTimer = 0;
         // Teammate revive when standing close
         let reviverNear = false;
         for (const other of this.players.values()) {
@@ -1229,7 +1271,7 @@ export class CoopRoom {
             });
           }
         }
-      } else {
+      } else if (!p.aimLock) {
         vx = input.x * derived.moveSpeed;
         vy = input.y * derived.moveSpeed;
       }
@@ -1253,6 +1295,17 @@ export class CoopRoom {
     p: ServerPlayer,
     derived: ReturnType<typeof computeDerivedCombat>
   ): void {
+    const comboStep = stepAttackCombo(p.attackStep, p.attackStepTimer);
+    p.attackStep = comboStep.nextStep;
+    p.attackStepTimer = comboStep.nextTimer;
+    const isFinisher = comboStep.isFinisher;
+    const finisherSpec = FINISHER_SPECS[p.classId];
+
+    const comboDmg = applyComboDamageBonus(derived.slashDamage, this.teamCombo);
+    const finalDmg = isFinisher
+      ? Math.max(1, Math.round(comboDmg * finisherSpec.damageMult))
+      : comboDmg;
+
     if (derived.attackStyle === 'projectile') {
       const angles = resolveProjectileAngles(
         p.facingAngle,
@@ -1260,6 +1313,9 @@ export class CoopRoom {
         derived.bonusProjectiles,
         derived.maxProjectiles
       );
+      const speedMult = isFinisher ? finisherSpec.speedMult : 1;
+      const knockMult = isFinisher ? finisherSpec.knockbackMult : 1;
+      const pierceBonus = isFinisher ? finisherSpec.bonusPierce : 0;
       for (const angle of angles) {
         const dx = Math.cos(angle);
         const dy = Math.sin(angle);
@@ -1267,15 +1323,15 @@ export class CoopRoom {
           id: this.nextId++,
           x: p.x + dx * 6,
           y: p.y + dy * 6,
-          vx: dx * derived.projectileSpeed,
-          vy: dy * derived.projectileSpeed,
+          vx: dx * derived.projectileSpeed * speedMult,
+          vy: dy * derived.projectileSpeed * speedMult,
           life: 1.5,
-          damage: derived.slashDamage,
+          damage: finalDmg,
           angle,
           owner: 'player',
           style: derived.projectileStyle,
-          pierce: derived.projectilePierce,
-          knockSpeed: derived.knockback,
+          pierce: derived.projectilePierce + pierceBonus,
+          knockSpeed: derived.knockback * knockMult,
           hitEnemyIds: new Set(),
           attackerId: p.id,
           dist: 0,
@@ -1283,24 +1339,63 @@ export class CoopRoom {
           dropVy: 0,
           dropStartDist: derived.projectileDropStartDist,
           maxDist: derived.projectileMaxDist,
+          ...(isFinisher
+            ? {
+                finisher: true,
+                splashRadius: finisherSpec.splashRadius,
+                splashDamageRatio: finisherSpec.splashDamageRatio,
+              }
+            : {}),
         });
       }
       this.pendingEvents.push({
         type: 'shoot',
         style: derived.projectileStyle,
         playerId: p.id,
+        ...(isFinisher ? { finisher: true } : {}),
       });
       return;
     }
 
-    this.executeMeleeStrike(p, derived, p.facingAngle, derived.slashColor, derived.slashDamage, 0);
+    const slashRadiusMult = isFinisher ? finisherSpec.radiusMult : 1;
+    const knockMult = isFinisher ? finisherSpec.knockbackMult : 1;
+    const slashColor = isFinisher ? finisherSpec.color : derived.slashColor;
+    const strikeDerived = isFinisher
+      ? {
+          ...derived,
+          slashRadius: Math.round(derived.slashRadius * slashRadiusMult),
+          knockback: Math.round(derived.knockback * knockMult),
+        }
+      : derived;
+
+    this.executeMeleeStrike(
+      p,
+      strikeDerived,
+      p.facingAngle,
+      slashColor,
+      finalDmg,
+      0,
+      isFinisher
+    );
+
+    if (isFinisher && p.classId === 'rogue') {
+      this.executeMeleeStrike(
+        p,
+        strikeDerived,
+        p.facingAngle,
+        '#f4eedc',
+        Math.max(1, Math.round(finalDmg * 0.72)),
+        1,
+        true
+      );
+    }
 
     const delayed = buildMeleeSlashSchedule(
       p.classId,
       derived.twinSlashLevel,
-      derived.slashColor,
+      slashColor,
       '#f7cf4f',
-      derived.slashDamage
+      finalDmg
     );
     for (const strike of delayed) {
       p.pendingSlashes.push(strike);
@@ -1313,7 +1408,8 @@ export class CoopRoom {
     baseAngle: number,
     slashColor: string,
     damage: number,
-    handIndex?: number
+    handIndex?: number,
+    isFinisher = false
   ): void {
     const allStrikes = getMeleeStrikeSpecs(p.x, p.y, baseAngle, p.classId);
     const strikes =
@@ -1334,6 +1430,7 @@ export class CoopRoom {
         playerId: p.id,
         classId: p.classId,
         handIndex: spec.handIndex,
+        ...(isFinisher ? { finisher: true } : {}),
       });
 
       for (let i = this.props.length - 1; i >= 0; i--) {
@@ -1385,8 +1482,8 @@ export class CoopRoom {
             Math.cos(spec.angle) * kb,
             Math.sin(spec.angle) * kb,
             p,
-            hit.isCrit ? '#f7cf4f' : slashColor,
-            hit.isCrit
+            hit.isCrit || isFinisher ? '#f7cf4f' : slashColor,
+            hit.isCrit || isFinisher
           );
           if (derived.lightningLevel > 0) {
             this.triggerChainLightning(e, derived.lightningDamage, p);
@@ -1446,6 +1543,35 @@ export class CoopRoom {
     }
   }
 
+  private incrementTeamCombo(amount = 1): void {
+    if (amount <= 0) return;
+    this.teamCombo += amount;
+    if (this.teamCombo > this.teamMaxCombo) {
+      this.teamMaxCombo = this.teamCombo;
+    }
+    const nextIdx = getComboTierIndex(this.teamCombo);
+    if (nextIdx > this.teamComboTierIndex) {
+      this.teamComboTierIndex = nextIdx;
+      const tier = COMBO_TIERS[nextIdx];
+      this.pendingEvents.push({
+        type: 'combo_tier',
+        tier: tier.id,
+        label: tier.label,
+        combo: this.teamCombo,
+        accent: tier.accent,
+      });
+    }
+  }
+
+  private resetTeamCombo(x: number, y: number): void {
+    const broken = this.teamCombo;
+    this.teamCombo = 0;
+    this.teamComboTierIndex = 0;
+    if (broken >= COMBO_BREAK_CUE_MIN) {
+      this.pendingEvents.push({ type: 'combo_break', x, y, broken });
+    }
+  }
+
   private damageEnemy(
     e: ServerEnemy,
     amount: number,
@@ -1455,12 +1581,19 @@ export class CoopRoom {
     color = '#f4eedc',
     isCrit = false
   ): boolean {
+    const wasAlive = e.hp > 0 && e.dyingTimer <= 0;
     e.hp -= amount;
     e.flashTimer = 0.08;
     e.knockX += kx;
     e.knockY += ky;
 
     const killed = e.hp <= 0;
+    if (wasAlive && attacker) {
+      this.incrementTeamCombo(killed ? 2 : 1);
+    } else if (wasAlive && killed) {
+      this.incrementTeamCombo(1);
+    }
+
     this.pendingEvents.push({
       type: 'hit',
       x: e.x,
@@ -1488,7 +1621,7 @@ export class CoopRoom {
       e.hp = 0;
       e.dyingTimer = 0.24;
       this.stats.kills += 1;
-      this.stats.score += e.score;
+      this.stats.score += applyComboScoreBonus(e.score, this.teamCombo);
       if (attacker) attacker.kills += 1;
 
       const derived = computeDerivedCombat(this.getPlayerUpgrades(attacker));
@@ -1573,6 +1706,7 @@ export class CoopRoom {
     p.knockX = dir.x * 135;
     p.knockY = dir.y * 135;
 
+    this.resetTeamCombo(p.x, p.y);
     this.pendingEvents.push({ type: 'hurt', playerId: p.id, x: p.x, y: p.y, amount });
 
     if (p.hp <= 0) {
@@ -2278,9 +2412,37 @@ export class CoopRoom {
               (pr.vx / len) * kb,
               (pr.vy / len) * kb,
               attacker,
-              hitColor,
-              hit.isCrit
+              pr.finisher ? '#f7cf4f' : hitColor,
+              hit.isCrit || Boolean(pr.finisher)
             );
+            if (pr.finisher && pr.splashRadius && pr.splashRadius > 0) {
+              this.pendingEvents.push({
+                type: 'arcane_burst',
+                x: pr.x,
+                y: pr.y,
+                radius: pr.splashRadius,
+              });
+              const splashDmg = Math.max(
+                1,
+                Math.round(hit.damage * (pr.splashDamageRatio ?? 0.6))
+              );
+              for (const other of this.enemies) {
+                if (other.id === e.id || other.dyingTimer > 0) continue;
+                const dist = Math.hypot(other.x - pr.x, other.y - pr.y);
+                if (dist <= pr.splashRadius + other.radius) {
+                  const dir = normalizeVector(other.x - pr.x, other.y - pr.y);
+                  this.damageEnemy(
+                    other,
+                    splashDmg,
+                    dir.x * 55,
+                    dir.y * 55,
+                    attacker,
+                    '#f7cf4f',
+                    false
+                  );
+                }
+              }
+            }
             if (derived.lightningLevel > 0 && attacker) {
               this.triggerChainLightning(e, derived.lightningDamage, attacker);
             }
@@ -2376,7 +2538,7 @@ export class CoopRoom {
             this.stats.score += pk.value * 10;
             near.coins += pk.value;
           } else if (pk.kind === 'xp') {
-            const res = addXp(this.stats, pk.value);
+            const res = addXp(this.stats, applyComboXpBonus(pk.value, this.teamCombo));
             this.stats = res.next;
             if (res.leveledUp && !this.isUpgradePending()) {
               if (this.upgradeMode === 'individual') {
@@ -2456,7 +2618,7 @@ export class CoopRoom {
         y: Math.round(p.y * 10) / 10,
         facing: p.facing,
         facingAngle: Math.round(p.facingAngle * 100) / 100,
-        moving: Math.abs(p.inputDx) > 0.05 || Math.abs(p.inputDy) > 0.05,
+        moving: !p.aimLock && (Math.abs(p.inputDx) > 0.05 || Math.abs(p.inputDy) > 0.05),
         dashing: p.dashTimer > 0,
         hp: p.hp,
         maxHp: p.maxHp,
@@ -2474,6 +2636,8 @@ export class CoopRoom {
             }
           : null,
         ...(this.upgradeMode === 'individual' ? { activeUpgrades: { ...p.upgrades } } : {}),
+        ...(p.attackStepTimer > 0 && p.attackStep === 2 ? { attackStep: 2 } : {}),
+        ...(!p.downed && p.aimLock ? { aimLock: true } : {}),
       });
     }
     players.sort((a, b) => a.slot - b.slot);
@@ -2499,6 +2663,8 @@ export class CoopRoom {
       teamScore: this.stats.score,
       teamCoins: this.stats.coins,
       teamKills: this.stats.kills,
+      teamCombo: this.teamCombo,
+      teamMaxCombo: this.teamMaxCombo,
       players,
       enemies: this.enemies.map((e) => ({
         id: e.id,
@@ -2541,6 +2707,7 @@ export class CoopRoom {
         owner: pr.owner,
         style: pr.style,
         ...(pr.drop && pr.drop > 0 ? { drop: Math.round(pr.drop * 10) / 10 } : {}),
+        ...(pr.finisher ? { finisher: true } : {}),
       })),
       pickups: this.pickups.map((pk) => ({
         id: pk.id,

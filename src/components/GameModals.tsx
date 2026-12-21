@@ -141,7 +141,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
     {/* Single flat borderless control hint line */}
     <div className="text-[8px] sm:text-[9px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
-      WASD/ARROWS MOVE · SPACE/Z ATTACK · SHIFT/X DASH · ESC PAUSE · M SFX · N MUSIC
+      WASD/ARROWS MOVE · SPACE/Z ATTACK · SHIFT/X DASH · C/L AIM · ESC PAUSE · M SFX · N MUSIC
     </div>
   </div>
 );
@@ -738,6 +738,14 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           <span className="text-[#f7cf4f]">
             BEST {hud.highScore}
           </span>
+          {(hud.maxCombo ?? 0) > 0 && (
+            <>
+              <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
+              <span className="text-[#e86a24]">
+                COMBO {hud.maxCombo}
+              </span>
+            </>
+          )}
         </div>
       </div>
 

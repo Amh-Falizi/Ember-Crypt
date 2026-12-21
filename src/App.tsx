@@ -28,6 +28,9 @@ import {
 import {
   CLASS_DEFS,
   CLASS_ORDER,
+  COMBO_BREAK_CUE_MIN,
+  COMBO_TIERS,
+  getComboTierIndex,
   loadRecords,
   POWERUP_DEFS,
   POWERUP_EXPIRE_WARN_SECONDS,
@@ -49,6 +52,14 @@ const INITIAL_HUD: HudSnapshot = {
   score: 0,
   highScore: INITIAL_RECORDS.highScore,
   bestWave: INITIAL_RECORDS.bestWave,
+  combo: 0,
+  maxCombo: 0,
+  comboTier: 'none',
+  comboLabel: '',
+  comboAccent: '#f4eedc',
+  comboScoreMult: 1,
+  comboXpMult: 1,
+  comboDamageMult: 1,
   highScores: INITIAL_RECORDS.highScores,
   lastInitials: INITIAL_RECORDS.lastInitials,
   lastRunId: null,
@@ -185,6 +196,49 @@ export default function App() {
     window.location.protocol !== 'file:' &&
     Boolean(window.location.host);
 
+  const prevComboRef = useRef(0);
+  const prevModeRef = useRef(hud.mode);
+  const breakTimerRef = useRef<number | null>(null);
+  const [comboBreak, setComboBreak] = useState<{ broken: number; id: number } | null>(null);
+
+  useEffect(() => {
+    const prevCombo = prevComboRef.current;
+    const prevMode = prevModeRef.current;
+    const nextCombo = hud.combo ?? 0;
+    prevComboRef.current = nextCombo;
+    prevModeRef.current = hud.mode;
+
+    if (hud.mode !== 'playing') {
+      if (breakTimerRef.current !== null) {
+        window.clearTimeout(breakTimerRef.current);
+        breakTimerRef.current = null;
+      }
+      setComboBreak(null);
+      return;
+    }
+
+    if (prevMode === 'playing' && prevCombo >= COMBO_BREAK_CUE_MIN && nextCombo === 0) {
+      setComboBreak({ broken: prevCombo, id: Date.now() });
+      if (breakTimerRef.current !== null) window.clearTimeout(breakTimerRef.current);
+      breakTimerRef.current = window.setTimeout(() => {
+        setComboBreak(null);
+        breakTimerRef.current = null;
+      }, 750);
+    } else if (nextCombo > 0) {
+      if (breakTimerRef.current !== null) {
+        window.clearTimeout(breakTimerRef.current);
+        breakTimerRef.current = null;
+      }
+      setComboBreak((cur) => (cur ? null : cur));
+    }
+  }, [hud.combo, hud.mode]);
+
+  useEffect(() => {
+    return () => {
+      if (breakTimerRef.current !== null) window.clearTimeout(breakTimerRef.current);
+    };
+  }, []);
+
   const totalHearts = Math.ceil(hud.maxHp / 2);
   const xpPercent =
     hud.xpToNext > 0 ? Math.min(100, Math.round((hud.xp / hud.xpToNext) * 100)) : 0;
@@ -192,6 +246,22 @@ export default function App() {
     hud.bossMaxHp > 0
       ? Math.max(0, Math.min(100, Math.round((hud.bossHp / hud.bossMaxHp) * 100)))
       : 0;
+  const comboCount = hud.combo ?? 0;
+  const comboTierIdx = getComboTierIndex(comboCount);
+  const comboCurTier = COMBO_TIERS[comboTierIdx];
+  const comboNextTier = COMBO_TIERS[comboTierIdx + 1] ?? null;
+  const comboProgress = comboNextTier
+    ? Math.max(
+        0,
+        Math.min(
+          1,
+          (comboCount - comboCurTier.minCombo) /
+            Math.max(1, comboNextTier.minCombo - comboCurTier.minCombo)
+        )
+      )
+    : 1;
+  const comboDmgBonusPct = Math.round(((hud.comboDamageMult ?? 1) - 1) * 100);
+  const comboAccent = hud.comboAccent ?? '#f4eedc';
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#0d0814] flex items-center justify-center font-pixel">
@@ -313,52 +383,55 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Top-Center: Wave & Coins */}
-                <div className="flex items-center gap-3 sm:gap-5 bg-[#0d0814]/88 px-2.5 py-1.5 shadow-[0_0_0_2px_#2e223d] tabular-nums">
-                  <div className="flex flex-col items-center">
-                    <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">WAVE</span>
-                    <span
-                      className="text-[10px] sm:text-xs text-[#f7cf4f] pixel-text-shadow"
-                      data-testid="hud-wave"
-                    >
-                      {hud.wave}
-                    </span>
-                  </div>
-                  <div className="w-px h-5 bg-[#2e223d]" aria-hidden="true" />
-                  <div className="flex items-center gap-1">
-                    <PixelCoin className="w-3 h-3 sm:w-4 sm:h-4" />
-                    <span
-                      className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
-                      data-testid="hud-coins"
-                    >
-                      {hud.coins}
-                    </span>
-                  </div>
-                  <div className="hidden sm:flex flex-col items-center pl-1 border-l border-[#2e223d]">
-                    <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">SCORE</span>
-                    <span
-                      className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
-                      data-testid="hud-score"
-                    >
-                      {hud.score}
-                    </span>
-                  </div>
-                  {hud.isCoop && !hud.isLocalCoop && hud.coopRoomCode && (
-                    <div
-                      className="flex flex-col items-center pl-2 border-l border-[#2e223d]"
-                      data-testid="hud-room"
-                    >
-                      <span className="text-[6px] sm:text-[7px] text-[#38b6d6]">
-                        ROOM {hud.coopPlayers.length}/4
-                      </span>
-                      <span className="text-[10px] sm:text-xs text-[#f7cf4f] tracking-wider pixel-text-shadow">
-                        {hud.coopRoomCode}
+                {/* Top-Center: Wave, Coins, Score */}
+                <div className="flex flex-col items-center">
+                  <div className="flex items-center gap-3 sm:gap-5 bg-[#0d0814]/88 px-2.5 py-1.5 shadow-[0_0_0_2px_#2e223d] tabular-nums">
+                    <div className="flex flex-col items-center">
+                      <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">WAVE</span>
+                      <span
+                        className="text-[10px] sm:text-xs text-[#f7cf4f] pixel-text-shadow"
+                        data-testid="hud-wave"
+                      >
+                        {hud.wave}
                       </span>
                     </div>
-                  )}
+                    <div className="w-px h-5 bg-[#2e223d]" aria-hidden="true" />
+                    <div className="flex items-center gap-1">
+                      <PixelCoin className="w-3 h-3 sm:w-4 sm:h-4" />
+                      <span
+                        className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
+                        data-testid="hud-coins"
+                      >
+                        {hud.coins}
+                      </span>
+                    </div>
+                    <div className="hidden sm:flex flex-col items-center pl-1 border-l border-[#2e223d]">
+                      <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">SCORE</span>
+                      <span
+                        className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
+                        data-testid="hud-score"
+                      >
+                        {hud.score}
+                      </span>
+                    </div>
+                    {hud.isCoop && !hud.isLocalCoop && hud.coopRoomCode && (
+                      <div
+                        className="flex flex-col items-center pl-2 border-l border-[#2e223d]"
+                        data-testid="hud-room"
+                      >
+                        <span className="text-[6px] sm:text-[7px] text-[#38b6d6]">
+                          ROOM {hud.coopPlayers.length}/4
+                        </span>
+                        <span className="text-[10px] sm:text-xs text-[#f7cf4f] tracking-wider pixel-text-shadow">
+                          {hud.coopRoomCode}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {/* Top-Right: Square Utility Buttons */}
+                {/* Top-Right: Square Utility Buttons + Prominent Combo Stack */}
+                <div className="relative flex flex-col items-end">
                 <div
                   className={`flex items-center gap-1.5 ${
                     hud.defeating ? 'pointer-events-none' : 'pointer-events-auto'
@@ -416,6 +489,85 @@ export default function App() {
                   >
                     <PixelPauseIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                   </button>
+                </div>
+
+                {/* Prominent Combo Counter / Break Flash */}
+                {comboCount >= 2 ? (
+                  <div
+                    key={hud.comboTier ?? 'none'}
+                    className="absolute top-full right-0 mt-2 animate-combo-tier bg-[#0d0814]/88 px-2.5 sm:px-3 py-1.5 sm:py-2 min-w-[96px] sm:min-w-[132px] tabular-nums"
+                    style={{
+                      boxShadow:
+                        comboTierIdx > 0
+                          ? `0 0 0 2px ${comboAccent}, 0 0 14px ${comboAccent}55`
+                          : '0 0 0 2px #463959',
+                      borderLeft: `4px solid ${comboAccent}`,
+                    }}
+                    data-testid="hud-combo"
+                  >
+                    <div className="flex items-baseline justify-end gap-1.5">
+                      <span
+                        key={comboCount}
+                        className="animate-combo-hit text-xl sm:text-3xl leading-none tracking-tight inline-block"
+                        style={{
+                          color: comboAccent,
+                          textShadow:
+                            comboTierIdx > 0
+                              ? `2px 2px 0 #0d0814, 0 0 10px ${comboAccent}88`
+                              : '2px 2px 0 #0d0814',
+                        }}
+                      >
+                        {comboCount}
+                      </span>
+                      <span className="text-[7px] sm:text-[9px] text-[#f4eedc] pixel-text-shadow">
+                        HIT{comboCount === 1 ? '' : 'S'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-1.5 mt-1 text-[6px] sm:text-[8px] whitespace-nowrap pixel-text-shadow">
+                      <span style={{ color: comboTierIdx > 0 ? comboAccent : '#9ea2b8' }}>
+                        {hud.comboLabel || 'COMBO'}
+                      </span>
+                      {(hud.comboScoreMult ?? 1) > 1 && (
+                        <span className="text-[#f4eedc]">
+                          {(hud.comboScoreMult ?? 1).toFixed(1)}×
+                        </span>
+                      )}
+                      {comboDmgBonusPct > 0 && (
+                        <span className="hidden sm:inline text-[#f7cf4f]">
+                          +{comboDmgBonusPct}% DMG
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="w-full h-1.5 bg-[#1c1428] mt-1.5 shadow-[inset_0_0_0_1px_#2e223d] overflow-hidden">
+                      <div
+                        className="h-full w-full transition-transform duration-100 origin-left"
+                        style={{
+                          backgroundColor: comboAccent,
+                          transform: `scaleX(${comboProgress})`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : comboBreak ? (
+                  <div
+                    key={comboBreak.id}
+                    className="absolute top-full right-0 mt-2 animate-combo-break bg-[#0d0814]/88 px-2.5 sm:px-3 py-1.5 tabular-nums text-right"
+                    style={{
+                      boxShadow: '0 0 0 2px #c92a3e, 0 0 12px rgba(201,42,62,0.45)',
+                      borderLeft: '4px solid #c92a3e',
+                    }}
+                    data-testid="hud-combo-break"
+                  >
+                    <div className="text-[9px] sm:text-xs text-[#ff6b7a] pixel-text-shadow tracking-wider">
+                      BREAK!
+                    </div>
+                    <div className="text-[6px] sm:text-[7px] text-[#9ea2b8] mt-0.5">
+                      {comboBreak.broken} LOST
+                    </div>
+                  </div>
+                ) : null}
                 </div>
               </div>
 
@@ -693,6 +845,7 @@ export default function App() {
           onMove={(dx, dy) => engineRef.current?.setVirtualMove(dx, dy)}
           onAttack={() => engineRef.current?.triggerVirtualAttack()}
           onDash={() => engineRef.current?.triggerVirtualDash()}
+          onAimChange={(locked) => engineRef.current?.setVirtualAimLock(locked)}
         />
       )}
     </main>

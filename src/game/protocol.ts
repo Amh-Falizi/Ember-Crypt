@@ -4,6 +4,7 @@ import {
   BossKind,
   ChamberDoorDef,
   ClassId,
+  ComboTierId,
   DoorSide,
   EnemyKind,
   LavaPoolDef,
@@ -61,6 +62,8 @@ export interface NetPlayerState {
   dashReadyRatio: number;
   activePowerUp?: ActivePowerUp | null;
   activeUpgrades?: Partial<Record<UpgradeId, number>>;
+  attackStep?: number;
+  aimLock?: boolean;
 }
 
 export interface NetEnemyState {
@@ -102,6 +105,7 @@ export interface NetProjectileState {
   owner: 'player' | 'enemy';
   style: ProjectileStyle;
   drop?: number;
+  finisher?: boolean;
 }
 
 export interface NetPickupState {
@@ -139,6 +143,8 @@ export interface NetRoomSnapshot {
   teamScore: number;
   teamCoins: number;
   teamKills: number;
+  teamCombo: number;
+  teamMaxCombo: number;
   players: NetPlayerState[];
   enemies: NetEnemyState[];
   pillars: PillarDef[];
@@ -178,6 +184,7 @@ export type NetEvent =
       playerId?: string;
       classId?: ClassId;
       handIndex?: number;
+      finisher?: boolean;
     }
   | {
       type: 'hit';
@@ -205,8 +212,11 @@ export type NetEvent =
   | { type: 'powerup_expire'; playerId: string; powerUpId: PowerUpId }
   | { type: 'lightning'; points: { x: number; y: number }[] }
   | { type: 'slam'; x: number; y: number; maxRadius: number }
-  | { type: 'arrow' }
-  | { type: 'shoot'; style: ProjectileStyle; playerId?: string }
+  | { type: 'arrow'; finisher?: boolean }
+  | { type: 'shoot'; style: ProjectileStyle; playerId?: string; finisher?: boolean }
+  | { type: 'arcane_burst'; x: number; y: number; radius: number }
+  | { type: 'combo_tier'; tier: ComboTierId; label: string; combo: number; accent: string }
+  | { type: 'combo_break'; x: number; y: number; broken: number }
   | { type: 'summon'; x: number; y: number }
   | { type: 'boss_spawn'; bossKind: BossKind; name: string }
   | { type: 'wave'; wave: number; isBoss: boolean }
@@ -229,7 +239,7 @@ export type NetEvent =
 // Client -> Server messages
 export type ClientMessage =
   | { type: 'join'; roomCode?: string; name?: string; create?: boolean; classId?: ClassId }
-  | { type: 'input'; dx: number; dy: number; slash: boolean; dash: boolean }
+  | { type: 'input'; dx: number; dy: number; slash: boolean; dash: boolean; aimLock?: boolean }
   | { type: 'restart' }
   | { type: 'upgrade'; index: number }
   | { type: 'ping' };

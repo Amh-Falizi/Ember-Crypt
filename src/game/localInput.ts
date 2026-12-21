@@ -1,7 +1,7 @@
 import { ClassId, sanitizeClassId } from './rules';
 
 export type LocalDeviceId = 'kb1' | 'kb2' | 'pad0' | 'pad1' | 'pad2' | 'pad3';
-export type LocalAction = 'up' | 'down' | 'left' | 'right' | 'attack' | 'dash';
+export type LocalAction = 'up' | 'down' | 'left' | 'right' | 'attack' | 'dash' | 'aim';
 
 export const LOCAL_ACTIONS: readonly LocalAction[] = [
   'up',
@@ -10,6 +10,7 @@ export const LOCAL_ACTIONS: readonly LocalAction[] = [
   'right',
   'attack',
   'dash',
+  'aim',
 ];
 
 export interface KeyBindings {
@@ -19,11 +20,13 @@ export interface KeyBindings {
   right: string;
   attack: string;
   dash: string;
+  aim: string;
 }
 
 export interface PadBindings {
   attack: number;
   dash: number;
+  aim: number;
   pause: number;
   up: number;
   down: number;
@@ -50,6 +53,7 @@ export interface LocalPlayerInputFrame {
   dy: number;
   slash: boolean;
   dash: boolean;
+  aimLock: boolean;
 }
 
 export interface LocalMenuInputFrame {
@@ -83,6 +87,7 @@ export const DEFAULT_KB1_BINDINGS: KeyBindings = {
   right: 'ArrowRight',
   attack: 'KeyA',
   dash: 'KeyS',
+  aim: 'KeyD',
 };
 
 export const DEFAULT_KB2_BINDINGS: KeyBindings = {
@@ -92,11 +97,13 @@ export const DEFAULT_KB2_BINDINGS: KeyBindings = {
   right: 'Numpad6',
   attack: 'KeyK',
   dash: 'KeyL',
+  aim: 'KeyJ',
 };
 
 export const DEFAULT_PAD_BINDINGS: PadBindings = {
   attack: 0, // A / Cross
   dash: 1, // B / Circle
+  aim: 4, // LB / L1
   pause: 9, // Start / Options
   up: 12, // D-pad Up
   down: 13, // D-pad Down
@@ -154,6 +161,7 @@ function sanitizeKeyBindings(raw: unknown, fallback: KeyBindings): KeyBindings {
     right: sanitizeKeyCode(obj.right, fallback.right),
     attack: sanitizeKeyCode(obj.attack, fallback.attack),
     dash: sanitizeKeyCode(obj.dash, fallback.dash),
+    aim: sanitizeKeyCode(obj.aim, fallback.aim),
   };
 }
 
@@ -162,6 +170,7 @@ function sanitizePadBindings(raw: unknown): PadBindings {
   return {
     attack: sanitizePadButton(obj.attack, DEFAULT_PAD_BINDINGS.attack),
     dash: sanitizePadButton(obj.dash, DEFAULT_PAD_BINDINGS.dash),
+    aim: sanitizePadButton(obj.aim, DEFAULT_PAD_BINDINGS.aim),
     pause: sanitizePadButton(obj.pause, DEFAULT_PAD_BINDINGS.pause),
     up: sanitizePadButton(obj.up, DEFAULT_PAD_BINDINGS.up),
     down: sanitizePadButton(obj.down, DEFAULT_PAD_BINDINGS.down),
@@ -376,10 +385,10 @@ export function getActionSummary(deviceId: LocalDeviceId | 'off', settings: Loca
   if (deviceId === 'off') return 'Inactive';
   if (deviceId === 'kb1' || deviceId === 'kb2') {
     const b = settings[deviceId];
-    return `${formatKeyCode(b.up)}/${formatKeyCode(b.down)}/${formatKeyCode(b.left)}/${formatKeyCode(b.right)} · ${formatKeyCode(b.attack)} ATK · ${formatKeyCode(b.dash)} DASH`;
+    return `${formatKeyCode(b.up)}/${formatKeyCode(b.down)}/${formatKeyCode(b.left)}/${formatKeyCode(b.right)} · ${formatKeyCode(b.attack)} ATK · ${formatKeyCode(b.dash)} DASH · ${formatKeyCode(b.aim)} AIM`;
   }
   const pb = settings.pad[deviceId];
-  return `Stick/D-pad · ${formatPadButton(pb.attack)} ATK · ${formatPadButton(pb.dash)} DASH`;
+  return `Stick/D-pad · ${formatPadButton(pb.attack)} ATK · ${formatPadButton(pb.dash)} DASH · ${formatPadButton(pb.aim)} AIM`;
 }
 
 export class LocalInputManager {
@@ -489,11 +498,12 @@ export class LocalInputManager {
         dy,
         slash: this.keyJustPressed.has(b.attack),
         dash: this.keyJustPressed.has(b.dash),
+        aimLock: this.keysDown.has(b.aim),
       };
     }
 
     const gp = this.getGamepad(padDeviceIndex(deviceId));
-    if (!gp) return { dx: 0, dy: 0, slash: false, dash: false };
+    if (!gp) return { dx: 0, dy: 0, slash: false, dash: false, aimLock: false };
 
     const pb = this.settings.pad[deviceId];
     const edges = this.readPadButtonEdges(gp);
@@ -520,6 +530,7 @@ export class LocalInputManager {
       dy,
       slash: Boolean(edges[pb.attack]) || altAttack,
       dash: Boolean(edges[pb.dash]) || altDash,
+      aimLock: Boolean(gp.buttons[pb.aim]?.pressed),
     };
   }
 

@@ -1,9 +1,10 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 interface TouchControlsProps {
   onMove: (dx: number, dy: number) => void;
   onAttack: () => void;
   onDash: () => void;
+  onAimChange?: (locked: boolean) => void;
 }
 
 /**
@@ -13,8 +14,18 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onMove,
   onAttack,
   onDash,
+  onAimChange,
 }) => {
   const activePointers = useRef(new Map<number, string>());
+  const aimPointers = useRef(new Set<number>());
+  const [aimHeld, setAimHeld] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      aimPointers.current.clear();
+      onAimChange?.(false);
+    };
+  }, [onAimChange]);
 
   const emitDir = () => {
     let dx = 0;
@@ -49,6 +60,13 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     onPointerCancel: releasePointer,
     onLostPointerCapture: releasePointer,
   });
+
+  const releaseAimPointer = (e: React.PointerEvent) => {
+    if (aimPointers.current.delete(e.pointerId) && aimPointers.current.size === 0) {
+      setAimHeld(false);
+      onAimChange?.(false);
+    }
+  };
 
   return (
     <div className="md:hidden fixed inset-x-0 bottom-3 px-4 flex items-end justify-between pointer-events-none z-30">
@@ -94,29 +112,57 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       </div>
 
       {/* Action Buttons */}
-      <div className="flex items-end gap-3 pointer-events-auto pb-2">
-        <button
-          type="button"
-          aria-label="Dash"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            onDash();
-          }}
-          className="pixel-btn-secondary w-14 h-14 text-[9px] opacity-90"
-        >
-          B
-        </button>
-        <button
-          type="button"
-          aria-label="Sword Slash"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            onAttack();
-          }}
-          className="pixel-btn w-16 h-16 text-[10px] opacity-90"
-        >
-          A
-        </button>
+      <div className="flex flex-col items-end gap-2 pointer-events-auto pb-1">
+        {onAimChange && (
+          <button
+            type="button"
+            aria-label="Hold to aim in place"
+            aria-pressed={aimHeld}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore if pointer capture is unavailable
+              }
+              aimPointers.current.add(e.pointerId);
+              setAimHeld(true);
+              onAimChange(true);
+            }}
+            onPointerUp={releaseAimPointer}
+            onPointerCancel={releaseAimPointer}
+            onLostPointerCapture={releaseAimPointer}
+            className={`pixel-btn-secondary w-14 h-9 text-[7px] ${
+              aimHeld ? 'opacity-100 shadow-[0_0_0_2px_#f7cf4f] text-[#f7cf4f]' : 'opacity-85'
+            }`}
+          >
+            AIM
+          </button>
+        )}
+        <div className="flex items-end gap-3">
+          <button
+            type="button"
+            aria-label="Dash"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              onDash();
+            }}
+            className="pixel-btn-secondary w-14 h-14 text-[9px] opacity-90"
+          >
+            B
+          </button>
+          <button
+            type="button"
+            aria-label="Sword Slash"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              onAttack();
+            }}
+            className="pixel-btn w-16 h-16 text-[10px] opacity-90"
+          >
+            A
+          </button>
+        </div>
       </div>
     </div>
   );

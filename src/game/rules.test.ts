@@ -80,6 +80,15 @@ import {
   stepShiftBlocks,
   tickLavaPools,
   triggerRandomShift,
+  applyComboDamageBonus,
+  applyComboScoreBonus,
+  applyComboXpBonus,
+  ATTACK_COMBO_WINDOW,
+  COMBO_TIERS,
+  FINISHER_SPECS,
+  getComboTier,
+  getComboTierIndex,
+  stepAttackCombo,
   UPGRADE_POOL,
   xpThresholdForLevel,
 } from './rules';
@@ -798,6 +807,79 @@ test('UPGRADE_POOL includes searing_brand, frostbite, and wrath cards', () => {
   assert.ok(derivedCards.critMultiplier > 2.0);
 });
 
+test('combo tiers and multipliers scale score, XP, and damage across all 5 tiers', () => {
+  assert.equal(COMBO_TIERS.length, 5);
+  assert.equal(getComboTierIndex(-4), 0);
+  assert.equal(getComboTierIndex(0), 0);
+  assert.equal(getComboTierIndex(4), 0);
+  assert.equal(getComboTierIndex(5), 1);
+  assert.equal(getComboTierIndex(15), 2);
+  assert.equal(getComboTierIndex(30), 3);
+  assert.equal(getComboTierIndex(50), 4);
+  assert.equal(getComboTierIndex(120), 4);
 
+  assert.equal(getComboTier(0).id, 'none');
+  assert.equal(getComboTier(10).label, 'WARM');
+  assert.equal(getComboTier(20).label, 'BLAZING');
+  assert.equal(getComboTier(35).label, 'INFERNO');
+  assert.equal(getComboTier(75).label, 'LEGEND');
 
+  assert.equal(applyComboScoreBonus(100, 0), 100);
+  assert.equal(applyComboScoreBonus(100, 5), 120);
+  assert.equal(applyComboScoreBonus(100, 15), 150);
+  assert.equal(applyComboScoreBonus(100, 30), 200);
+  assert.equal(applyComboScoreBonus(100, 50), 250);
 
+  assert.equal(applyComboXpBonus(100, 0), 100);
+  assert.equal(applyComboXpBonus(100, 5), 110);
+  assert.equal(applyComboXpBonus(100, 15), 125);
+  assert.equal(applyComboXpBonus(100, 30), 140);
+  assert.equal(applyComboXpBonus(100, 50), 160);
+
+  assert.equal(applyComboDamageBonus(20, 0), 20);
+  assert.equal(applyComboDamageBonus(20, 5), 21);
+  assert.equal(applyComboDamageBonus(20, 15), 22);
+  assert.equal(applyComboDamageBonus(20, 30), 23);
+  assert.equal(applyComboDamageBonus(20, 50), 24);
+});
+
+test('stepAttackCombo cycles 0 -> 1 -> 2 (finisher) -> 0 and resets after window expiry', () => {
+  const s1 = stepAttackCombo(0, 0);
+  assert.deepEqual(s1, {
+    isFinisher: false,
+    executedStep: 0,
+    nextStep: 1,
+    nextTimer: ATTACK_COMBO_WINDOW,
+  });
+
+  const s2 = stepAttackCombo(s1.nextStep, s1.nextTimer);
+  assert.deepEqual(s2, {
+    isFinisher: false,
+    executedStep: 1,
+    nextStep: 2,
+    nextTimer: ATTACK_COMBO_WINDOW,
+  });
+
+  const s3 = stepAttackCombo(s2.nextStep, s2.nextTimer);
+  assert.deepEqual(s3, {
+    isFinisher: true,
+    executedStep: 2,
+    nextStep: 0,
+    nextTimer: 0,
+  });
+
+  // Expired window resets back to step 0
+  const expired = stepAttackCombo(2, 0);
+  assert.deepEqual(expired, {
+    isFinisher: false,
+    executedStep: 0,
+    nextStep: 1,
+    nextTimer: ATTACK_COMBO_WINDOW,
+  });
+
+  for (const cls of CLASS_ORDER) {
+    assert.ok(FINISHER_SPECS[cls].damageMult > 1.2);
+  }
+  assert.ok(FINISHER_SPECS.archer.bonusPierce >= 1);
+  assert.ok(FINISHER_SPECS.mage.splashRadius > 0);
+});
