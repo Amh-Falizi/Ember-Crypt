@@ -12,6 +12,7 @@ import {
   ServerMessage,
   sanitizeRoomCode,
 } from './src/game/protocol';
+import { sanitizeRunModifier } from './src/game/rules';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -142,7 +143,12 @@ async function startServer() {
           return;
         }
 
-        const room = roomManager.getOrCreateRoom(requested);
+        const room = roomManager.getOrCreateRoom(
+          requested,
+          create && msg.modifier !== undefined
+            ? { modifier: sanitizeRunModifier(msg.modifier) }
+            : undefined
+        );
         const rawName = typeof msg.name === 'string' ? msg.name : undefined;
         const player = room.addPlayer(conn.id, rawName, msg.classId);
         if (!player) {
@@ -159,6 +165,7 @@ async function startServer() {
           roomCode: room.roomCode,
           name: player.name,
           classId: player.classId,
+          modifier: room.modifier,
         });
         sendJson(ws, { type: 'state', snapshot: room.getSnapshot(true) });
         const pendingLevelUp = room.getPendingLevelUpEvent();
@@ -185,7 +192,9 @@ async function startServer() {
         );
       } else if (msg.type === 'restart') {
         if (!room.isHost(conn.id)) return;
-        room.restartRun();
+        room.restartRun(
+          msg.modifier !== undefined ? sanitizeRunModifier(msg.modifier) : undefined
+        );
       } else if (msg.type === 'upgrade') {
         if (!room.isHost(conn.id)) return;
         const idx = typeof msg.index === 'number' && Number.isInteger(msg.index) ? msg.index : -1;

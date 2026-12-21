@@ -3,6 +3,7 @@ import {
   ClassSelectModal,
   CoopLobbyModal,
   GameOverModal,
+  HighScoresModal,
   PauseModal,
   TitleOverlay,
   UpgradeModal,
@@ -10,12 +11,14 @@ import {
 import {
   PixelCoin,
   PixelCrtIcon,
+  PixelGearIcon,
   PixelHeart,
   PixelMusicIcon,
   PixelPauseIcon,
   PixelPowerUpIcon,
   PixelSoundIcon,
 } from './components/PixelIcons';
+import { OptionsModal } from './components/OptionsModal';
 import { TouchControls } from './components/TouchControls';
 import { ControlsRemapModal, LocalUpgradeModal } from './components/LocalCoopPanel';
 import { EmberCryptEngine, HudSnapshot } from './game/engine';
@@ -30,6 +33,8 @@ import {
   CLASS_ORDER,
   COMBO_BREAK_CUE_MIN,
   COMBO_TIERS,
+  createEmptyModifierScores,
+  DEFAULT_USER_SETTINGS,
   getComboTierIndex,
   loadRecords,
   POWERUP_DEFS,
@@ -61,13 +66,27 @@ const INITIAL_HUD: HudSnapshot = {
   comboXpMult: 1,
   comboDamageMult: 1,
   highScores: INITIAL_RECORDS.highScores,
+  highScoresByModifier: {
+    ...createEmptyModifierScores(),
+    ...(INITIAL_RECORDS.highScoresByModifier ?? {}),
+    standard: INITIAL_RECORDS.highScores,
+  },
+  activeModifier: 'standard',
   lastInitials: INITIAL_RECORDS.lastInitials,
   lastRunId: null,
   savedRunId: null,
   qualifiesForHighScore: false,
   muted: INITIAL_RECORDS.muted,
   musicMuted: INITIAL_RECORDS.musicMuted,
+  sfxVolume: INITIAL_RECORDS.sfxVolume ?? DEFAULT_USER_SETTINGS.sfxVolume,
+  musicVolume: INITIAL_RECORDS.musicVolume ?? DEFAULT_USER_SETTINGS.musicVolume,
   crt: INITIAL_RECORDS.crt,
+  screenShake: INITIAL_RECORDS.screenShake ?? DEFAULT_USER_SETTINGS.screenShake,
+  hitFlashes: INITIAL_RECORDS.hitFlashes ?? DEFAULT_USER_SETTINGS.hitFlashes,
+  damageNumbers: INITIAL_RECORDS.damageNumbers ?? DEFAULT_USER_SETTINGS.damageNumbers,
+  directionalPointers:
+    INITIAL_RECORDS.directionalPointers ?? DEFAULT_USER_SETTINGS.directionalPointers,
+  touchControlsMode: INITIAL_RECORDS.touchControlsMode ?? DEFAULT_USER_SETTINGS.touchControlsMode,
   isBossWave: false,
   bossKind: 'crypt_knight',
   bossName: 'CRYPT KNIGHT',
@@ -97,6 +116,8 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [titleStep, setTitleStep] = useState<'main' | 'class_select'>('main');
   const [showCoopLobby, setShowCoopLobby] = useState(false);
+  const [showScoresModal, setShowScoresModal] = useState(false);
+  const [showOptionsModal, setShowOptionsModal] = useState(false);
   const [showControlsModal, setShowControlsModal] = useState(false);
   const [localRoster, setLocalRoster] = useState<LocalRosterSlot[]>(() => loadLocalRoster());
   const [localControls, setLocalControls] = useState<LocalControlSettings>(() =>
@@ -139,6 +160,13 @@ export default function App() {
   }, [showControlsModal]);
 
   useEffect(() => {
+    engineRef.current?.setOptionsModalOpen(showOptionsModal);
+    return () => {
+      engineRef.current?.setOptionsModalOpen(false);
+    };
+  }, [showOptionsModal]);
+
+  useEffect(() => {
     if (hud.mode !== 'title') return;
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -150,7 +178,16 @@ export default function App() {
       const key = e.key.toLowerCase();
       const code = e.code;
 
-      if (showControlsModal) {
+      if (showControlsModal || showOptionsModal) {
+        return;
+      }
+
+      if (showScoresModal) {
+        if (code === 'Escape') {
+          e.preventDefault();
+          engineRef.current?.playMenuClick();
+          setShowScoresModal(false);
+        }
         return;
       }
 
@@ -196,7 +233,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.mode, hud.selectedClass, showCoopLobby, showControlsModal, titleStep]);
+  }, [hud.mode, hud.selectedClass, showCoopLobby, showControlsModal, showOptionsModal, showScoresModal, titleStep]);
 
   const coopAvailable =
     typeof window !== 'undefined' &&
@@ -486,6 +523,20 @@ export default function App() {
                   <button
                     type="button"
                     tabIndex={-1}
+                    aria-label="Open options"
+                    title="Options"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      engineRef.current?.playMenuClick();
+                      setShowOptionsModal(true);
+                    }}
+                    className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+                  >
+                    <PixelGearIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={-1}
                     aria-label="Pause game (P or Escape)"
                     title="Pause [P / Esc]"
                     onClick={(e) => {
@@ -672,11 +723,31 @@ export default function App() {
               coopAvailable={coopAvailable}
               onPlay={() => {
                 engineRef.current?.playMenuClick();
+                setShowScoresModal(false);
                 setTitleStep('class_select');
               }}
               onOpenCoop={() => {
                 engineRef.current?.playMenuClick();
+                setShowScoresModal(false);
                 setShowCoopLobby(true);
+              }}
+              onOpenScores={() => {
+                engineRef.current?.playMenuClick();
+                setShowScoresModal(true);
+              }}
+              onOpenOptions={() => {
+                engineRef.current?.playMenuClick();
+                setShowOptionsModal(true);
+              }}
+            />
+          )}
+
+          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && showScoresModal && (
+            <HighScoresModal
+              hud={hud}
+              onClose={() => {
+                engineRef.current?.playMenuClick();
+                setShowScoresModal(false);
               }}
             />
           )}
@@ -684,7 +755,9 @@ export default function App() {
           {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'class_select' && (
             <ClassSelectModal
               selectedClass={hud.selectedClass}
+              activeModifier={hud.activeModifier}
               onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
+              onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
               onStartRun={() => engineRef.current?.beginSoloRunWithWipe()}
               onBack={() => {
                 engineRef.current?.playMenuClick();
@@ -710,9 +783,16 @@ export default function App() {
               isCoop={hud.isCoop}
               isLocalCoop={hud.isLocalCoop}
               isHost={!hud.isCoop || hud.coopIsHost}
+              activeModifier={hud.activeModifier}
+              activeUpgrades={hud.activeUpgrades}
               activeCurses={hud.activeCurses}
+              coopPlayers={hud.coopPlayers}
               onToggleSfx={() => engineRef.current?.toggleMute()}
               onToggleMusic={() => engineRef.current?.toggleMusicMute()}
+              onOpenOptions={() => {
+                engineRef.current?.playMenuClick();
+                setShowOptionsModal(true);
+              }}
               onOpenControls={() => setShowControlsModal(true)}
               onResume={() => engineRef.current?.togglePause()}
               onRestart={() => engineRef.current?.startNewRun()}
@@ -783,6 +863,20 @@ export default function App() {
               >
                 <PixelSoundIcon muted={hud.muted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Open options"
+                title="Options"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  engineRef.current?.playMenuClick();
+                  setShowOptionsModal(true);
+                }}
+                className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
+              >
+                <PixelGearIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
             </div>
           )}
         </div>
@@ -810,6 +904,7 @@ export default function App() {
           onCreate={(name) => engineRef.current?.startCoop({ create: true, name })}
           onJoin={(roomCode, name) => engineRef.current?.startCoop({ roomCode, name })}
           onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
+          onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
           onClose={() => {
             setShowCoopLobby(false);
             setShowControlsModal(false);
@@ -847,9 +942,35 @@ export default function App() {
         />
       )}
 
-      {/* Mobile-only on-screen touch controls during active solo/online play */}
-      {hud.mode === 'playing' && !hud.defeating && !hud.isLocalCoop && (
+      {showOptionsModal && !showControlsModal && (
+        <OptionsModal
+          hud={hud}
+          onToggleSfx={() => engineRef.current?.toggleMute()}
+          onToggleMusic={() => engineRef.current?.toggleMusicMute()}
+          onChangeSfxVolume={(vol, preview) => engineRef.current?.setSfxVolume(vol, preview)}
+          onChangeMusicVolume={(vol) => engineRef.current?.setMusicVolume(vol)}
+          onToggleCrt={() => engineRef.current?.toggleCrt()}
+          onChangeScreenShake={(mode) => engineRef.current?.setScreenShakeMode(mode)}
+          onToggleHitFlashes={() => engineRef.current?.setHitFlashes(!hud.hitFlashes)}
+          onToggleDamageNumbers={() => engineRef.current?.setDamageNumbers(!hud.damageNumbers)}
+          onToggleDirectionalPointers={() =>
+            engineRef.current?.setDirectionalPointers(!hud.directionalPointers)
+          }
+          onChangeTouchControlsMode={(mode) => engineRef.current?.setTouchControlsMode(mode)}
+          onOpenControlsRemap={() => setShowControlsModal(true)}
+          onResetSettings={() => engineRef.current?.resetSettings()}
+          onClearHighScores={() => engineRef.current?.clearHighScores()}
+          onClose={() => {
+            engineRef.current?.playMenuClick();
+            setShowOptionsModal(false);
+          }}
+        />
+      )}
+
+      {/* Mobile-only on-screen touch controls (respects Options touch mode) */}
+      {hud.mode === 'playing' && !hud.defeating && !hud.isLocalCoop && hud.touchControlsMode !== 'off' && (
         <TouchControls
+          mode={hud.touchControlsMode}
           onMove={(dx, dy) => engineRef.current?.setVirtualMove(dx, dy)}
           onAttack={() => engineRef.current?.triggerVirtualAttack()}
           onDash={() => engineRef.current?.triggerVirtualDash()}

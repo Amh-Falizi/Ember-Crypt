@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CoopRoom, CoopRoomManager } from './coopServer';
+import { VOLATILE_FUSE_SECONDS } from './rules';
 import {
   createDefaultLocalControlSettings,
   findKeyboardConflicts,
@@ -1358,6 +1359,140 @@ test('CoopRoom Combo Guard preserves team combo on hit and synergies emit shatte
   const events = room.drainEvents();
   assert.ok(events.some((e) => e.type === 'shatter'), 'Expected shatter event on chilled lightning target');
   assert.ok(events.some((e) => e.type === 'frost_nova'), 'Expected frost_nova event on chilled kill');
+});
+
+test('CoopRoom applies Run Modifiers (boss_rush and glass_cannon) and records modifier in snapshot', () => {
+  const manager = new CoopRoomManager();
+  const brRoom = manager.getOrCreateRoom('BR01', { modifier: 'boss_rush' });
+  brRoom.addPlayer('h1', 'Host', 'knight');
+  const brSnap = brRoom.getSnapshot();
+  assert.equal(brSnap.modifier, 'boss_rush');
+  assert.equal(brSnap.isBossWave, true);
+
+  const gcRoom = new CoopRoom('GC01', { modifier: 'glass_cannon' });
+  const gp = gcRoom.addPlayer('h1', 'Glass', 'knight')!;
+  assert.equal(gp.maxHp, 4);
+  assert.equal(gp.hp, 4);
+  assert.equal(gcRoom.getSnapshot().modifier, 'glass_cannon');
+});
+
+test('CoopRoom Shieldbearer blocks frontal projectile hits and Volatile detonates after fuse', () => {
+  const room = new CoopRoom('TACT');
+  const p = room.addPlayer('p1', 'Archer', 'archer')!;
+  p.x = 120;
+  p.y = 90;
+  p.invulnTimer = 0;
+
+  const roomAny = room as unknown as {
+    enemies: Array<Record<string, unknown>>;
+    projectiles: Array<Record<string, unknown>>;
+    updateEnemies: (dt: number) => void;
+    updateProjectiles: (dt: number) => void;
+  };
+
+  roomAny.enemies = [
+    {
+      id: 701,
+      kind: 'shieldbearer',
+      x: 160,
+      y: 90,
+      radius: 6,
+      hp: 60,
+      maxHp: 60,
+      dyingTimer: 0,
+      slowTimer: 0,
+      slowFactor: 1,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnTickDamage: 0,
+      flashTimer: 0,
+      knockX: 0,
+      knockY: 0,
+      score: 100,
+      xp: 20,
+      coins: 3,
+      damage: 1,
+      speed: 20,
+      state: 'idle',
+      stateTimer: 0,
+      cooldown: 0,
+      hopPhase: 0,
+      aimX: -1,
+      aimY: 0,
+      facingLeft: true,
+      shieldAngle: Math.PI,
+      slashHitIds: 0,
+      lavaBurnTimer: 0,
+    },
+  ];
+  roomAny.projectiles = [
+    {
+      id: 801,
+      x: 156,
+      y: 90,
+      vx: 160,
+      vy: 0,
+      owner: 'player',
+      attackerId: p.id,
+      damage: 10,
+      knockSpeed: 40,
+      style: 'arrow',
+      life: 1,
+      remainingPierces: 0,
+      hitEnemyIds: new Set<number>(),
+    },
+  ];
+  room.drainEvents();
+  roomAny.updateProjectiles(1 / 60);
+  const blockEvents = room.drainEvents();
+  assert.ok(blockEvents.some((e) => e.type === 'shield_block'), 'Expected shield_block event on frontal hit');
+  assert.ok((roomAny.enemies[0].hp as number) > 55, 'Expected frontal hit damage to be heavily reduced');
+
+  roomAny.enemies = [
+    {
+      id: 702,
+      kind: 'volatile',
+      x: 128,
+      y: 90,
+      radius: 6,
+      hp: 24,
+      maxHp: 24,
+      dyingTimer: 0,
+      slowTimer: 0,
+      slowFactor: 1,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnTickDamage: 0,
+      flashTimer: 0,
+      knockX: 0,
+      knockY: 0,
+      score: 95,
+      xp: 22,
+      coins: 2,
+      damage: 2,
+      speed: 38,
+      state: 'chase',
+      stateTimer: 0,
+      cooldown: 0,
+      hopPhase: 0,
+      aimX: -1,
+      aimY: 0,
+      facingLeft: true,
+      fuseTimer: 0,
+      slashHitIds: 0,
+      lavaBurnTimer: 0,
+    },
+  ];
+  room.drainEvents();
+  let blasted = false;
+  for (let i = 0; i < Math.ceil(VOLATILE_FUSE_SECONDS * 30) + 10; i++) {
+    roomAny.updateEnemies(1 / 30);
+    if (room.drainEvents().some((e) => e.type === 'volatile_blast')) {
+      blasted = true;
+      break;
+    }
+  }
+  assert.equal(blasted, true, 'Expected volatile_blast event after fuse expires');
 });
 
 

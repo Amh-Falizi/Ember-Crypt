@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { TouchControlsMode } from '../game/rules';
 
 interface TouchControlsProps {
+  mode?: TouchControlsMode;
   onMove: (dx: number, dy: number) => void;
   onAttack: () => void;
   onDash: () => void;
@@ -8,9 +10,10 @@ interface TouchControlsProps {
 }
 
 /**
- * Clean on-screen touch D-pad + action buttons rendered ONLY on narrow mobile screens.
+ * Clean on-screen touch D-pad + action buttons (auto = mobile only, on = always, off = hidden).
  */
 export const TouchControls: React.FC<TouchControlsProps> = ({
+  mode = 'auto',
   onMove,
   onAttack,
   onDash,
@@ -68,8 +71,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     }
   };
 
+  if (mode === 'off') return null;
+
   return (
-    <div className="md:hidden fixed inset-x-0 bottom-3 px-4 flex items-end justify-between pointer-events-none z-30">
+    <div
+      className={`${mode === 'auto' ? 'md:hidden ' : ''}fixed inset-x-0 bottom-3 px-4 flex items-end justify-between pointer-events-none z-30`}
+    >
       {/* D-Pad */}
       <div className="grid grid-cols-3 grid-rows-3 gap-1 w-32 h-32 pointer-events-auto">
         <div />

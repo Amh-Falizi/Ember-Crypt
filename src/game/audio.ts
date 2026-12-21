@@ -402,8 +402,11 @@ export class RetroAudio {
   private ctx: AudioContext | null = null;
   private musicGain: GainNode | null = null;
   private musicFilter: BiquadFilterNode | null = null;
+  private sfxGain: GainNode | null = null;
   private muted = false;
   private musicMuted = false;
+  private sfxVolume = 1;
+  private musicVolume = 1;
   private musicTimer: number | null = null;
   private musicTimerStepMs = 0;
   private musicStep = 0;
@@ -412,9 +415,16 @@ export class RetroAudio {
   private musicTrack: MusicTrack = 'menu';
   private musicIntensityLevel = 1;
 
-  constructor(initialMuted = false, initialMusicMuted = false) {
+  constructor(
+    initialMuted = false,
+    initialMusicMuted = false,
+    initialSfxVolume = 1,
+    initialMusicVolume = 1
+  ) {
     this.muted = initialMuted;
     this.musicMuted = initialMusicMuted;
+    this.sfxVolume = Math.max(0, Math.min(1, initialSfxVolume));
+    this.musicVolume = Math.max(0, Math.min(1, initialMusicVolume));
   }
 
   public isMuted(): boolean {
@@ -449,6 +459,30 @@ export class RetroAudio {
     return this.musicMuted;
   }
 
+  public getSfxVolume(): number {
+    return this.sfxVolume;
+  }
+
+  public setSfxVolume(vol: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 1));
+    this.sfxVolume = clamped;
+    if (this.ctx && this.sfxGain) {
+      const now = this.ctx.currentTime;
+      this.sfxGain.gain.cancelScheduledValues(now);
+      this.sfxGain.gain.setTargetAtTime(clamped, now, 0.015);
+    }
+  }
+
+  public getMusicVolume(): number {
+    return this.musicVolume;
+  }
+
+  public setMusicVolume(vol: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 1));
+    this.musicVolume = clamped;
+    this.applyDucking(false);
+  }
+
   private getEffectiveStepMs(track: MusicTrack = this.musicTrack): number {
     const baseMs = TRACKS[track].stepMs;
     const stepsAboveOne = Math.max(0, Math.floor(this.musicIntensityLevel) - 1);
@@ -472,9 +506,13 @@ export class RetroAudio {
         this.musicFilter.type = 'lowpass';
         this.musicFilter.frequency.value = this.musicDucked ? DUCKED_FILTER_HZ : OPEN_FILTER_HZ;
         this.musicGain = this.ctx.createGain();
-        this.musicGain.gain.value = this.musicDucked ? DUCKED_MUSIC_GAIN : OPEN_MUSIC_GAIN;
+        this.musicGain.gain.value =
+          (this.musicDucked ? DUCKED_MUSIC_GAIN : OPEN_MUSIC_GAIN) * this.musicVolume;
         this.musicFilter.connect(this.musicGain);
         this.musicGain.connect(this.ctx.destination);
+        this.sfxGain = this.ctx.createGain();
+        this.sfxGain.gain.value = this.sfxVolume;
+        this.sfxGain.connect(this.ctx.destination);
       }
       if (this.ctx.state === 'suspended') {
         void this.ctx
@@ -499,7 +537,8 @@ export class RetroAudio {
 
   private applyDucking(immediate = false): void {
     if (!this.ctx || !this.musicGain || !this.musicFilter) return;
-    const targetGain = this.musicDucked ? DUCKED_MUSIC_GAIN : OPEN_MUSIC_GAIN;
+    const targetGain =
+      (this.musicDucked ? DUCKED_MUSIC_GAIN : OPEN_MUSIC_GAIN) * this.musicVolume;
     const targetCutoff = this.musicDucked ? DUCKED_FILTER_HZ : OPEN_FILTER_HZ;
     const now = this.ctx.currentTime;
     if (immediate) {
@@ -750,6 +789,7 @@ export class RetroAudio {
       this.ctx = null;
       this.musicGain = null;
       this.musicFilter = null;
+      this.sfxGain = null;
     }
   }
 
@@ -829,7 +869,7 @@ export class RetroAudio {
     gain.gain.linearRampToValueAtTime(volume, now + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.sfxGain ?? this.ctx.destination);
     osc.start(now);
     osc.stop(now + duration + 0.02);
   }
@@ -856,7 +896,7 @@ export class RetroAudio {
 
     source.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.sfxGain ?? this.ctx.destination);
     source.start(now);
     source.stop(now + duration + 0.01);
   }

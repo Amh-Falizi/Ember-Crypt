@@ -108,6 +108,21 @@ export const PixelCrtIcon: React.FC<{ active: boolean; className?: string }> = (
   </svg>
 );
 
+export const PixelGearIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 9 9" className={className} shapeRendering="crispEdges" aria-hidden="true">
+    <path
+      d="M3 0h3v1h1v1h1v1h1v3H8v1H7v1H6v1H3V8H2V7H1V6H0V3h1V2h1V1h1V0z"
+      fill="#0d0814"
+    />
+    <path
+      d="M4 1h1v1h1V1h1v2h1v1H7v1h1v2H6V6H5v2H4V6H3v1H1V5h1V4H1V3h2V1h1z"
+      fill="#f4eedc"
+    />
+    <rect x="3" y="3" width="3" height="3" fill="#1c1428" />
+    <rect x="4" y="4" width="1" height="1" fill="#f7cf4f" />
+  </svg>
+);
+
 export const PixelUpgradeIcon: React.FC<{ id: UpgradeId; className?: string }> = ({
   id,
   className = 'w-8 h-8',

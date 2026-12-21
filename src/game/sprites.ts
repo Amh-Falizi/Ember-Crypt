@@ -42,6 +42,19 @@ export interface SpriteBank {
   boneLichWindup: SpriteVariant;
   boneLichCast: SpriteVariant;
   boneLichDefeat: SpriteVariant;
+  frostWarden: SpriteVariant[];
+  frostWardenWindup: SpriteVariant;
+  frostWardenCast: SpriteVariant;
+  frostWardenDefeat: SpriteVariant;
+  briarSovereign: SpriteVariant[];
+  briarSovereignWindup: SpriteVariant;
+  briarSovereignCast: SpriteVariant;
+  briarSovereignDefeat: SpriteVariant;
+  shieldbearer: SpriteVariant[];
+  shieldbearerDeath: SpriteVariant[];
+  volatile: SpriteVariant[];
+  volatileLunge: SpriteVariant;
+  volatileDeath: SpriteVariant[];
   floors: HTMLCanvasElement[];
   wallTop: HTMLCanvasElement;
   wallFront: HTMLCanvasElement;
@@ -2577,6 +2590,50 @@ const LAVA_2 = [
   '................',
 ];
 
+const FROST_WARDEN_COLORS: Record<string, string> = {
+  d: '#182436',
+  p: '#243a54',
+  s: '#3a5d80',
+  l: '#6c9cc4',
+  a: '#b5d8f0',
+  b: '#2b4766',
+  n: '#4c7ba3',
+  r: '#38b6d6',
+  o: '#7ee6ff',
+  y: '#f4eedc',
+};
+
+const BRIAR_SOVEREIGN_COLORS: Record<string, string> = {
+  d: '#182414',
+  p: '#2b3d24',
+  s: '#3f5732',
+  l: '#5a7846',
+  a: '#8d9b72',
+  w: '#d5e6a8',
+  v: '#2c8c4f',
+  c: '#6de058',
+  r: '#e86a24',
+};
+
+const SHIELDBEARER_COLORS: Record<string, string> = {
+  p: '#2e223d',
+  s: '#4f556e',
+  l: '#7b829c',
+  a: '#9ea2b8',
+  w: '#d8dbe8',
+  b: '#5c4b3a',
+  n: '#f7cf4f',
+  r: '#38b6d6',
+};
+
+const VOLATILE_COLORS: Record<string, string> = {
+  g: '#8f1d2c',
+  m: '#e86a24',
+  w: '#f7cf4f',
+  c: '#ff9c3b',
+  d: '#2c1016',
+};
+
 let cachedBank: SpriteBank | null = null;
 
 export function getSpriteBank(): SpriteBank {
@@ -2636,6 +2693,37 @@ export function getSpriteBank(): SpriteBank {
     boneLichWindup: buildVariant(BONE_LICH_WINDUP),
     boneLichCast: buildVariant(BONE_LICH_CAST),
     boneLichDefeat: buildVariant(BONE_LICH_DEFEAT),
+    frostWarden: [
+      buildVariant(MAGMA_GOLEM_0, false, FROST_WARDEN_COLORS),
+      buildVariant(MAGMA_GOLEM_1, false, FROST_WARDEN_COLORS),
+    ],
+    frostWardenWindup: buildVariant(MAGMA_GOLEM_WINDUP, false, FROST_WARDEN_COLORS),
+    frostWardenCast: buildVariant(MAGMA_GOLEM_CAST, false, FROST_WARDEN_COLORS),
+    frostWardenDefeat: buildVariant(MAGMA_GOLEM_DEFEAT, false, FROST_WARDEN_COLORS),
+    briarSovereign: [
+      buildVariant(BONE_LICH_0, false, BRIAR_SOVEREIGN_COLORS),
+      buildVariant(BONE_LICH_1, false, BRIAR_SOVEREIGN_COLORS),
+    ],
+    briarSovereignWindup: buildVariant(BONE_LICH_WINDUP, false, BRIAR_SOVEREIGN_COLORS),
+    briarSovereignCast: buildVariant(BONE_LICH_CAST, false, BRIAR_SOVEREIGN_COLORS),
+    briarSovereignDefeat: buildVariant(BONE_LICH_DEFEAT, false, BRIAR_SOVEREIGN_COLORS),
+    shieldbearer: [
+      buildVariant(SKELETON_0, false, SHIELDBEARER_COLORS),
+      buildVariant(SKELETON_1, false, SHIELDBEARER_COLORS),
+    ],
+    shieldbearerDeath: [
+      buildVariant(SKELETON_DEATH_0, false, SHIELDBEARER_COLORS),
+      buildVariant(SKELETON_DEATH_1, false, SHIELDBEARER_COLORS),
+    ],
+    volatile: [
+      buildVariant(SLIME_0, false, VOLATILE_COLORS),
+      buildVariant(SLIME_1, false, VOLATILE_COLORS),
+    ],
+    volatileLunge: buildVariant(SLIME_LUNGE, false, VOLATILE_COLORS),
+    volatileDeath: [
+      buildVariant(SLIME_DEATH_0, false, VOLATILE_COLORS),
+      buildVariant(SLIME_DEATH_1, false, VOLATILE_COLORS),
+    ],
     floors: [
       renderMatrix(FLOOR_0),
       renderMatrix(FLOOR_1),

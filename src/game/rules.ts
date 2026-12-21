@@ -10,15 +10,33 @@ export const ROOM_BOTTOM = 160;
 
 export type GameMode = 'title' | 'playing' | 'paused' | 'upgrade' | 'gameover';
 
-export type EnemyKind = 'slime' | 'miniSlime' | 'skeleton' | 'bat' | 'boss';
+export type EnemyKind =
+  | 'slime'
+  | 'miniSlime'
+  | 'skeleton'
+  | 'bat'
+  | 'shieldbearer'
+  | 'volatile'
+  | 'boss';
 
 export type ClassId = 'knight' | 'rogue' | 'mage' | 'archer';
 export type AttackStyle = 'melee' | 'projectile';
 export type ProjectileStyle = 'arrow' | 'bolt' | 'fireball' | 'soul';
-export type BossKind = 'crypt_knight' | 'magma_golem' | 'bone_lich';
+export type BossKind =
+  | 'crypt_knight'
+  | 'magma_golem'
+  | 'bone_lich'
+  | 'frost_warden'
+  | 'briar_sovereign';
 
 export const CLASS_ORDER: readonly ClassId[] = ['knight', 'rogue', 'archer', 'mage'];
-export const BOSS_KINDS: readonly BossKind[] = ['crypt_knight', 'magma_golem', 'bone_lich'];
+export const BOSS_KINDS: readonly BossKind[] = [
+  'crypt_knight',
+  'magma_golem',
+  'bone_lich',
+  'frost_warden',
+  'briar_sovereign',
+];
 
 export const TWIN_SLASH_DELAY = 0.1;
 export const ROGUE_HAND_DELAY = 0.055;
@@ -310,6 +328,20 @@ export const BOSS_DEFS: Record<BossKind, BossDef> = {
     accent: '#8d48c4',
     hpMult: 0.92,
     speedMult: 0.96,
+  },
+  frost_warden: {
+    id: 'frost_warden',
+    name: 'FROST WARDEN',
+    accent: '#38b6d6',
+    hpMult: 1.08,
+    speedMult: 0.94,
+  },
+  briar_sovereign: {
+    id: 'briar_sovereign',
+    name: 'BRIAR SOVEREIGN',
+    accent: '#6de058',
+    hpMult: 1.04,
+    speedMult: 1.02,
   },
 };
 
@@ -901,7 +933,8 @@ export function computeDerivedCombat(
   upgrades: Partial<Record<UpgradeId, number>>,
   classId: ClassId = 'knight',
   activePowerUp: PowerUpId | null = null,
-  activeCurses: readonly CurseId[] = []
+  activeCurses: readonly CurseId[] = [],
+  modifier: RunModifierId = 'standard'
 ) {
   const cls = CLASS_DEFS[classId];
   const swift = upgrades.swift_boots ?? 0;
@@ -933,7 +966,11 @@ export function computeDerivedCombat(
   const baseMoveSpeed = 68 * cls.speedMult * (1 + swift * 0.16);
   const moveSpeed = isHaste ? baseMoveSpeed * 1.2 : baseMoveSpeed;
 
-  const baseDamage = cls.baseDamage * (1 + edge * 0.22) * (hasBloodPact ? 1.3 : 1);
+  const baseDamage =
+    cls.baseDamage *
+    (1 + edge * 0.22) *
+    (hasBloodPact ? 1.3 : 1) *
+    (modifier === 'glass_cannon' ? 2 : 1);
   const slashDamage = Math.round(isFury ? baseDamage * 1.45 : baseDamage);
 
   const baseRadius = cls.slashRadius + edge * (cls.dualArc ? 2 : 3);
@@ -979,7 +1016,7 @@ export function computeDerivedCombat(
     dashInvuln: 0.24 + dash * 0.06,
     twinSlashLevel: twin,
     flameTrailLevel: flame,
-    vampEveryKills: vamp > 0 ? Math.max(3, 7 - vamp) : 0,
+    vampEveryKills: modifier === 'no_hearts' ? 0 : vamp > 0 ? Math.max(3, 7 - vamp) : 0,
     lightningLevel: lightning,
     lightningDamage: lightning > 0 ? 8 + lightning * 6 : 0,
     attackStyle: cls.attackStyle,
@@ -1102,52 +1139,71 @@ export function computeEnemyHpScale(
   return waveScale * levelScale * bossBonus;
 }
 
-export function buildWavePlan(wave: number, playerLevel = 1): WavePlan {
+export function buildWavePlan(
+  wave: number,
+  playerLevel = 1,
+  modifier: RunModifierId = 'standard'
+): WavePlan {
   const w = Math.max(1, Math.floor(wave));
-  const isBossWave = w % 5 === 0;
+  const isBossWave = modifier === 'boss_rush' ? true : w % 5 === 0;
   const spawns: EnemyKind[] = [];
   const spawnModifiers: SpawnModifier[] = [];
   const hpScale = computeEnemyHpScale(w, playerLevel, false);
-  const speedScale = Math.min(1.55, 1 + (w - 1) * 0.045);
+  const rawSpeedScale = Math.min(1.55, 1 + (w - 1) * 0.045);
+  const speedScale = modifier === 'fast_waves' ? Math.min(1.85, rawSpeedScale * 1.22) : rawSpeedScale;
 
   if (isBossWave) {
     spawns.push('boss');
     spawnModifiers.push({ isElite: false, isChampion: false });
-    const escorts = Math.min(4, 1 + Math.floor(w / 5));
+    const escorts =
+      modifier === 'boss_rush'
+        ? Math.min(2, 1 + Math.floor(w / 4))
+        : Math.min(4, 1 + Math.floor(w / 5));
     for (let i = 0; i < escorts; i++) {
-      spawns.push(i % 2 === 0 ? 'skeleton' : 'bat');
+      spawns.push(
+        w >= 3 && i === 1 ? 'volatile' : i % 2 === 0 ? 'skeleton' : 'bat'
+      );
       spawnModifiers.push({
-        isElite: w >= 10 && i === 0,
+        isElite: modifier === 'hyper_gold' || (w >= 10 && i === 0),
         isChampion: false,
       });
     }
     return { wave: w, isBossWave, spawns, spawnModifiers, hpScale, speedScale };
   }
 
-  const totalCount = Math.min(14, 3 + Math.floor(w * 1.45));
+  const baseCount = Math.min(14, 3 + Math.floor(w * 1.45));
+  const totalCount = modifier === 'fast_waves' ? Math.min(16, baseCount + 1) : baseCount;
   for (let i = 0; i < totalCount; i++) {
     if (w === 1) {
       spawns.push(i === totalCount - 1 ? 'bat' : 'slime');
     } else if (w === 2) {
-      spawns.push(i % 3 === 0 ? 'skeleton' : i % 3 === 1 ? 'bat' : 'slime');
+      if (i === totalCount - 1) spawns.push('volatile');
+      else spawns.push(i % 3 === 0 ? 'skeleton' : i % 3 === 1 ? 'bat' : 'slime');
     } else {
-      const mod = (i + w) % 5;
+      const mod = (i + w) % 7;
       if (mod === 0 || mod === 1) spawns.push('slime');
-      else if (mod === 2 || mod === 3) spawns.push('skeleton');
-      else spawns.push('bat');
+      else if (mod === 2) spawns.push('skeleton');
+      else if (mod === 3) spawns.push('bat');
+      else if (mod === 4) spawns.push('shieldbearer');
+      else if (mod === 5) spawns.push('volatile');
+      else spawns.push(i % 2 === 0 ? 'slime' : 'skeleton');
     }
     spawnModifiers.push({ isElite: false, isChampion: false });
   }
 
   // Promote elite variants starting Wave 2, plus periodic mini-boss Champions
-  if (w >= 2) {
+  if (w >= 2 || modifier === 'hyper_gold') {
+    const bonusElites = modifier === 'hyper_gold' ? 2 : 0;
     const eliteQuota = Math.min(
-      Math.max(1, Math.floor(totalCount / 3)),
-      1 + Math.floor((w - 2) / 2)
+      Math.max(1, Math.floor(totalCount / 2) + bonusElites),
+      1 + Math.floor(Math.max(0, w - 2) / 2) + bonusElites
     );
     const hasChampion = w >= 3 && (w % 3 === 0 || w % 5 === 4);
     for (let i = 0; i < eliteQuota; i++) {
-      const idx = Math.min(totalCount - 1, totalCount - 1 - i * 2);
+      const idx =
+        i * 2 < totalCount
+          ? totalCount - 1 - i * 2
+          : Math.max(0, totalCount - 1 - (i - Math.ceil(totalCount / 2)) * 2 - 1);
       if (idx >= 0 && spawnModifiers[idx]) {
         const isChamp = hasChampion && i === 0;
         spawnModifiers[idx] = { isElite: true, isChampion: isChamp };
@@ -1203,6 +1259,26 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
         coins: 1,
         score: 70,
         damage: 1,
+      };
+    case 'shieldbearer':
+      return {
+        hp: Math.round(56 * hpScale),
+        speed: 20 * speedScale,
+        radius: 6,
+        xp: 28,
+        coins: 3,
+        score: 115,
+        damage: 1,
+      };
+    case 'volatile':
+      return {
+        hp: Math.round(24 * hpScale),
+        speed: 38 * speedScale,
+        radius: 6,
+        xp: 22,
+        coins: 2,
+        score: 95,
+        damage: 2,
       };
     case 'boss':
       return {
@@ -2265,7 +2341,8 @@ export const DOOR_TRIGGER_RADIUS = 13;
 
 export function biomeForBoss(bossKind: BossKind): BiomeId {
   if (bossKind === 'magma_golem') return 'magma';
-  if (bossKind === 'bone_lich') return 'frost';
+  if (bossKind === 'frost_warden') return 'frost';
+  if (bossKind === 'briar_sovereign') return 'moss';
   return 'crypt';
 }
 
@@ -2273,14 +2350,23 @@ export function biomeForBoss(bossKind: BossKind): BiomeId {
  * Chamber progression cadence:
  * Waves 1–2 (clear W2 → 2 doors) → Waves 3–4 (clear W4 → Boss door)
  * → Wave 5 Boss (clear W5 → 2 doors) → repeats every 5 waves.
+ * In Boss Rush, every clear opens a Boss door (plus a guaranteed Merchant door).
  */
-export function isChamberClearWave(wave: number): boolean {
+export function isChamberClearWave(
+  wave: number,
+  modifier: RunModifierId = 'standard'
+): boolean {
+  if (modifier === 'boss_rush') return true;
   const w = Math.max(1, Math.floor(wave));
   const mod = w % 5;
   return mod === 0 || mod === 2 || mod === 4;
 }
 
-export function isNextWaveBoss(wave: number): boolean {
+export function isNextWaveBoss(
+  wave: number,
+  modifier: RunModifierId = 'standard'
+): boolean {
+  if (modifier === 'boss_rush') return true;
   return (Math.max(1, Math.floor(wave)) + 1) % 5 === 0;
 }
 
@@ -2375,14 +2461,15 @@ export function rollChamberDoors(
   entrySide: DoorSide,
   rng: () => number = Math.random,
   forcedBossKind?: BossKind,
-  allowMerchantDoor = true
+  allowMerchantDoor = true,
+  modifier: RunModifierId = 'standard'
 ): ChamberDoorDef[] {
   const randPick = <T,>(arr: readonly T[]): T =>
     arr[Math.floor(Math.min(0.999999, Math.max(0, rng())) * arr.length)];
 
   const allowedCurrentSides = ROOM_SHAPE_DEFS[currentShape].validDoorSides;
 
-  if (isNextWaveBoss(currentWave)) {
+  if (isNextWaveBoss(currentWave, modifier)) {
     const bossKind = forcedBossKind ?? pickRandomBossKind(rng);
     const preferredSides: DoorSide[] = allowedCurrentSides.filter((s) => s !== entrySide);
     const sidePool = preferredSides.length > 0 ? preferredSides : allowedCurrentSides;
@@ -2392,7 +2479,7 @@ export function rollChamberDoors(
         ? 'east'
         : sidePool[0] ?? 'north';
     const geo = getDoorGeometry(side);
-    return [
+    const doors: ChamberDoorDef[] = [
       {
         id: 1,
         side,
@@ -2403,6 +2490,21 @@ export function rollChamberDoors(
         targetBossKind: bossKind,
       },
     ];
+    if (modifier === 'boss_rush' && allowMerchantDoor) {
+      const shopSideCandidates = sidePool.filter((s) => s !== side);
+      const shopSide = shopSideCandidates[0] ?? (allowedCurrentSides.find((s) => s !== side) ?? 'east');
+      const shopGeo = getDoorGeometry(shopSide);
+      doors.push({
+        id: 2,
+        side: shopSide,
+        ...shopGeo,
+        targetBiome: currentBiome,
+        targetShape: 'octagon',
+        isBossDoor: false,
+        isMerchantDoor: true,
+      });
+    }
+    return doors;
   }
 
   // Pick 2 distinct doorway walls from the current shape's valid anchor sides
@@ -2549,7 +2651,58 @@ export interface LocalScoreEntry {
   gold: number;
   classId: ClassId;
   mode: 'solo' | 'coop';
+  modifier?: RunModifierId;
   createdAt: number;
+}
+
+export type ScreenShakeMode = 'off' | 'low' | 'full';
+export type TouchControlsMode = 'auto' | 'on' | 'off';
+
+export interface UserSettings {
+  muted: boolean;
+  musicMuted: boolean;
+  sfxVolume: number;
+  musicVolume: number;
+  crt: boolean;
+  screenShake: ScreenShakeMode;
+  hitFlashes: boolean;
+  damageNumbers: boolean;
+  directionalPointers: boolean;
+  touchControlsMode: TouchControlsMode;
+}
+
+export const DEFAULT_USER_SETTINGS: UserSettings = {
+  muted: false,
+  musicMuted: false,
+  sfxVolume: 1,
+  musicVolume: 1,
+  crt: true,
+  screenShake: 'full',
+  hitFlashes: true,
+  damageNumbers: true,
+  directionalPointers: true,
+  touchControlsMode: 'auto',
+};
+
+export function sanitizeVolume(raw: unknown, fallback = 1): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  return Math.max(0, Math.min(1, Math.round(raw * 100) / 100));
+}
+
+export function sanitizeScreenShakeMode(raw: unknown): ScreenShakeMode {
+  if (raw === 'off' || raw === 'low' || raw === 'full') return raw;
+  return 'full';
+}
+
+export function sanitizeTouchControlsMode(raw: unknown): TouchControlsMode {
+  if (raw === 'auto' || raw === 'on' || raw === 'off') return raw;
+  return 'auto';
+}
+
+export function getScreenShakeScale(mode: ScreenShakeMode): number {
+  if (mode === 'off') return 0;
+  if (mode === 'low') return 0.45;
+  return 1;
 }
 
 export interface PersistedRecords {
@@ -2557,10 +2710,18 @@ export interface PersistedRecords {
   bestWave: number;
   muted: boolean;
   musicMuted: boolean;
+  sfxVolume?: number;
+  musicVolume?: number;
   crt: boolean;
+  screenShake?: ScreenShakeMode;
+  hitFlashes?: boolean;
+  damageNumbers?: boolean;
+  directionalPointers?: boolean;
+  touchControlsMode?: TouchControlsMode;
   selectedClass: ClassId;
   lastInitials: string;
   highScores: LocalScoreEntry[];
+  highScoresByModifier?: Partial<Record<RunModifierId, LocalScoreEntry[]>>;
 }
 
 export function sanitizeInitials(raw: unknown): string {
@@ -2587,6 +2748,7 @@ function sanitizeScoreEntry(raw: unknown, index: number): LocalScoreEntry | null
   const createdAt = Number.isFinite(r.createdAt) ? Math.max(0, Math.floor(r.createdAt!)) : 0;
   const id = typeof r.id === 'string' && r.id.length > 0 ? r.id : `legacy_${createdAt}_${index}`;
   const mode: 'solo' | 'coop' = r.mode === 'coop' ? 'coop' : 'solo';
+  const modifier = sanitizeRunModifier(r.modifier);
   return {
     id,
     initials,
@@ -2596,8 +2758,31 @@ function sanitizeScoreEntry(raw: unknown, index: number): LocalScoreEntry | null
     gold,
     classId: sanitizeClassId(r.classId),
     mode,
+    modifier,
     createdAt,
   };
+}
+
+export function createEmptyModifierScores(): Record<RunModifierId, LocalScoreEntry[]> {
+  return {
+    standard: [],
+    fast_waves: [],
+    boss_rush: [],
+    no_hearts: [],
+    hyper_gold: [],
+    glass_cannon: [],
+  };
+}
+
+export function getScoresForModifier(
+  records: Pick<PersistedRecords, 'highScores' | 'highScoresByModifier'>,
+  modifier: RunModifierId
+): LocalScoreEntry[] {
+  const byMod = records.highScoresByModifier;
+  if (byMod && Array.isArray(byMod[modifier])) {
+    return byMod[modifier]!;
+  }
+  return modifier === 'standard' ? records.highScores : [];
 }
 
 export function qualifiesForHighScores(
@@ -2627,18 +2812,36 @@ export function insertHighScore(
   return base.sort(compareHighScores).slice(0, Math.max(0, limit));
 }
 
+export function insertModifierHighScore(
+  records: PersistedRecords,
+  modifier: RunModifierId,
+  entry: LocalScoreEntry,
+  limit = MAX_HIGH_SCORES
+): PersistedRecords {
+  const current = createEmptyModifierScores();
+  for (const mod of RUN_MODIFIER_ORDER) {
+    current[mod] = [...getScoresForModifier(records, mod)];
+  }
+  const taggedEntry: LocalScoreEntry = { ...entry, modifier };
+  current[modifier] = insertHighScore(current[modifier], taggedEntry, limit);
+  return {
+    ...records,
+    highScores: current.standard,
+    highScoresByModifier: current,
+  };
+}
+
 const STORAGE_KEY = 'ember_crypt_records_v1';
 
 export function loadRecords(): PersistedRecords {
   const fallback: PersistedRecords = {
     highScore: 0,
     bestWave: 0,
-    muted: false,
-    musicMuted: false,
-    crt: true,
+    ...DEFAULT_USER_SETTINGS,
     selectedClass: 'knight',
     lastInitials: '',
     highScores: [],
+    highScoresByModifier: createEmptyModifierScores(),
   };
   try {
     if (typeof localStorage === 'undefined') return fallback;
@@ -2646,20 +2849,46 @@ export function loadRecords(): PersistedRecords {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedRecords>;
     const rawScores = Array.isArray(parsed.highScores) ? parsed.highScores : [];
-    const highScores = rawScores
+    const legacyStandard = rawScores
       .map((item, idx) => sanitizeScoreEntry(item, idx))
       .filter((item): item is LocalScoreEntry => item !== null)
       .sort(compareHighScores)
       .slice(0, MAX_HIGH_SCORES);
+
+    const byModifier = createEmptyModifierScores();
+    const rawMap = parsed.highScoresByModifier;
+    if (rawMap && typeof rawMap === 'object') {
+      for (const mod of RUN_MODIFIER_ORDER) {
+        const list = Array.isArray(rawMap[mod]) ? rawMap[mod]! : [];
+        byModifier[mod] = list
+          .map((item, idx) => sanitizeScoreEntry({ ...item, modifier: mod }, idx))
+          .filter((item): item is LocalScoreEntry => item !== null)
+          .sort(compareHighScores)
+          .slice(0, MAX_HIGH_SCORES);
+      }
+    }
+    if (byModifier.standard.length === 0 && legacyStandard.length > 0) {
+      byModifier.standard = legacyStandard;
+    }
+
     return {
       highScore: Number.isFinite(parsed.highScore) ? Math.max(0, Math.floor(parsed.highScore!)) : 0,
       bestWave: Number.isFinite(parsed.bestWave) ? Math.max(0, Math.floor(parsed.bestWave!)) : 0,
       muted: Boolean(parsed.muted),
       musicMuted: Boolean(parsed.musicMuted),
+      sfxVolume: sanitizeVolume(parsed.sfxVolume, 1),
+      musicVolume: sanitizeVolume(parsed.musicVolume, 1),
       crt: parsed.crt === undefined ? true : Boolean(parsed.crt),
+      screenShake: sanitizeScreenShakeMode(parsed.screenShake),
+      hitFlashes: parsed.hitFlashes === undefined ? true : Boolean(parsed.hitFlashes),
+      damageNumbers: parsed.damageNumbers === undefined ? true : Boolean(parsed.damageNumbers),
+      directionalPointers:
+        parsed.directionalPointers === undefined ? true : Boolean(parsed.directionalPointers),
+      touchControlsMode: sanitizeTouchControlsMode(parsed.touchControlsMode),
       selectedClass: sanitizeClassId(parsed.selectedClass),
       lastInitials: sanitizeInitials(parsed.lastInitials),
-      highScores,
+      highScores: byModifier.standard,
+      highScoresByModifier: byModifier,
     };
   } catch {
     return fallback;
@@ -3087,6 +3316,134 @@ export function rollMerchantRoomPedestals(
   }
 
   return pedestals;
+}
+
+// ============================================================
+// RUN MODIFIERS & TACTICAL ENEMY CONSTANTS / HELPERS
+// ============================================================
+
+export type RunModifierId =
+  | 'standard'
+  | 'fast_waves'
+  | 'boss_rush'
+  | 'no_hearts'
+  | 'hyper_gold'
+  | 'glass_cannon';
+
+export interface RunModifierDef {
+  id: RunModifierId;
+  name: string;
+  shortLabel: string;
+  desc: string;
+  scoreMult: number;
+  accent: string;
+}
+
+export const RUN_MODIFIER_ORDER: readonly RunModifierId[] = [
+  'standard',
+  'fast_waves',
+  'boss_rush',
+  'no_hearts',
+  'hyper_gold',
+  'glass_cannon',
+];
+
+export const RUN_MODIFIER_DEFS: Record<RunModifierId, RunModifierDef> = {
+  standard: {
+    id: 'standard',
+    name: 'STANDARD',
+    shortLabel: 'STD',
+    desc: 'Classic crypt run',
+    scoreMult: 1.0,
+    accent: '#f7cf4f',
+  },
+  fast_waves: {
+    id: 'fast_waves',
+    name: 'FAST WAVES',
+    shortLabel: 'FAST',
+    desc: 'Faster spawns & foes',
+    scoreMult: 1.2,
+    accent: '#e86a24',
+  },
+  boss_rush: {
+    id: 'boss_rush',
+    name: 'BOSS RUSH',
+    shortLabel: 'BOSS',
+    desc: 'Boss every wave + shop',
+    scoreMult: 1.5,
+    accent: '#c92a3e',
+  },
+  no_hearts: {
+    id: 'no_hearts',
+    name: 'NO HEARTS',
+    shortLabel: 'NO HP',
+    desc: 'No heart drops or vamp',
+    scoreMult: 1.35,
+    accent: '#ff6b81',
+  },
+  hyper_gold: {
+    id: 'hyper_gold',
+    name: 'HYPER GOLD',
+    shortLabel: 'GOLD',
+    desc: '2x coins & extra elites',
+    scoreMult: 1.1,
+    accent: '#f7cf4f',
+  },
+  glass_cannon: {
+    id: 'glass_cannon',
+    name: 'GLASS CANNON',
+    shortLabel: 'GLASS',
+    desc: '2x DMG, half max HP',
+    scoreMult: 1.6,
+    accent: '#8d48c4',
+  },
+};
+
+export function sanitizeRunModifier(raw: unknown): RunModifierId {
+  if (
+    raw === 'standard' ||
+    raw === 'fast_waves' ||
+    raw === 'boss_rush' ||
+    raw === 'no_hearts' ||
+    raw === 'hyper_gold' ||
+    raw === 'glass_cannon'
+  ) {
+    return raw;
+  }
+  return 'standard';
+}
+
+export function computeGlassCannonMaxHp(baseMaxHp: number): number {
+  return Math.max(2, Math.floor(baseMaxHp / 2));
+}
+
+export const SHIELDBEARER_BLOCK_HALF_ARC = Math.PI * 0.42;
+export const SHIELDBEARER_BLOCK_MULT = 0.2;
+
+export function isShieldBlockingHit(
+  shieldAngle: number,
+  enemyX: number,
+  enemyY: number,
+  sourceX: number,
+  sourceY: number
+): boolean {
+  const dx = sourceX - enemyX;
+  const dy = sourceY - enemyY;
+  if (dx * dx + dy * dy < 0.01) return false;
+  const toSource = Math.atan2(dy, dx);
+  let diff = toSource - shieldAngle;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return Math.abs(diff) <= SHIELDBEARER_BLOCK_HALF_ARC;
+}
+
+export const VOLATILE_TRIGGER_RADIUS = 26;
+export const VOLATILE_FUSE_SECONDS = 1.0;
+export const VOLATILE_BLAST_RADIUS = 38;
+export const VOLATILE_BLAST_PLAYER_DAMAGE = 2;
+
+export function getVolatileBlastEnemyDamage(wave: number): number {
+  return Math.max(28, Math.round(32 + Math.max(1, wave) * 4));
 }
 
 

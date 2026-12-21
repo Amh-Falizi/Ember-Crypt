@@ -13,6 +13,22 @@ import {
   BOSS_FROST_SLOW_FACTOR,
   BOSS_KINDS,
   BOSS_ROOM_SHAPES,
+  computeGlassCannonMaxHp,
+  getScoresForModifier,
+  getVolatileBlastEnemyDamage,
+  insertModifierHighScore,
+  isShieldBlockingHit,
+  RUN_MODIFIER_DEFS,
+  RUN_MODIFIER_ORDER,
+  sanitizeRunModifier,
+  SHIELDBEARER_BLOCK_MULT,
+  DEFAULT_USER_SETTINGS,
+  getScreenShakeScale,
+  sanitizeScreenShakeMode,
+  sanitizeTouchControlsMode,
+  sanitizeVolume,
+  VOLATILE_BLAST_RADIUS,
+  VOLATILE_FUSE_SECONDS,
   buildMeleeSlashSchedule,
   buildWavePlan,
   clampEntityToRoom,
@@ -1000,6 +1016,110 @@ test('economy rebalance reduces coin drops and escalates merchant upgrade prices
   assert.equal(indivSecond, Math.round(indivFirst * 1.5));
 
   assert.equal(getMerchantRerollCost(1, 0), 10);
+});
+
+test('Frost Warden and Briar Sovereign expand boss roster and biome mapping', () => {
+  assert.equal(BOSS_KINDS.length, 5);
+  assert.equal(biomeForBoss('frost_warden'), 'frost');
+  assert.equal(biomeForBoss('briar_sovereign'), 'moss');
+  assert.equal(biomeForBoss('magma_golem'), 'magma');
+  assert.equal(biomeForBoss('crypt_knight'), 'crypt');
+  assert.equal(biomeForBoss('bone_lich'), 'crypt');
+  assert.equal(getBossDef('frost_warden').name, 'FROST WARDEN');
+  assert.equal(getBossDef('briar_sovereign').name, 'BRIAR SOVEREIGN');
+});
+
+test('Shieldbearer blocks frontal hits while flanking passes through, and Volatile blast scales', () => {
+  assert.equal(isShieldBlockingHit(0, 100, 100, 120, 100), true);
+  assert.equal(isShieldBlockingHit(0, 100, 100, 80, 100), false);
+  assert.equal(isShieldBlockingHit(0, 100, 100, 100, 80), false);
+  assert.ok(SHIELDBEARER_BLOCK_MULT < 0.5);
+  assert.ok(VOLATILE_FUSE_SECONDS >= 0.8);
+  assert.ok(VOLATILE_BLAST_RADIUS >= 24);
+  assert.ok(getVolatileBlastEnemyDamage(5) > getVolatileBlastEnemyDamage(1));
+});
+
+test('Run modifiers adjust wave plans, combat math, doors, and separate high-score tabs', () => {
+  assert.equal(RUN_MODIFIER_ORDER.length, 6);
+  assert.equal(sanitizeRunModifier('boss_rush'), 'boss_rush');
+  assert.equal(sanitizeRunModifier('invalid_mod'), 'standard');
+
+  const brPlan = buildWavePlan(1, 1, 'boss_rush');
+  assert.equal(brPlan.isBossWave, true);
+  assert.equal(isChamberClearWave(1, 'boss_rush'), true);
+  assert.equal(isNextWaveBoss(1, 'boss_rush'), true);
+  const brDoors = rollChamberDoors(1, 'crypt', 'hall', 'south', () => 0.99, 'frost_warden', true, 'boss_rush');
+  assert.equal(brDoors.some((d) => d.isBossDoor), true);
+  assert.equal(brDoors.some((d) => d.isMerchantDoor), true);
+
+  const stdPlan = buildWavePlan(3, 1, 'standard');
+  const fastPlan = buildWavePlan(3, 1, 'fast_waves');
+  assert.ok(fastPlan.speedScale > stdPlan.speedScale);
+
+  const goldPlan = buildWavePlan(2, 1, 'hyper_gold');
+  const goldElites = goldPlan.spawnModifiers.filter((m) => m.isElite).length;
+  const stdElites = buildWavePlan(2, 1, 'standard').spawnModifiers.filter((m) => m.isElite).length;
+  assert.ok(goldElites >= stdElites + 2);
+
+  const stdCombat = computeDerivedCombat({ vampiric_blade: 1 }, 'knight', null, [], 'standard');
+  const glassCombat = computeDerivedCombat({ vampiric_blade: 1 }, 'knight', null, [], 'glass_cannon');
+  const noHpCombat = computeDerivedCombat({ vampiric_blade: 1 }, 'knight', null, [], 'no_hearts');
+  assert.equal(glassCombat.slashDamage, stdCombat.slashDamage * 2);
+  assert.equal(computeGlassCannonMaxHp(8), 4);
+  assert.equal(noHpCombat.vampEveryKills, 0);
+  assert.ok(RUN_MODIFIER_DEFS.glass_cannon.scoreMult > 1);
+
+  let recs = loadRecords();
+  recs = insertModifierHighScore(recs, 'standard', {
+    id: 's1',
+    initials: 'AAA',
+    score: 500,
+    wave: 4,
+    gold: 25,
+    kills: 20,
+    classId: 'knight',
+    mode: 'solo',
+    createdAt: 1,
+  });
+  recs = insertModifierHighScore(recs, 'boss_rush', {
+    id: 'b1',
+    initials: 'BBB',
+    score: 1200,
+    wave: 6,
+    gold: 40,
+    kills: 15,
+    classId: 'archer',
+    mode: 'solo',
+    createdAt: 2,
+  });
+  assert.equal(getScoresForModifier(recs, 'standard')[0].initials, 'AAA');
+  assert.equal(getScoresForModifier(recs, 'boss_rush')[0].initials, 'BBB');
+  assert.equal(getScoresForModifier(recs, 'no_hearts').length, 0);
+});
+
+test('User settings defaults, sanitizers, and screen shake scale validate bounds safely', () => {
+  assert.equal(DEFAULT_USER_SETTINGS.sfxVolume, 1);
+  assert.equal(DEFAULT_USER_SETTINGS.musicVolume, 1);
+  assert.equal(DEFAULT_USER_SETTINGS.screenShake, 'full');
+  assert.equal(DEFAULT_USER_SETTINGS.hitFlashes, true);
+  assert.equal(DEFAULT_USER_SETTINGS.damageNumbers, true);
+  assert.equal(DEFAULT_USER_SETTINGS.directionalPointers, true);
+  assert.equal(DEFAULT_USER_SETTINGS.touchControlsMode, 'auto');
+
+  assert.equal(sanitizeVolume(1.5), 1);
+  assert.equal(sanitizeVolume(-0.2), 0);
+  assert.equal(sanitizeVolume(0.354), 0.35);
+  assert.equal(sanitizeVolume('bad', 0.6), 0.6);
+
+  assert.equal(sanitizeScreenShakeMode('low'), 'low');
+  assert.equal(sanitizeScreenShakeMode('extreme'), 'full');
+  assert.equal(getScreenShakeScale('off'), 0);
+  assert.equal(getScreenShakeScale('low'), 0.45);
+  assert.equal(getScreenShakeScale('full'), 1);
+
+  assert.equal(sanitizeTouchControlsMode('on'), 'on');
+  assert.equal(sanitizeTouchControlsMode('off'), 'off');
+  assert.equal(sanitizeTouchControlsMode('tablet'), 'auto');
 });
 
 

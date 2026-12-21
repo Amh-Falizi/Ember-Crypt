@@ -15,6 +15,7 @@ import {
   ProjectileStyle,
   Rect,
   RoomShapeId,
+  RunModifierId,
   ShiftBlockDef,
   SpikeDef,
   UpgradeDef,
@@ -89,6 +90,8 @@ export interface NetEnemyState {
   isChampion?: boolean;
   burning?: boolean;
   chilled?: boolean;
+  shieldAngle?: number;
+  fuseTimer?: number;
 }
 
 export interface NetPropState {
@@ -170,6 +173,7 @@ export interface NetRoomSnapshot {
   inMerchantRoom?: boolean;
   activeCurses?: CurseId[];
   pedestals?: MerchantPedestal[];
+  modifier?: RunModifierId;
 }
 
 export type NetRoomDeltaSnapshot = Omit<
@@ -247,14 +251,23 @@ export type NetEvent =
   | { type: 'purchase'; x: number; y: number; label: string; accent: string; cost: number }
   | { type: 'shrine_accept'; x: number; y: number; curseId: CurseId; label: string; accent: string }
   | { type: 'pedestal_denied'; x: number; y: number }
+  | { type: 'shield_block'; x: number; y: number }
+  | { type: 'volatile_blast'; x: number; y: number; radius: number }
   | { type: 'gameover' }
   | { type: 'restart' };
 
 // Client -> Server messages
 export type ClientMessage =
-  | { type: 'join'; roomCode?: string; name?: string; create?: boolean; classId?: ClassId }
+  | {
+      type: 'join';
+      roomCode?: string;
+      name?: string;
+      create?: boolean;
+      classId?: ClassId;
+      modifier?: RunModifierId;
+    }
   | { type: 'input'; dx: number; dy: number; slash: boolean; dash: boolean; aimLock?: boolean }
-  | { type: 'restart' }
+  | { type: 'restart'; modifier?: RunModifierId }
   | { type: 'upgrade'; index: number }
   | { type: 'ping' };
 
@@ -267,6 +280,7 @@ export type ServerMessage =
       roomCode: string;
       name: string;
       classId: ClassId;
+      modifier?: RunModifierId;
     }
   | { type: 'error'; message: string }
   | { type: 'state'; snapshot: NetRoomDeltaSnapshot }
