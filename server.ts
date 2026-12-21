@@ -7,6 +7,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { CoopRoomManager } from './src/game/coopServer';
 import {
   ClientMessage,
+  NetRoomDeltaSnapshot,
+  NetRoomSnapshot,
   ServerMessage,
   sanitizeRoomCode,
 } from './src/game/protocol';
@@ -15,7 +17,7 @@ const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const MAX_WS_PAYLOAD_BYTES = 4096;
 const MAX_ROOMS = 64;
-const MAX_MESSAGES_PER_SEC = 60;
+const MAX_MESSAGES_PER_SEC = 120;
 const JOIN_COOLDOWN_MS = 1000;
 const HEARTBEAT_INTERVAL_MS = 30000;
 
@@ -23,6 +25,7 @@ interface ClientConn {
   id: string;
   ws: WebSocket;
   roomCode: string | null;
+  lastSentLayoutVersion: number;
   isAlive: boolean;
   msgWindowStart: number;
   msgCount: number;
@@ -64,10 +67,14 @@ async function startServer() {
   });
 
   wss.on('connection', (ws) => {
+    const rawSocket = (ws as unknown as { _socket?: { setNoDelay?: (on: boolean) => void } })._socket;
+    rawSocket?.setNoDelay?.(true);
+
     const conn: ClientConn = {
       id: crypto.randomUUID(),
       ws,
       roomCode: null,
+      lastSentLayoutVersion: 0,
       isAlive: true,
       msgWindowStart: Date.now(),
       msgCount: 0,
@@ -144,6 +151,7 @@ async function startServer() {
         }
 
         conn.roomCode = room.roomCode;
+        conn.lastSentLayoutVersion = room.getLayoutVersion();
         sendJson(ws, {
           type: 'joined',
           playerId: player.id,
@@ -152,7 +160,7 @@ async function startServer() {
           name: player.name,
           classId: player.classId,
         });
-        sendJson(ws, { type: 'state', snapshot: room.getSnapshot() });
+        sendJson(ws, { type: 'state', snapshot: room.getSnapshot(true) });
         const pendingLevelUp = room.getPendingLevelUpEvent();
         if (pendingLevelUp) {
           sendJson(ws, { type: 'events', events: [pendingLevelUp] });
@@ -202,7 +210,7 @@ async function startServer() {
     }
   }, HEARTBEAT_INTERVAL_MS);
 
-  // Authoritative 30Hz simulation loop, 15Hz state broadcast
+  // Authoritative ~60Hz simulation loop, ~30Hz delta state broadcast + immediate events
   let tickCount = 0;
   let lastTick = Date.now();
   const simInterval = setInterval(() => {
@@ -212,26 +220,35 @@ async function startServer() {
     tickCount += 1;
 
     roomManager.cleanupEmptyRooms();
-    const shouldBroadcastState = tickCount % 2 === 0; // ~15Hz-20Hz crisp sync
+    const shouldBroadcastState = tickCount % 2 === 0; // ~30Hz crisp sync
 
     for (const room of roomManager.getAllRooms()) {
       room.step(dt);
       const events = room.drainEvents();
-      const snapshot = shouldBroadcastState ? room.getSnapshot() : null;
+      if (events.length === 0 && !shouldBroadcastState) continue;
 
-      if (events.length === 0 && !snapshot) continue;
+      const layoutVersion = room.getLayoutVersion();
+      let fullSnapshot: NetRoomSnapshot | null = null;
+      let deltaSnapshot: NetRoomDeltaSnapshot | null = null;
 
       for (const conn of clients.values()) {
         if (conn.roomCode !== room.roomCode) continue;
         if (events.length > 0) {
           sendJson(conn.ws, { type: 'events', events });
         }
-        if (snapshot) {
-          sendJson(conn.ws, { type: 'state', snapshot });
+        if (shouldBroadcastState) {
+          if (conn.lastSentLayoutVersion !== layoutVersion) {
+            if (!fullSnapshot) fullSnapshot = room.getSnapshot(true);
+            sendJson(conn.ws, { type: 'state', snapshot: fullSnapshot });
+            conn.lastSentLayoutVersion = layoutVersion;
+          } else {
+            if (!deltaSnapshot) deltaSnapshot = room.getSnapshot(false);
+            sendJson(conn.ws, { type: 'state', snapshot: deltaSnapshot });
+          }
         }
       }
     }
-  }, 33);
+  }, 16);
 
   server.on('close', () => {
     clearInterval(simInterval);

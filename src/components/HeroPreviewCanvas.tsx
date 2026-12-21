@@ -4,6 +4,8 @@ import { getHeroSpritesForClassAndSlot } from '../game/sprites';
 
 interface HeroPreviewCanvasProps {
   classId: ClassId;
+  slot?: number;
+  glowColor?: string;
   className?: string;
 }
 
@@ -12,6 +14,8 @@ interface HeroPreviewCanvasProps {
  */
 export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
   classId,
+  slot = 0,
+  glowColor,
   className = '',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -26,7 +30,7 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const heroSet = getHeroSpritesForClassAndSlot(classId, 0);
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot);
     let rafId = 0;
     let lastTs = performance.now();
     let elapsed = 0;
@@ -39,8 +43,11 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
       ctx.clearRect(0, 0, 24, 24);
 
       // Subtle grounded pedestal glow & contact shadow
-      ctx.fillStyle = 'rgba(232, 106, 36, 0.16)';
+      ctx.save();
+      ctx.fillStyle = glowColor ?? '#e86a24';
+      ctx.globalAlpha = 0.22;
       ctx.fillRect(4, 17, 16, 4);
+      ctx.restore();
       ctx.fillStyle = 'rgba(13, 8, 20, 0.65)';
       ctx.fillRect(7, 18, 10, 3);
 
@@ -92,7 +99,7 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [classId]);
+  }, [classId, slot, glowColor]);
 
   return (
     <canvas

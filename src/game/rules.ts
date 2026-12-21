@@ -775,7 +775,8 @@ export function rollUpgradeChoices(
   rng: () => number = Math.random,
   count = 3,
   classId?: ClassId,
-  currentMaxHp?: number
+  currentMaxHp?: number,
+  excludeIds?: ReadonlySet<UpgradeId>
 ): UpgradeDef[] {
   const heartCapped =
     classId !== undefined &&
@@ -787,7 +788,22 @@ export function rollUpgradeChoices(
     return (currentUpgrades[u.id] ?? 0) < u.maxLevel;
   });
   const fallbackPool = UPGRADE_POOL.filter((u) => !(u.id === 'max_heart' && heartCapped));
-  const pool = [...(eligible.length >= count ? eligible : fallbackPool)];
+  const preferredEligible =
+    excludeIds && excludeIds.size > 0
+      ? eligible.filter((u) => !excludeIds.has(u.id))
+      : eligible;
+  const preferredFallback =
+    excludeIds && excludeIds.size > 0
+      ? fallbackPool.filter((u) => !excludeIds.has(u.id))
+      : fallbackPool;
+
+  const pool = [...(preferredEligible.length >= count
+    ? preferredEligible
+    : eligible.length >= count
+      ? eligible
+      : preferredFallback.length >= count
+        ? preferredFallback
+        : fallbackPool)];
   const picks: UpgradeDef[] = [];
 
   while (picks.length < count && pool.length > 0) {

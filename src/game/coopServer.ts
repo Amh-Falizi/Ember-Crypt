@@ -2,6 +2,7 @@ import {
   MAX_PLAYERS_PER_ROOM,
   NetEvent,
   NetPlayerState,
+  NetRoomDeltaSnapshot,
   NetRoomSnapshot,
   sanitizePlayerName,
   sanitizeRoomCode,
@@ -80,6 +81,7 @@ import {
   tickLavaPools,
   triggerRandomShift,
   UpgradeDef,
+  UpgradeId,
 } from './rules';
 
 interface ServerPlayer {
@@ -115,6 +117,9 @@ interface ServerPlayer {
   coins: number;
   pendingSlashes: ScheduledMeleeStrike[];
   activePowerUp: ActivePowerUp | null;
+  upgrades: Partial<Record<UpgradeId, number>>;
+  bonusMaxHp: number;
+  vampKillCounter: number;
 }
 
 interface ServerEnemy {
@@ -167,6 +172,7 @@ interface ServerProp {
 }
 
 interface ServerProjectile {
+  id: number;
   x: number;
   y: number;
   vx: number;
@@ -246,6 +252,7 @@ export class CoopRoom {
   private phase: 'playing' | 'gameover' = 'playing';
   private elapsedTime = 0;
   private layoutStartTime = 0;
+  private layoutVersion = 1;
   private wave = 1;
   private isBossWave = false;
   private activeBossKind?: BossKind;
@@ -273,9 +280,13 @@ export class CoopRoom {
   private doorCountdown = 0;
   private entrySide: DoorSide = 'south';
   private pendingForcedBossKind?: BossKind;
+  public readonly upgradeMode: 'shared' | 'individual';
+  private playerUpgradeChoices = new Map<string, UpgradeDef[]>();
+  private playerLockedUpgrade = new Map<string, number>();
 
-  constructor(roomCode: string) {
+  constructor(roomCode: string, options?: { upgradeMode?: 'shared' | 'individual' }) {
     this.roomCode = sanitizeRoomCode(roomCode) || 'CRYPT';
+    this.upgradeMode = options?.upgradeMode ?? 'shared';
     this.setChamberState('crypt', 'hall', 'south');
     this.beginWave(1);
   }
@@ -341,6 +352,9 @@ export class CoopRoom {
       coins: 0,
       pendingSlashes: [],
       activePowerUp: null,
+      upgrades: {},
+      bonusMaxHp: 0,
+      vampKillCounter: 0,
     };
 
     this.players.set(id, player);
@@ -352,6 +366,11 @@ export class CoopRoom {
 
   public removePlayer(id: string): void {
     this.players.delete(id);
+    this.playerUpgradeChoices.delete(id);
+    this.playerLockedUpgrade.delete(id);
+    if (this.upgradeMode === 'individual' && this.playerUpgradeChoices.size > 0) {
+      this.maybeFinalizeIndividualUpgrades();
+    }
     if (this.hostPlayerId === id) {
       let nextHost: ServerPlayer | null = null;
       for (const candidate of this.players.values()) {
@@ -389,7 +408,114 @@ export class CoopRoom {
     if (dash) p.dashBuffer = 0.14;
   }
 
+  private getPlayerUpgrades(p?: ServerPlayer): Partial<Record<UpgradeId, number>> {
+    if (this.upgradeMode === 'individual' && p) {
+      return p.upgrades;
+    }
+    return this.stats.upgrades;
+  }
+
+  public isUpgradePending(): boolean {
+    if (this.upgradeMode === 'individual') {
+      return this.playerUpgradeChoices.size > 0;
+    }
+    return this.upgradeBannerChoices.length > 0;
+  }
+
+  public getIndividualUpgradeStates(): Array<{
+    playerId: string;
+    slot: number;
+    name: string;
+    classId: ClassId;
+    choices: UpgradeDef[];
+    lockedIndex: number | null;
+    activeUpgrades: Partial<Record<UpgradeId, number>>;
+  }> {
+    if (this.upgradeMode !== 'individual') return [];
+    const list = Array.from(this.players.values())
+      .filter((p) => this.playerUpgradeChoices.has(p.id))
+      .sort((a, b) => a.slot - b.slot);
+    return list.map((p) => ({
+      playerId: p.id,
+      slot: p.slot,
+      name: p.name,
+      classId: p.classId,
+      choices: this.playerUpgradeChoices.get(p.id) ?? [],
+      lockedIndex: this.playerLockedUpgrade.has(p.id)
+        ? this.playerLockedUpgrade.get(p.id)!
+        : null,
+      activeUpgrades: { ...p.upgrades },
+    }));
+  }
+
+  private rollIndividualUpgrades(): void {
+    this.playerUpgradeChoices.clear();
+    this.playerLockedUpgrade.clear();
+    const sorted = Array.from(this.players.values()).sort((a, b) => a.slot - b.slot);
+    const claimedIds = new Set<UpgradeId>();
+    for (const p of sorted) {
+      const choices = rollUpgradeChoices(
+        p.upgrades,
+        Math.random,
+        3,
+        p.classId,
+        p.maxHp,
+        claimedIds
+      );
+      this.playerUpgradeChoices.set(p.id, choices);
+      for (const c of choices) {
+        claimedIds.add(c.id);
+      }
+    }
+  }
+
+  public lockIndividualUpgrade(playerId: string, index: number): boolean {
+    if (this.upgradeMode !== 'individual') return false;
+    const choices = this.playerUpgradeChoices.get(playerId);
+    if (!choices || !Number.isInteger(index) || index < 0 || index >= choices.length) {
+      return false;
+    }
+    this.playerLockedUpgrade.set(playerId, index);
+    return this.maybeFinalizeIndividualUpgrades();
+  }
+
+  public unlockIndividualUpgrade(playerId: string): void {
+    if (this.upgradeMode !== 'individual') return;
+    if (this.playerUpgradeChoices.size === 0) return;
+    this.playerLockedUpgrade.delete(playerId);
+  }
+
+  private maybeFinalizeIndividualUpgrades(): boolean {
+    if (this.playerUpgradeChoices.size === 0) return false;
+    for (const pid of this.playerUpgradeChoices.keys()) {
+      if (!this.playerLockedUpgrade.has(pid)) return false;
+    }
+    for (const [pid, choices] of this.playerUpgradeChoices.entries()) {
+      const p = this.players.get(pid);
+      const idx = this.playerLockedUpgrade.get(pid);
+      if (!p || idx === undefined) continue;
+      const picked = choices[idx];
+      if (!picked) continue;
+      const prevLvl = p.upgrades[picked.id] ?? 0;
+      p.upgrades = { ...p.upgrades, [picked.id]: prevLvl + 1 };
+      if (picked.id === 'max_heart') {
+        const cap = CLASS_DEFS[p.classId].maxHpCap;
+        p.bonusMaxHp = Math.min(8, p.bonusMaxHp + 2);
+        p.maxHp = Math.min(cap, CLASS_DEFS[p.classId].maxHp + p.bonusMaxHp);
+        if (!p.downed) {
+          p.hp = Math.min(p.maxHp, p.hp + 2);
+        }
+      }
+      p.invulnTimer = Math.max(p.invulnTimer, 0.7);
+      this.pendingEvents.push({ type: 'upgrade_picked', name: `${p.name}: ${picked.name}`, accent: picked.accent });
+    }
+    this.playerUpgradeChoices.clear();
+    this.playerLockedUpgrade.clear();
+    return true;
+  }
+
   public applyUpgradeChoice(index: number): void {
+    if (this.upgradeMode === 'individual') return;
     if (this.upgradeBannerChoices.length === 0) return;
     if (!Number.isInteger(index) || index < 0 || index >= this.upgradeBannerChoices.length) return;
     const picked = this.upgradeBannerChoices[index];
@@ -431,6 +557,8 @@ export class CoopRoom {
     this.vampKillCounter = 0;
     this.upgradeBannerChoices = [];
     this.upgradeTimer = 0;
+    this.playerUpgradeChoices.clear();
+    this.playerLockedUpgrade.clear();
     this.pendingForcedBossKind = undefined;
     this.setChamberState('crypt', 'hall', 'south');
 
@@ -447,16 +575,25 @@ export class CoopRoom {
       p.knockX = 0;
       p.knockY = 0;
       p.dashTimer = 0;
+      p.dashDirX = 0;
+      p.dashDirY = 0;
       p.slashCooldown = 0;
       p.dashCooldown = 0;
       p.pendingSlashes = [];
       p.activePowerUp = null;
+      p.upgrades = {};
+      p.bonusMaxHp = 0;
+      p.vampKillCounter = 0;
       p.kills = 0;
       p.coins = 0;
     }
 
     this.beginWave(1);
     this.pendingEvents.push({ type: 'restart' });
+  }
+
+  public getLayoutVersion(): number {
+    return this.layoutVersion;
   }
 
   private setChamberState(biome: BiomeId, shape: RoomShapeId, entrySide: DoorSide): void {
@@ -470,6 +607,7 @@ export class CoopRoom {
     this.doorsOpen = false;
     this.pendingDoorId = null;
     this.doorCountdown = 0;
+    this.layoutVersion += 1;
   }
 
   public drainEvents(): NetEvent[] {
@@ -487,8 +625,13 @@ export class CoopRoom {
       return;
     }
 
-    // Auto-select first upgrade if team hasn't picked after 10 seconds so co-op keeps flowing
-    if (this.upgradeBannerChoices.length > 0) {
+    // In individual (local co-op) mode, combat stays paused with no auto-pick timer until every player chooses.
+    if (this.upgradeMode === 'individual') {
+      if (this.playerUpgradeChoices.size > 0) {
+        return;
+      }
+    } else if (this.upgradeBannerChoices.length > 0) {
+      // Auto-select first upgrade if online team hasn't picked after 10 seconds so co-op keeps flowing
       this.upgradeTimer += dt;
       if (this.upgradeTimer >= 10) {
         this.applyUpgradeChoice(0);
@@ -548,6 +691,7 @@ export class CoopRoom {
       flashTimer: 0,
     }));
     this.layoutStartTime = this.elapsedTime;
+    this.layoutVersion += 1;
 
     // Push any surviving pickups clear of newly spawned solid cover
     const obstacles = this.getSolidObstacles();
@@ -710,6 +854,7 @@ export class CoopRoom {
     this.doorsOpen = true;
     this.pendingDoorId = null;
     this.doorCountdown = 0;
+    this.layoutVersion += 1;
     // Gently retract shifting blocks once chamber is clear so doorways are unobstructed
     this.shiftBlocks = this.shiftBlocks.map((b) =>
       b.phase === 'solid' || b.phase === 'telegraph_rise'
@@ -972,7 +1117,7 @@ export class CoopRoom {
         }
       }
       const derived = computeDerivedCombat(
-        this.stats.upgrades,
+        this.getPlayerUpgrades(p),
         p.classId,
         p.activePowerUp?.id ?? null
       );
@@ -1119,6 +1264,7 @@ export class CoopRoom {
         const dx = Math.cos(angle);
         const dy = Math.sin(angle);
         this.projectiles.push({
+          id: this.nextId++,
           x: p.x + dx * 6,
           y: p.y + dy * 6,
           vx: dx * derived.projectileSpeed,
@@ -1345,12 +1491,20 @@ export class CoopRoom {
       this.stats.score += e.score;
       if (attacker) attacker.kills += 1;
 
-      const derived = computeDerivedCombat(this.stats.upgrades);
+      const derived = computeDerivedCombat(this.getPlayerUpgrades(attacker));
       if (derived.vampEveryKills > 0 && attacker && !attacker.downed) {
-        this.vampKillCounter += 1;
-        if (this.vampKillCounter >= derived.vampEveryKills) {
-          this.vampKillCounter = 0;
-          attacker.hp = Math.min(attacker.maxHp, attacker.hp + 1);
+        if (this.upgradeMode === 'individual') {
+          attacker.vampKillCounter += 1;
+          if (attacker.vampKillCounter >= derived.vampEveryKills) {
+            attacker.vampKillCounter = 0;
+            attacker.hp = Math.min(attacker.maxHp, attacker.hp + 1);
+          }
+        } else {
+          this.vampKillCounter += 1;
+          if (this.vampKillCounter >= derived.vampEveryKills) {
+            this.vampKillCounter = 0;
+            attacker.hp = Math.min(attacker.maxHp, attacker.hp + 1);
+          }
         }
       }
 
@@ -1662,6 +1816,7 @@ export class CoopRoom {
             if (e.isElite) {
               const boltAngle = Math.atan2(toP.y, toP.x);
               this.projectiles.push({
+                id: this.nextId++,
                 x: e.x + toP.x * 5,
                 y: e.y + toP.y * 5,
                 vx: Math.cos(boltAngle) * 116,
@@ -1720,6 +1875,7 @@ export class CoopRoom {
             for (const offset of spreads) {
               const ang = baseAngle + offset;
               this.projectiles.push({
+                id: this.nextId++,
                 x: e.x + Math.cos(ang) * 6,
                 y: e.y + Math.sin(ang) * 6,
                 vx: Math.cos(ang) * (e.isElite ? 116 : 104),
@@ -1766,6 +1922,7 @@ export class CoopRoom {
                 for (let k = 0; k < count; k++) {
                   const a = baseAngle + (Math.PI * 2 * k) / count;
                   this.projectiles.push({
+                    id: this.nextId++,
                     x: e.x + Math.cos(a) * 10,
                     y: e.y + Math.sin(a) * 10,
                     vx: Math.cos(a) * 84,
@@ -1865,6 +2022,7 @@ export class CoopRoom {
                 for (const off of offsets) {
                   const a = base + off;
                   this.projectiles.push({
+                    id: this.nextId++,
                     x: e.x + Math.cos(a) * 8,
                     y: e.y + Math.sin(a) * 8,
                     vx: Math.cos(a) * 98,
@@ -2083,7 +2241,7 @@ export class CoopRoom {
       if (pr.owner === 'player') {
         const attacker = pr.attackerId ? this.players.get(pr.attackerId) : undefined;
         const derived = computeDerivedCombat(
-          this.stats.upgrades,
+          this.getPlayerUpgrades(attacker),
           attacker?.classId ?? 'knight',
           attacker?.activePowerUp?.id ?? null
         );
@@ -2220,27 +2378,37 @@ export class CoopRoom {
           } else if (pk.kind === 'xp') {
             const res = addXp(this.stats, pk.value);
             this.stats = res.next;
-            if (res.leveledUp && this.upgradeBannerChoices.length === 0) {
-              const allPlayersAtHpCap =
-                this.players.size > 0 &&
-                Array.from(this.players.values()).every(
-                  (pl) => pl.maxHp >= CLASS_DEFS[pl.classId].maxHpCap
-                );
-              this.upgradeBannerChoices = allPlayersAtHpCap
-                ? rollUpgradeChoices(
-                    this.stats.upgrades,
-                    Math.random,
-                    3,
-                    'knight',
-                    CLASS_DEFS.knight.maxHpCap
-                  )
-                : rollUpgradeChoices(this.stats.upgrades, Math.random, 3);
-              this.upgradeTimer = 0;
-              this.pendingEvents.push({
-                type: 'levelup',
-                level: this.stats.level,
-                choices: this.upgradeBannerChoices,
-              });
+            if (res.leveledUp && !this.isUpgradePending()) {
+              if (this.upgradeMode === 'individual') {
+                this.rollIndividualUpgrades();
+                const firstChoices = this.playerUpgradeChoices.values().next().value ?? [];
+                this.pendingEvents.push({
+                  type: 'levelup',
+                  level: this.stats.level,
+                  choices: firstChoices,
+                });
+              } else {
+                const allPlayersAtHpCap =
+                  this.players.size > 0 &&
+                  Array.from(this.players.values()).every(
+                    (pl) => pl.maxHp >= CLASS_DEFS[pl.classId].maxHpCap
+                  );
+                this.upgradeBannerChoices = allPlayersAtHpCap
+                  ? rollUpgradeChoices(
+                      this.stats.upgrades,
+                      Math.random,
+                      3,
+                      'knight',
+                      CLASS_DEFS.knight.maxHpCap
+                    )
+                  : rollUpgradeChoices(this.stats.upgrades, Math.random, 3);
+                this.upgradeTimer = 0;
+                this.pendingEvents.push({
+                  type: 'levelup',
+                  level: this.stats.level,
+                  choices: this.upgradeBannerChoices,
+                });
+              }
             }
           } else if (pk.kind === 'heart') {
             near.hp = Math.min(near.maxHp, near.hp + pk.value);
@@ -2264,11 +2432,14 @@ export class CoopRoom {
     }
   }
 
-  public getSnapshot(): NetRoomSnapshot {
+  public getSnapshot(): NetRoomSnapshot;
+  public getSnapshot(includeLayout: true): NetRoomSnapshot;
+  public getSnapshot(includeLayout: false): NetRoomDeltaSnapshot;
+  public getSnapshot(includeLayout = true): NetRoomDeltaSnapshot {
     const players: NetPlayerState[] = [];
     for (const p of this.players.values()) {
       const derived = computeDerivedCombat(
-        this.stats.upgrades,
+        this.getPlayerUpgrades(p),
         p.classId,
         p.activePowerUp?.id ?? null
       );
@@ -2302,13 +2473,15 @@ export class CoopRoom {
               remaining: Math.round(p.activePowerUp.remaining * 100) / 100,
             }
           : null,
+        ...(this.upgradeMode === 'individual' ? { activeUpgrades: { ...p.upgrades } } : {}),
       });
     }
     players.sort((a, b) => a.slot - b.slot);
 
-    return {
+    const base: NetRoomDeltaSnapshot = {
       roomCode: this.roomCode,
       hostPlayerId: this.hostPlayerId ?? '',
+      layoutVersion: this.layoutVersion,
       phase: this.phase,
       elapsedTime: Math.round(this.elapsedTime * 100) / 100,
       spikeElapsed: Math.max(0, Math.round((this.elapsedTime - this.layoutStartTime) * 100) / 100),
@@ -2348,8 +2521,6 @@ export class CoopRoom {
         ...(e.burnTimer > 0 ? { burning: true } : {}),
         ...(e.slowTimer > 0 ? { chilled: true } : {}),
       })),
-      pillars: this.pillars,
-      spikes: this.spikes,
       lava: this.lava.map((lv) => ({
         ...lv,
         timer: Math.round(lv.timer * 100) / 100,
@@ -2363,6 +2534,7 @@ export class CoopRoom {
         flash: pr.flashTimer > 0,
       })),
       projectiles: this.projectiles.map((pr) => ({
+        id: pr.id,
         x: Math.round(pr.x * 10) / 10,
         y: Math.round(pr.y * 10) / 10,
         angle: Math.round(pr.angle * 100) / 100,
@@ -2386,16 +2558,26 @@ export class CoopRoom {
       activeUpgrades: this.stats.upgrades,
       biome: this.biome,
       roomShape: this.roomShape,
-      carvedWalls: this.carvedWalls,
       shiftBlocks: this.shiftBlocks.map((b) => ({
         ...b,
         timer: Math.round(b.timer * 100) / 100,
       })),
-      doors: this.doors,
       doorsOpen: this.doorsOpen,
       pendingDoorId: this.pendingDoorId,
       doorCountdown: Math.max(0, Math.round(this.doorCountdown * 100) / 100),
       entrySide: this.entrySide,
+    };
+
+    if (!includeLayout) {
+      return base;
+    }
+
+    return {
+      ...base,
+      pillars: this.pillars,
+      spikes: this.spikes,
+      carvedWalls: this.carvedWalls,
+      doors: this.doors,
     };
   }
 }

@@ -17,7 +17,14 @@ import {
   PixelSoundIcon,
 } from './components/PixelIcons';
 import { TouchControls } from './components/TouchControls';
+import { ControlsRemapModal, LocalUpgradeModal } from './components/LocalCoopPanel';
 import { EmberCryptEngine, HudSnapshot } from './game/engine';
+import {
+  LocalControlSettings,
+  LocalRosterSlot,
+  loadLocalControlSettings,
+  loadLocalRoster,
+} from './game/localInput';
 import {
   CLASS_DEFS,
   CLASS_ORDER,
@@ -79,6 +86,11 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [titleStep, setTitleStep] = useState<'main' | 'class_select'>('main');
   const [showCoopLobby, setShowCoopLobby] = useState(false);
+  const [showControlsModal, setShowControlsModal] = useState(false);
+  const [localRoster, setLocalRoster] = useState<LocalRosterSlot[]>(() => loadLocalRoster());
+  const [localControls, setLocalControls] = useState<LocalControlSettings>(() =>
+    loadLocalControlSettings()
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -119,6 +131,10 @@ export default function App() {
       }
       const key = e.key.toLowerCase();
       const code = e.code;
+
+      if (showControlsModal) {
+        return;
+      }
 
       if (showCoopLobby) {
         if (code === 'Escape') {
@@ -162,7 +178,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.mode, hud.selectedClass, showCoopLobby, titleStep]);
+  }, [hud.mode, hud.selectedClass, showCoopLobby, showControlsModal, titleStep]);
 
   const coopAvailable =
     typeof window !== 'undefined' &&
@@ -215,26 +231,47 @@ export default function App() {
             >
               {/* Top Perimeter Strip */}
               <div className="flex items-start justify-between gap-2">
-                {/* Top-Left: Hearts + XP Bar */}
+                {/* Top-Left: Hearts + XP Bar (or compact 4P Local Co-op strip + Shared XP) */}
                 <div className="flex flex-col gap-1.5 bg-[#0d0814]/88 px-2 py-1.5 shadow-[0_0_0_2px_#2e223d]">
-                  <div
-                    className="flex items-center gap-0.5 sm:gap-1"
-                    aria-label={`Health ${hud.hp} of ${hud.maxHp}`}
-                  >
-                    {Array.from({ length: totalHearts }).map((_, idx) => {
-                      const val = hud.hp - idx * 2;
-                      const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
-                      return (
-                        <PixelHeart
-                          key={idx}
-                          state={state}
-                          className="w-3.5 h-3.5 sm:w-5 sm:h-5"
-                        />
-                      );
-                    })}
-                  </div>
+                  {hud.isLocalCoop ? (
+                    <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 text-[6px] sm:text-[7px] tabular-nums">
+                      {hud.coopPlayers.map((pl) => (
+                        <div key={pl.id} className="flex items-center gap-1 whitespace-nowrap">
+                          <span style={{ color: pl.downed ? '#9ea2b8' : pl.color }}>
+                            P{pl.slot + 1}
+                          </span>
+                          <span className="text-[#f4eedc]">
+                            {pl.downed ? 'DOWN' : `${pl.hp}/${pl.maxHp}`}
+                          </span>
+                          {!pl.downed && pl.activePowerUp && (
+                            <PixelPowerUpIcon
+                              id={pl.activePowerUp.id}
+                              className="w-2.5 h-2.5 shrink-0"
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div
+                      className="flex items-center gap-0.5 sm:gap-1"
+                      aria-label={`Health ${hud.hp} of ${hud.maxHp}`}
+                    >
+                      {Array.from({ length: totalHearts }).map((_, idx) => {
+                        const val = hud.hp - idx * 2;
+                        const state = val >= 2 ? 'full' : val === 1 ? 'half' : 'empty';
+                        return (
+                          <PixelHeart
+                            key={idx}
+                            state={state}
+                            className="w-3.5 h-3.5 sm:w-5 sm:h-5"
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
 
-                  {/* Segmented XP Bar */}
+                  {/* Segmented Shared XP Bar */}
                   <div className="flex items-center gap-1.5">
                     <span className="text-[7px] sm:text-[9px] text-[#38b6d6] pixel-text-shadow tabular-nums">
                       LV{hud.level}
@@ -247,8 +284,8 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Co-op teammate status */}
-                  {hud.isCoop && hud.coopPlayers.length > 1 && (
+                  {/* Online Co-op teammate status */}
+                  {hud.isCoop && !hud.isLocalCoop && hud.coopPlayers.length > 1 && (
                     <div className="flex items-center gap-2 pt-0.5 text-[7px] tabular-nums">
                       {hud.coopPlayers.map((pl) => (
                         <div key={pl.id} className="flex items-center gap-1">
@@ -306,7 +343,7 @@ export default function App() {
                       {hud.score}
                     </span>
                   </div>
-                  {hud.isCoop && hud.coopRoomCode && (
+                  {hud.isCoop && !hud.isLocalCoop && hud.coopRoomCode && (
                     <div
                       className="flex flex-col items-center pl-2 border-l border-[#2e223d]"
                       data-testid="hud-room"
@@ -497,22 +534,7 @@ export default function App() {
             />
           )}
 
-          {hud.mode === 'title' && !hud.startingRun && showCoopLobby && (
-            <CoopLobbyModal
-              hud={hud}
-              coopAvailable={coopAvailable}
-              onCreate={(name) => engineRef.current?.startCoop({ create: true, name })}
-              onJoin={(roomCode, name) => engineRef.current?.startCoop({ roomCode, name })}
-              onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
-              onClose={() => {
-                setShowCoopLobby(false);
-                setTitleStep('main');
-                engineRef.current?.returnToTitle();
-              }}
-            />
-          )}
-
-          {hud.mode === 'upgrade' && (
+          {hud.mode === 'upgrade' && !hud.isLocalCoop && (
             <UpgradeModal
               hud={hud}
               isCoop={hud.isCoop}
@@ -527,13 +549,16 @@ export default function App() {
               muted={hud.muted}
               musicMuted={hud.musicMuted}
               isCoop={hud.isCoop}
+              isLocalCoop={hud.isLocalCoop}
               isHost={!hud.isCoop || hud.coopIsHost}
               onToggleSfx={() => engineRef.current?.toggleMute()}
               onToggleMusic={() => engineRef.current?.toggleMusicMute()}
+              onOpenControls={() => setShowControlsModal(true)}
               onResume={() => engineRef.current?.togglePause()}
               onRestart={() => engineRef.current?.startNewRun()}
               onTitle={() => {
                 setShowCoopLobby(false);
+                setShowControlsModal(false);
                 setTitleStep('main');
                 engineRef.current?.returnToTitle();
               }}
@@ -549,6 +574,7 @@ export default function App() {
               onRestart={() => engineRef.current?.startNewRun()}
               onTitle={() => {
                 setShowCoopLobby(false);
+                setShowControlsModal(false);
                 setTitleStep('main');
                 engineRef.current?.returnToTitle();
               }}
@@ -602,8 +628,65 @@ export default function App() {
         </div>
       </div>
 
-      {/* Mobile-only on-screen touch controls during active play */}
-      {hud.mode === 'playing' && !hud.defeating && (
+      {/* Full-viewport Co-op staging, simultaneous upgrade, and controls overlays */}
+      {hud.mode === 'title' && !hud.startingRun && showCoopLobby && (
+        <CoopLobbyModal
+          hud={hud}
+          coopAvailable={coopAvailable}
+          localRoster={localRoster}
+          controlSettings={localControls}
+          connectedPads={hud.localConnectedPads ?? []}
+          onChangeLocalRoster={(next) => {
+            setLocalRoster(next);
+            engineRef.current?.setLocalRoster(next);
+          }}
+          onOpenControls={() => setShowControlsModal(true)}
+          onStartLocal={() => {
+            setShowCoopLobby(false);
+            engineRef.current?.startLocalCoop(localRoster);
+          }}
+          onCreate={(name) => engineRef.current?.startCoop({ create: true, name })}
+          onJoin={(roomCode, name) => engineRef.current?.startCoop({ roomCode, name })}
+          onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
+          onClose={() => {
+            setShowCoopLobby(false);
+            setShowControlsModal(false);
+            setTitleStep('main');
+            engineRef.current?.returnToTitle();
+          }}
+        />
+      )}
+
+      {hud.mode === 'upgrade' && hud.isLocalCoop && (
+        <LocalUpgradeModal
+          hud={hud}
+          controlSettings={localControls}
+          onSelect={(pid, idx) => engineRef.current?.chooseLocalUpgrade(pid, idx)}
+          onUnlock={(pid) => engineRef.current?.unlockLocalUpgrade(pid)}
+        />
+      )}
+
+      {showControlsModal && (
+        <ControlsRemapModal
+          settings={localControls}
+          connectedPads={hud.localConnectedPads ?? []}
+          onSave={(next) => {
+            setLocalControls(next);
+            engineRef.current?.setLocalControlSettings(next);
+          }}
+          onReset={() => {
+            const defaults = engineRef.current?.resetLocalControlSettings();
+            if (defaults) setLocalControls(defaults);
+          }}
+          onCaptureChange={(capturing) => {
+            engineRef.current?.setLocalCaptureSuspended(capturing);
+          }}
+          onClose={() => setShowControlsModal(false)}
+        />
+      )}
+
+      {/* Mobile-only on-screen touch controls during active solo/online play */}
+      {hud.mode === 'playing' && !hud.defeating && !hud.isLocalCoop && (
         <TouchControls
           onMove={(dx, dy) => engineRef.current?.setVirtualMove(dx, dy)}
           onAttack={() => engineRef.current?.triggerVirtualAttack()}

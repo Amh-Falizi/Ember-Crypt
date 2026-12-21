@@ -60,6 +60,7 @@ export interface NetPlayerState {
   coins: number;
   dashReadyRatio: number;
   activePowerUp?: ActivePowerUp | null;
+  activeUpgrades?: Partial<Record<UpgradeId, number>>;
 }
 
 export interface NetEnemyState {
@@ -94,6 +95,7 @@ export interface NetPropState {
 }
 
 export interface NetProjectileState {
+  id?: number;
   x: number;
   y: number;
   angle: number;
@@ -120,6 +122,7 @@ export interface NetFlameState {
 export interface NetRoomSnapshot {
   roomCode: string;
   hostPlayerId: string;
+  layoutVersion: number;
   phase: 'playing' | 'gameover';
   elapsedTime: number;
   spikeElapsed: number;
@@ -156,6 +159,12 @@ export interface NetRoomSnapshot {
   doorCountdown: number;
   entrySide: DoorSide;
 }
+
+export type NetRoomDeltaSnapshot = Omit<
+  NetRoomSnapshot,
+  'pillars' | 'spikes' | 'carvedWalls' | 'doors'
+> &
+  Partial<Pick<NetRoomSnapshot, 'pillars' | 'spikes' | 'carvedWalls' | 'doors'>>;
 
 export type NetEvent =
   | {
@@ -236,6 +245,6 @@ export type ServerMessage =
       classId: ClassId;
     }
   | { type: 'error'; message: string }
-  | { type: 'state'; snapshot: NetRoomSnapshot }
+  | { type: 'state'; snapshot: NetRoomDeltaSnapshot }
   | { type: 'events'; events: NetEvent[] }
   | { type: 'pong' };

@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CoopRoom, CoopRoomManager } from './coopServer';
+import {
+  createDefaultLocalControlSettings,
+  findKeyboardConflicts,
+  formatKeyCode,
+  formatPadButton,
+} from './localInput';
 
 test('CoopRoom allows up to 4 distinct players in the same map', () => {
   const room = new CoopRoom('TEST');
@@ -637,4 +643,188 @@ test('CoopRoom isolates temporary power-up buffs to grabbing player, emits picku
   room.restartRun();
   assert.equal(room.getSnapshot().players.find((p) => p.id === 'p1')!.activePowerUp, null);
 });
+
+test('CoopRoom versions layout changes and omits static geometry in delta snapshots', () => {
+  const room = new CoopRoom('DELT');
+  const p1 = room.addPlayer('p1', 'Scout', 'rogue')!;
+
+  const v0 = room.getLayoutVersion();
+  const full0 = room.getSnapshot(true);
+  assert.equal(full0.layoutVersion, v0);
+  assert.ok(Array.isArray(full0.pillars));
+  assert.ok(Array.isArray(full0.spikes));
+  assert.ok(Array.isArray(full0.carvedWalls));
+  assert.ok(Array.isArray(full0.doors));
+
+  const delta0 = room.getSnapshot(false);
+  assert.equal(delta0.layoutVersion, v0);
+  assert.equal('pillars' in delta0, false);
+  assert.equal('spikes' in delta0, false);
+  assert.equal('carvedWalls' in delta0, false);
+  assert.equal('doors' in delta0, false);
+
+  // Restarting run builds a new chamber layout and bumps layoutVersion
+  room.restartRun();
+  const vAfterRestart = room.getLayoutVersion();
+  assert.ok(vAfterRestart > v0, 'Expected restartRun to increment layoutVersion');
+
+  // Opening chamber doors updates doors geometry and bumps layoutVersion
+  const roomAny = room as unknown as {
+    wave: number;
+    pendingSpawns: unknown[];
+    enemies: unknown[];
+    waveClearDelay: number;
+    applyWaveLayout: () => void;
+  };
+  roomAny.applyWaveLayout();
+  const vAfterShift = room.getLayoutVersion();
+  assert.ok(vAfterShift > vAfterRestart, 'Expected applyWaveLayout to increment layoutVersion');
+
+  roomAny.wave = 2;
+  roomAny.pendingSpawns = [];
+  roomAny.enemies = [];
+  roomAny.waveClearDelay = 1.2;
+  room.step(1 / 30);
+  const vAfterDoors = room.getLayoutVersion();
+  assert.ok(vAfterDoors > vAfterShift, 'Expected openChamberDoors to increment layoutVersion');
+
+  const openSnap = room.getSnapshot(true);
+  assert.equal(openSnap.doorsOpen, true);
+  assert.equal(openSnap.layoutVersion, vAfterDoors);
+
+  // Entering a door transitions chamber and bumps layoutVersion again
+  const chosen = openSnap.doors[0];
+  p1.x = chosen.triggerX;
+  p1.y = chosen.triggerY;
+  room.step(1 / 30);
+  assert.ok(room.getLayoutVersion() > vAfterDoors, 'Expected chamber entry to increment layoutVersion');
+});
+
+test('CoopRoom assigns unique numeric IDs to projectiles in snapshots', () => {
+  const room = new CoopRoom('PRID');
+  room.addPlayer('m1', 'Merlin', 'mage');
+  room.addPlayer('a1', 'Robin', 'archer');
+
+  room.setPlayerInput('m1', 1, 0, true, false);
+  room.setPlayerInput('a1', -1, 0, true, false);
+  room.step(1 / 30);
+  room.setPlayerInput('m1', 0, 0, false, false);
+  room.setPlayerInput('a1', 0, 0, false, false);
+
+  const snap = room.getSnapshot();
+  assert.ok(snap.projectiles.length >= 2, 'Expected both mage and archer projectiles');
+  const ids = snap.projectiles.map((p) => p.id);
+  for (const id of ids) {
+    assert.equal(typeof id, 'number');
+    assert.ok(Number.isFinite(id));
+  }
+  assert.equal(new Set(ids).size, ids.length, 'Expected unique projectile IDs');
+});
+
+test('CoopRoom individual upgrade mode deals exclusive cards, has no auto-pick timer, and applies upgrades per player', () => {
+  const room = new CoopRoom('LOCAL', { upgradeMode: 'individual' });
+  const p1 = room.addPlayer('local_0', 'P1', 'knight')!;
+  const p2 = room.addPlayer('local_1', 'P2', 'archer')!;
+  p1.x = 120;
+  p1.y = 100;
+  p2.x = 220;
+  p2.y = 100;
+
+  const roomAny = room as unknown as {
+    pickups: Array<{
+      id: number;
+      kind: 'xp';
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      value: number;
+      life: number;
+      phase: number;
+    }>;
+  };
+  roomAny.pickups.push({
+    id: 9001,
+    kind: 'xp',
+    x: p1.x,
+    y: p1.y,
+    vx: 0,
+    vy: 0,
+    value: 100,
+    life: 10,
+    phase: 0,
+  });
+
+  room.drainEvents();
+  room.step(1 / 30);
+  assert.equal(room.isUpgradePending(), true);
+
+  const states = room.getIndividualUpgradeStates();
+  assert.equal(states.length, 2);
+  const p1Ids = states[0].choices.map((c) => c.id);
+  const p2Ids = states[1].choices.map((c) => c.id);
+  assert.equal(p1Ids.length, 3);
+  assert.equal(p2Ids.length, 3);
+  assert.equal(p1Ids.filter((id) => p2Ids.includes(id)).length, 0, 'Expected exclusive upgrade cards per player');
+
+  // Verify no 10-second auto-pick in individual mode
+  for (let i = 0; i < 400; i++) {
+    room.step(0.05);
+  }
+  assert.equal(room.isUpgradePending(), true, 'Individual mode must wait for every player');
+
+  // Lock P1, unlock P1, re-lock P1 -> still waiting for P2
+  assert.equal(room.lockIndividualUpgrade('local_0', 0), false);
+  room.unlockIndividualUpgrade('local_0');
+  assert.equal(room.getIndividualUpgradeStates()[0].lockedIndex, null);
+  assert.equal(room.lockIndividualUpgrade('local_0', 1), false);
+  assert.equal(room.isUpgradePending(), true);
+
+  // Lock P2 -> finalizes both simultaneously into independent upgrade maps
+  const p1Pick = states[0].choices[1].id;
+  const p2Pick = states[1].choices[2].id;
+  assert.equal(room.lockIndividualUpgrade('local_1', 2), true);
+  assert.equal(room.isUpgradePending(), false);
+
+  const snap = room.getSnapshot();
+  const np1 = snap.players.find((pl) => pl.id === 'local_0')!;
+  const np2 = snap.players.find((pl) => pl.id === 'local_1')!;
+  assert.equal(np1.activeUpgrades?.[p1Pick], 1);
+  assert.equal(np1.activeUpgrades?.[p2Pick] ?? 0, 0);
+  assert.equal(np2.activeUpgrades?.[p2Pick], 1);
+  assert.equal(np2.activeUpgrades?.[p1Pick] ?? 0, 0);
+});
+
+test('localInput defaults use Arrows+A/S for P1 and Numpad+K/L for P2 with conflict detection', () => {
+  const defaults = createDefaultLocalControlSettings();
+  assert.equal(defaults.kb1.up, 'ArrowUp');
+  assert.equal(defaults.kb1.down, 'ArrowDown');
+  assert.equal(defaults.kb1.left, 'ArrowLeft');
+  assert.equal(defaults.kb1.right, 'ArrowRight');
+  assert.equal(defaults.kb1.attack, 'KeyA');
+  assert.equal(defaults.kb1.dash, 'KeyS');
+
+  assert.equal(defaults.kb2.up, 'Numpad8');
+  assert.equal(defaults.kb2.down, 'Numpad5');
+  assert.equal(defaults.kb2.left, 'Numpad4');
+  assert.equal(defaults.kb2.right, 'Numpad6');
+  assert.equal(defaults.kb2.attack, 'KeyK');
+  assert.equal(defaults.kb2.dash, 'KeyL');
+
+  assert.equal(findKeyboardConflicts(defaults).length, 0);
+
+  const clashing = createDefaultLocalControlSettings();
+  clashing.kb2.attack = 'KeyA';
+  const conflicts = findKeyboardConflicts(clashing);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].code, 'KeyA');
+
+  assert.equal(formatKeyCode('Numpad8'), 'NUM 8');
+  assert.equal(formatKeyCode('ArrowLeft'), 'LEFT');
+  assert.equal(formatPadButton(0), 'A / X');
+  assert.equal(formatPadButton(9), 'START');
+});
+
+
+
 

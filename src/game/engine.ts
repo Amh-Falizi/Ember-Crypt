@@ -16,6 +16,7 @@ import {
   buildWavePlan,
   CHAMBER_WIPE_SECONDS,
   ChamberDoorDef,
+  CLASS_DEFS,
   ClassId,
   computeDerivedCombat,
   computeEnemyHpScale,
@@ -101,10 +102,24 @@ import {
 import {
   ClientMessage,
   NetEvent,
+  NetRoomDeltaSnapshot,
   NetRoomSnapshot,
   PLAYER_SLOT_COLORS,
   ServerMessage,
 } from './protocol';
+import { CoopRoom } from './coopServer';
+import {
+  ConnectedPadInfo,
+  createDefaultLocalControlSettings,
+  LocalControlSettings,
+  LocalDeviceId,
+  LocalInputManager,
+  LocalRosterSlot,
+  loadLocalControlSettings,
+  loadLocalRoster,
+  saveLocalControlSettings,
+  saveLocalRoster,
+} from './localInput';
 import {
   getHeroSpritesForClassAndSlot,
   getSpriteBank,
@@ -217,6 +232,21 @@ export interface HudSnapshot {
     color: string;
     activePowerUp?: ActivePowerUp | null;
   }>;
+  // Local couch co-op metadata
+  isLocalCoop?: boolean;
+  localUpgradeStates?: Array<{
+    playerId: string;
+    slot: number;
+    name: string;
+    classId: ClassId;
+    color: string;
+    deviceId: LocalDeviceId;
+    choices: UpgradeDef[];
+    cursorIndex: number;
+    lockedIndex: number | null;
+    activeUpgrades: Partial<Record<UpgradeId, number>>;
+  }>;
+  localConnectedPads?: ConnectedPadInfo[];
 }
 
 interface EnemyEntity {
@@ -561,9 +591,30 @@ export class EmberCryptEngine {
   private netSnapshot: NetRoomSnapshot | null = null;
   private interpPlayers = new Map<string, { x: number; y: number; walkDist: number }>();
   private interpEnemies = new Map<number, { x: number; y: number }>();
+  private interpProjectiles = new Map<number, { x: number; y: number }>();
   private netSendTimer = 0;
+  private lastSentInputDx = 0;
+  private lastSentInputDy = 0;
   private netSlashQueued = false;
   private netDashQueued = false;
+  private coopLocalSlashSuppress = 0;
+  private coopLocalDashSuppress = 0;
+  private coopLocalSlashCd = 0;
+  private coopLocalDashCd = 0;
+  private lastCoopHudSig = '';
+
+  // Local couch co-op state (in-process CoopRoom, zero network latency)
+  private isLocalCoop = false;
+  private localCoopRoom: CoopRoom | null = null;
+  private localControlSettings: LocalControlSettings;
+  private localInput: LocalInputManager;
+  private localRoster: LocalRosterSlot[];
+  private localPlayerDevices = new Map<string, LocalDeviceId>();
+  private localUpgradeCursors = new Map<string, number>();
+  private localHudEmitTimer = 0;
+  private localPadPollTimer = 0;
+  private localConnectedPads: ConnectedPadInfo[] = [];
+  private localPauseLatch = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -591,6 +642,10 @@ export class EmberCryptEngine {
     this.selectedClass = records.selectedClass;
     this.stats = createInitialStats(this.selectedClass);
     this.audio = new RetroAudio(records.muted, records.musicMuted);
+    this.localControlSettings = loadLocalControlSettings();
+    this.localInput = new LocalInputManager(this.localControlSettings);
+    this.localRoster = loadLocalRoster();
+    this.localConnectedPads = this.localInput.getConnectedPads();
 
     this.roomBg = this.buildRoomBackground();
     this.titleScene = new TitleSceneRenderer();
@@ -1062,6 +1117,128 @@ export class EmberCryptEngine {
     }
   }
 
+  public getLocalControlSettings(): LocalControlSettings {
+    return this.localControlSettings;
+  }
+
+  public setLocalControlSettings(settings: LocalControlSettings): void {
+    this.localControlSettings = settings;
+    this.localInput.setSettings(settings);
+    saveLocalControlSettings(settings);
+    this.emitHud();
+  }
+
+  public resetLocalControlSettings(): LocalControlSettings {
+    const defaults = createDefaultLocalControlSettings();
+    this.setLocalControlSettings(defaults);
+    return defaults;
+  }
+
+  public setLocalCaptureSuspended(suspended: boolean): void {
+    this.localInput.setCaptureSuspended(suspended);
+  }
+
+  public getLocalRoster(): LocalRosterSlot[] {
+    return this.localRoster.map((slot) => ({ ...slot }));
+  }
+
+  public setLocalRoster(roster: LocalRosterSlot[]): void {
+    this.localRoster = roster.slice(0, 4).map((s, idx) => ({ ...s, slot: idx }));
+    saveLocalRoster(this.localRoster);
+  }
+
+  public startLocalCoop(rosterInput?: LocalRosterSlot[]): void {
+    const roster = rosterInput ? rosterInput.slice(0, 4) : this.localRoster;
+    this.setLocalRoster(roster);
+    const active = roster.filter((s) => s.enabled && s.deviceId !== 'off');
+    if (active.length === 0) return;
+
+    this.closeSocket();
+    this.cancelDefeatSequence();
+    this.resetCoopTransientState();
+    this.coopAttackAnims.clear();
+    this.coopBossSpawnTimers.clear();
+    this.coopEnemyDeathTimers.clear();
+    this.localPlayerDevices.clear();
+    this.localUpgradeCursors.clear();
+    this.localPauseLatch = false;
+
+    const room = new CoopRoom('LOCAL', { upgradeMode: 'individual' });
+    active.forEach((slotCfg, idx) => {
+      const pid = `local_${idx}`;
+      room.addPlayer(pid, slotCfg.name || `P${slotCfg.slot + 1}`, slotCfg.classId);
+      if (slotCfg.deviceId !== 'off') {
+        this.localPlayerDevices.set(pid, slotCfg.deviceId);
+      }
+    });
+
+    this.isCoop = true;
+    this.isLocalCoop = true;
+    this.localCoopRoom = room;
+    this.coopStatus = 'connected';
+    this.coopError = '';
+    this.coopRoomCode = '';
+    this.coopPlayerId = 'local_0';
+    this.coopSlot = 0;
+    this.selectedClass = active[0].classId;
+    this.upgradeChoices = [];
+    this.selectedUpgradeIndex = 0;
+    this.endReason = null;
+    this.savedRunId = null;
+    this.lastRunSnapshot = null;
+    this.wipeActive = false;
+    this.wipeProgress = 0;
+    this.wipeSwapped = false;
+    this.pendingDoorTransition = null;
+    this.keysHeld.clear();
+    this.localInput.clear();
+
+    this.netSnapshot = room.getSnapshot(true);
+    this.ensureRoomBackground(this.netSnapshot.biome, this.netSnapshot.roomShape);
+    this.mode = 'playing';
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
+    this.syncBodyState();
+    this.emitHud();
+  }
+
+  public moveLocalUpgradeCursor(playerId: string, dir: -1 | 1): void {
+    if (!this.isLocalCoop || !this.localCoopRoom || this.mode !== 'upgrade') return;
+    const states = this.localCoopRoom.getIndividualUpgradeStates();
+    const state = states.find((s) => s.playerId === playerId);
+    if (!state || state.lockedIndex !== null || state.choices.length === 0) return;
+    const cur = this.localUpgradeCursors.get(playerId) ?? 0;
+    const next = (cur + dir + state.choices.length) % state.choices.length;
+    this.localUpgradeCursors.set(playerId, next);
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
+  public chooseLocalUpgrade(playerId: string, index: number): void {
+    if (!this.isLocalCoop || !this.localCoopRoom || this.mode !== 'upgrade') return;
+    this.localUpgradeCursors.set(playerId, index);
+    const finalized = this.localCoopRoom.lockIndividualUpgrade(playerId, index);
+    this.audio.sfxMenuClick();
+    if (finalized) {
+      const events = this.localCoopRoom.drainEvents();
+      this.netSnapshot = this.localCoopRoom.getSnapshot(true);
+      this.localUpgradeCursors.clear();
+      this.handleNetEvents(events);
+      this.mode = 'playing';
+      this.syncMusicState();
+      this.syncBodyState();
+    }
+    this.emitHud();
+  }
+
+  public unlockLocalUpgrade(playerId: string): void {
+    if (!this.isLocalCoop || !this.localCoopRoom || this.mode !== 'upgrade') return;
+    this.localCoopRoom.unlockIndividualUpgrade(playerId);
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
   public startCoop(opts: { create?: boolean; roomCode?: string; name?: string }): void {
     this.audio.unlock();
     this.audio.sfxMenuClick();
@@ -1146,12 +1323,20 @@ export class EmberCryptEngine {
       }
 
       if (msg.type === 'state') {
-        this.netSnapshot = msg.snapshot;
-        if (msg.snapshot.phase === 'gameover' && this.mode !== 'gameover' && !this.defeatActive) {
+        const incoming: NetRoomDeltaSnapshot = msg.snapshot;
+        const prev = this.netSnapshot;
+        this.netSnapshot = {
+          ...incoming,
+          pillars: incoming.pillars ?? prev?.pillars ?? [],
+          spikes: incoming.spikes ?? prev?.spikes ?? [],
+          carvedWalls: incoming.carvedWalls ?? prev?.carvedWalls ?? [],
+          doors: incoming.doors ?? prev?.doors ?? [],
+        };
+        if (this.netSnapshot.phase === 'gameover' && this.mode !== 'gameover' && !this.defeatActive) {
           this.beginDefeatSequence(false);
           return;
         } else if (
-          msg.snapshot.phase === 'playing' &&
+          this.netSnapshot.phase === 'playing' &&
           (this.mode === 'gameover' || this.defeatActive)
         ) {
           this.cancelDefeatSequence();
@@ -1204,8 +1389,9 @@ export class EmberCryptEngine {
         this.netDashQueued = false;
         this.upgradeChoices = [];
         this.coopAttackAnims.clear();
-        this.interpPlayers.clear();
-        this.interpEnemies.clear();
+        this.resetCoopTransientState();
+        this.lastSentInputDx = 0;
+        this.lastSentInputDy = 0;
         this.netSnapshot = null;
         this.syncMusicState();
         this.syncBodyState();
@@ -1223,6 +1409,10 @@ export class EmberCryptEngine {
     for (const ev of events) {
       switch (ev.type) {
         case 'slash':
+          if (ev.playerId && ev.playerId === this.coopPlayerId && this.coopLocalSlashSuppress > 0) {
+            this.coopLocalSlashSuppress = 0;
+            break;
+          }
           this.slashes.push({
             id: this.nextId++,
             x: ev.x,
@@ -1311,6 +1501,10 @@ export class EmberCryptEngine {
           }
           break;
         case 'dash':
+          if (ev.playerId === this.coopPlayerId && this.coopLocalDashSuppress > 0) {
+            this.coopLocalDashSuppress = 0;
+            break;
+          }
           this.afterimages.push({
             x: ev.x,
             y: ev.y,
@@ -1370,6 +1564,10 @@ export class EmberCryptEngine {
           this.audio.sfxArrow();
           break;
         case 'shoot':
+          if (ev.playerId && ev.playerId === this.coopPlayerId && this.coopLocalSlashSuppress > 0) {
+            this.coopLocalSlashSuppress = 0;
+            break;
+          }
           if (ev.playerId) {
             const dur = ev.style === 'bolt' ? 0.22 : 0.2;
             this.coopAttackAnims.set(ev.playerId, { timer: dur, duration: dur });
@@ -1457,8 +1655,16 @@ export class EmberCryptEngine {
           this.audio.sfxChamberWipe();
           break;
         case 'levelup':
-          this.upgradeChoices = ev.choices;
-          this.selectedUpgradeIndex = 0;
+          if (this.isLocalCoop && this.localCoopRoom) {
+            this.upgradeChoices = [];
+            this.localUpgradeCursors.clear();
+            for (const st of this.localCoopRoom.getIndividualUpgradeStates()) {
+              this.localUpgradeCursors.set(st.playerId, 0);
+            }
+          } else {
+            this.upgradeChoices = ev.choices;
+            this.selectedUpgradeIndex = 0;
+          }
           this.mode = 'upgrade';
           this.audio.sfxLevelUp();
           this.syncMusicState();
@@ -1466,6 +1672,9 @@ export class EmberCryptEngine {
           this.emitHud();
           break;
         case 'upgrade_picked':
+          if (this.isLocalCoop && this.localCoopRoom?.isUpgradePending()) {
+            break;
+          }
           this.upgradeChoices = [];
           if (this.mode === 'upgrade') {
             this.mode = 'playing';
@@ -1559,6 +1768,9 @@ export class EmberCryptEngine {
     }
 
     if (this.mode === 'upgrade') {
+      if (this.isLocalCoop) {
+        return;
+      }
       if (this.isCoop && !this.isCoopHost()) {
         return;
       }
@@ -1597,7 +1809,7 @@ export class EmberCryptEngine {
     }
 
     if (this.mode === 'paused') {
-      if (code === 'Escape' || key === 'p' || code === 'Enter' || code === 'Space') {
+      if (code === 'Escape' || key === 'p' || (!this.isLocalCoop && (code === 'Enter' || code === 'Space'))) {
         this.togglePause();
       } else if (key === 'r' && (!this.isCoop || this.isCoopHost())) {
         this.startNewRun();
@@ -1608,6 +1820,11 @@ export class EmberCryptEngine {
     // Active play controls
     if (code === 'Escape' || key === 'p') {
       this.togglePause();
+      return;
+    }
+
+    if (this.isLocalCoop) {
+      this.audio.unlock();
       return;
     }
 
@@ -1622,6 +1839,8 @@ export class EmberCryptEngine {
       this.audio.unlock();
       if (this.isCoop) {
         this.netSlashQueued = true;
+        this.predictLocalCoopAction('slash');
+        this.flushCoopInput(true);
       } else {
         this.slashBuffer = 0.14;
       }
@@ -1636,20 +1855,32 @@ export class EmberCryptEngine {
       this.audio.unlock();
       if (this.isCoop) {
         this.netDashQueued = true;
+        this.predictLocalCoopAction('dash');
+        this.flushCoopInput(true);
       } else {
         this.dashBuffer = 0.14;
       }
+    }
+
+    if (this.isCoop) {
+      this.flushCoopInput(false);
     }
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
     this.keysHeld.delete(e.code);
+    if (this.isCoop && !this.isLocalCoop) {
+      this.flushCoopInput(false);
+    }
   };
 
   private handleBlur = (): void => {
     this.keysHeld.clear();
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
+    if (this.isCoop) {
+      this.flushCoopInput(false);
+    }
   };
 
   private handleVisibilityChange = (): void => {
@@ -1657,6 +1888,9 @@ export class EmberCryptEngine {
       this.keysHeld.clear();
       this.virtualMoveX = 0;
       this.virtualMoveY = 0;
+      if (this.isCoop) {
+        this.flushCoopInput(false);
+      }
     }
   };
 
@@ -1689,6 +1923,7 @@ export class EmberCryptEngine {
     window.addEventListener('keydown', this.handleFirstInteraction, { passive: true });
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.localInput.attach();
   }
 
   private detachEvents(): void {
@@ -1699,6 +1934,7 @@ export class EmberCryptEngine {
     window.removeEventListener('keydown', this.handleFirstInteraction);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.localInput.detach();
   }
 
   private getDefeatDuration(): number {
@@ -1784,9 +2020,15 @@ export class EmberCryptEngine {
   private resetCoopTransientState(): void {
     this.interpPlayers.clear();
     this.interpEnemies.clear();
+    this.interpProjectiles.clear();
     this.coopAttackAnims.clear();
     this.coopBossSpawnTimers.clear();
     this.coopEnemyDeathTimers.clear();
+    this.coopLocalSlashSuppress = 0;
+    this.coopLocalDashSuppress = 0;
+    this.coopLocalSlashCd = 0;
+    this.coopLocalDashCd = 0;
+    this.lastCoopHudSig = '';
     this.propBreakAnims = [];
     this.slashes = [];
     this.pendingSlashes = [];
@@ -1837,6 +2079,7 @@ export class EmberCryptEngine {
   }
 
   private isCoopHost(): boolean {
+    if (this.isLocalCoop) return true;
     return Boolean(
       this.isCoop &&
         this.coopPlayerId &&
@@ -1846,6 +2089,18 @@ export class EmberCryptEngine {
   }
 
   public startNewRun(preserveOpeningWipe = false): void {
+    if (this.isLocalCoop && this.localCoopRoom) {
+      this.audio.unlock();
+      this.audio.sfxMenuClick();
+      this.localCoopRoom.restartRun();
+      this.localUpgradeCursors.clear();
+      this.localInput.clear();
+      const events = this.localCoopRoom.drainEvents();
+      this.netSnapshot = this.localCoopRoom.getSnapshot(true);
+      this.handleNetEvents(events);
+      return;
+    }
+
     if (this.isCoop && this.coopStatus === 'connected') {
       if (!this.isCoopHost()) return;
       this.audio.unlock();
@@ -1856,6 +2111,8 @@ export class EmberCryptEngine {
 
     this.closeSocket();
     this.isCoop = false;
+    this.isLocalCoop = false;
+    this.localCoopRoom = null;
     this.coopStatus = 'idle';
     this.coopError = '';
     this.netSnapshot = null;
@@ -1950,7 +2207,8 @@ export class EmberCryptEngine {
       this.syncMusicState();
       this.audio.sfxMenuClick();
       this.keysHeld.clear();
-      if (this.isCoop) {
+      this.localInput.clear();
+      if (this.isCoop && !this.isLocalCoop) {
         this.netSlashQueued = false;
         this.netDashQueued = false;
         this.sendWs({ type: 'input', dx: 0, dy: 0, slash: false, dash: false });
@@ -1959,6 +2217,7 @@ export class EmberCryptEngine {
       this.emitHud();
     } else if (this.mode === 'paused') {
       this.mode = 'playing';
+      this.localInput.clear();
       this.syncMusicState();
       this.audio.sfxMenuClick();
       this.syncBodyState();
@@ -1970,6 +2229,10 @@ export class EmberCryptEngine {
     this.closeSocket();
     this.cancelDefeatSequence();
     this.isCoop = false;
+    this.isLocalCoop = false;
+    this.localCoopRoom = null;
+    this.localPlayerDevices.clear();
+    this.localUpgradeCursors.clear();
     this.coopStatus = 'idle';
     this.coopError = '';
     this.coopRoomCode = '';
@@ -2064,6 +2327,9 @@ export class EmberCryptEngine {
   public setVirtualMove(dx: number, dy: number): void {
     this.virtualMoveX = dx;
     this.virtualMoveY = dy;
+    if (this.isCoop) {
+      this.flushCoopInput(false);
+    }
   }
 
   public triggerVirtualAttack(): void {
@@ -2071,6 +2337,8 @@ export class EmberCryptEngine {
     this.audio.unlock();
     if (this.isCoop) {
       this.netSlashQueued = true;
+      this.predictLocalCoopAction('slash');
+      this.flushCoopInput(true);
     } else {
       this.slashBuffer = 0.14;
     }
@@ -2081,6 +2349,8 @@ export class EmberCryptEngine {
     this.audio.unlock();
     if (this.isCoop) {
       this.netDashQueued = true;
+      this.predictLocalCoopAction('dash');
+      this.flushCoopInput(true);
     } else {
       this.dashBuffer = 0.14;
     }
@@ -2606,6 +2876,18 @@ export class EmberCryptEngine {
     this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.8);
 
     if (this.mode === 'title') {
+      this.localPadPollTimer -= dt;
+      if (this.localPadPollTimer <= 0) {
+        this.localPadPollTimer = 0.2;
+        const pads = this.localInput.getConnectedPads();
+        const prevSig = this.localConnectedPads.map((p) => `${p.index}:${p.id}`).join('|');
+        const nextSig = pads.map((p) => `${p.index}:${p.id}`).join('|');
+        if (prevSig !== nextSig) {
+          this.localConnectedPads = pads;
+          this.emitHud();
+        }
+      }
+      this.localInput.endFrame();
       this.titleScene.update(dt, this.prefersReducedMotion());
       if (this.wipeActive) {
         this.wipeProgress += dt / CHAMBER_WIPE_SECONDS;
@@ -2627,6 +2909,19 @@ export class EmberCryptEngine {
     }
 
     if (this.mode === 'paused' || this.mode === 'upgrade') {
+      if (this.isLocalCoop && this.localCoopRoom) {
+        if (this.mode === 'paused') {
+          const activeDevices = Array.from(this.localPlayerDevices.values());
+          if (this.localInput.didAnyPadPressPause(activeDevices)) {
+            this.togglePause();
+          }
+          this.localInput.endFrame();
+          return;
+        }
+        this.pollLocalUpgradeInputs();
+        this.localInput.endFrame();
+        return;
+      }
       if (this.isCoop) {
         this.updateCoopClient(dt);
       }
@@ -2722,6 +3017,11 @@ export class EmberCryptEngine {
       if (!this.isCoop) {
         return;
       }
+    }
+
+    if (this.isLocalCoop && this.localCoopRoom) {
+      this.updateLocalCoop(dt);
+      return;
     }
 
     if (this.isCoop) {
@@ -5617,30 +5917,285 @@ export class EmberCryptEngine {
     }
   }
 
-  private updateCoopClient(dt: number): void {
-    // Send player input at ~30Hz or immediately on slash/dash
-    this.netSendTimer -= dt;
-    if (
-      this.mode === 'playing' &&
-      !this.defeatActive &&
-      (this.netSendTimer <= 0 || this.netSlashQueued || this.netDashQueued)
-    ) {
-      this.netSendTimer = 0.033;
-      const input = this.getInputVector();
-      this.sendWs({
-        type: 'input',
-        dx: input.x,
-        dy: input.y,
-        slash: this.netSlashQueued,
-        dash: this.netDashQueued,
-      });
-      this.netSlashQueued = false;
-      this.netDashQueued = false;
+  private flushCoopInput(force: boolean): void {
+    if (!this.isCoop || this.coopStatus !== 'connected' || this.mode !== 'playing' || this.defeatActive) {
+      return;
+    }
+    const input = this.getInputVector();
+    const changed =
+      Math.abs(input.x - this.lastSentInputDx) > 0.01 ||
+      Math.abs(input.y - this.lastSentInputDy) > 0.01;
+    if (!force && !changed && !this.netSlashQueued && !this.netDashQueued) {
+      return;
+    }
+    this.lastSentInputDx = input.x;
+    this.lastSentInputDy = input.y;
+    this.netSendTimer = 0.05;
+    this.sendWs({
+      type: 'input',
+      dx: input.x,
+      dy: input.y,
+      slash: this.netSlashQueued,
+      dash: this.netDashQueued,
+    });
+    this.netSlashQueued = false;
+    this.netDashQueued = false;
+  }
+
+  private predictLocalCoopAction(kind: 'slash' | 'dash'): void {
+    if (this.mode !== 'playing' || this.defeatActive || !this.netSnapshot) return;
+    const self = this.netSnapshot.players.find((p) => p.id === this.coopPlayerId);
+    if (!self || self.downed) return;
+    const classId = self.classId ?? this.selectedClass;
+    const derived = computeDerivedCombat(
+      this.netSnapshot.activeUpgrades,
+      classId,
+      self.activePowerUp?.id ?? null
+    );
+    const interp = this.interpPlayers.get(self.id) ?? { x: self.x, y: self.y, walkDist: 0 };
+
+    if (kind === 'slash') {
+      if (this.coopLocalSlashCd > 0) return;
+      this.coopLocalSlashCd = Math.max(0.08, derived.slashCooldown * 0.92);
+      this.coopLocalSlashSuppress = 0.28;
+      const classDef = CLASS_DEFS[classId];
+      if (classDef.attackStyle === 'melee') {
+        const specs = getMeleeStrikeSpecs(interp.x, interp.y, self.facingAngle, classId);
+        const primary = specs[0];
+        this.slashes.push({
+          id: this.nextId++,
+          x: primary.x,
+          y: primary.y,
+          angle: primary.angle,
+          radius: derived.slashRadius,
+          timer: 0.14,
+          duration: 0.14,
+          color: classDef.accent,
+          sweep: primary.sweep,
+        });
+        const dur = classId === 'rogue' ? 0.14 : 0.26;
+        this.coopAttackAnims.set(self.id, {
+          timer: dur,
+          duration: dur,
+          hand: classId === 'rogue' ? 0 : undefined,
+        });
+        this.audio.sfxSwing();
+      } else {
+        const dur = derived.projectileStyle === 'bolt' ? 0.22 : 0.2;
+        this.coopAttackAnims.set(self.id, { timer: dur, duration: dur });
+        if (derived.projectileStyle === 'bolt') this.audio.sfxCastBolt();
+        else this.audio.sfxBowShot();
+      }
+      return;
     }
 
-    // Smoothly interpolate networked player & enemy coordinates for crisp 60fps
+    // Dash anticipation
+    if (this.coopLocalDashCd > 0 || self.dashing || self.dashReadyRatio < 0.95) return;
+    this.coopLocalDashCd = Math.max(0.25, derived.dashCooldown * 0.92);
+    this.coopLocalDashSuppress = 0.28;
+    this.afterimages.push({
+      x: interp.x,
+      y: interp.y,
+      facing: self.facing,
+      life: 0.18,
+      maxLife: 0.18,
+      classId,
+      slot: self.slot,
+    });
+    this.spawnBurst(interp.x, interp.y + 3, 5, PALETTE_HEX.bone, 34);
+    this.audio.sfxDash();
+  }
+
+  private pollLocalUpgradeInputs(): void {
+    const room = this.localCoopRoom;
+    if (!room) return;
+    const states = room.getIndividualUpgradeStates();
+    let changed = false;
+    for (const st of states) {
+      const dev = this.localPlayerDevices.get(st.playerId);
+      if (!dev) continue;
+      const menu = this.localInput.sampleMenuInput(dev);
+      if (st.lockedIndex !== null) {
+        if (menu.cancel) {
+          room.unlockIndividualUpgrade(st.playerId);
+          this.audio.sfxMenuClick();
+          changed = true;
+        }
+        continue;
+      }
+      if (st.choices.length === 0) continue;
+      const cur = this.localUpgradeCursors.get(st.playerId) ?? 0;
+      if (menu.left || menu.up) {
+        this.localUpgradeCursors.set(st.playerId, (cur + st.choices.length - 1) % st.choices.length);
+        this.audio.sfxMenuClick();
+        changed = true;
+      } else if (menu.right || menu.down) {
+        this.localUpgradeCursors.set(st.playerId, (cur + 1) % st.choices.length);
+        this.audio.sfxMenuClick();
+        changed = true;
+      } else if (menu.confirm) {
+        const finalized = room.lockIndividualUpgrade(st.playerId, cur);
+        this.audio.sfxMenuClick();
+        changed = true;
+        if (finalized) {
+          const events = room.drainEvents();
+          this.netSnapshot = room.getSnapshot(true);
+          this.localUpgradeCursors.clear();
+          this.handleNetEvents(events);
+          this.mode = 'playing';
+          this.syncMusicState();
+          this.syncBodyState();
+          break;
+        }
+      }
+    }
+    if (changed) {
+      this.emitHud();
+    }
+  }
+
+  private updateLocalCoop(dt: number): void {
+    const room = this.localCoopRoom;
+    if (!room) return;
+
+    const activeDevices = Array.from(this.localPlayerDevices.values());
+    if (this.localInput.didAnyPadPressPause(activeDevices)) {
+      if (!this.localPauseLatch) {
+        this.localPauseLatch = true;
+        this.localInput.endFrame();
+        this.togglePause();
+        return;
+      }
+    } else {
+      this.localPauseLatch = false;
+    }
+
+    for (const [pid, dev] of this.localPlayerDevices.entries()) {
+      const frame = this.localInput.sampleDevice(dev);
+      room.setPlayerInput(pid, frame.dx, frame.dy, frame.slash, frame.dash);
+    }
+    this.localInput.endFrame();
+
+    room.step(dt);
+    const snap = room.getSnapshot(true);
+    this.netSnapshot = snap;
+
+    const events = room.drainEvents();
+    if (events.length > 0) {
+      this.handleNetEvents(events);
+    }
+
+    // Zero-latency direct placement (no smoothing buffer in local co-op)
+    const seenPlayers = new Set<string>();
+    for (const p of snap.players) {
+      seenPlayers.add(p.id);
+      let interp = this.interpPlayers.get(p.id);
+      if (!interp) {
+        interp = { x: p.x, y: p.y, walkDist: 0 };
+        this.interpPlayers.set(p.id, interp);
+      } else {
+        const moveDist = Math.hypot(p.x - interp.x, p.y - interp.y);
+        interp.x = p.x;
+        interp.y = p.y;
+        if (p.moving && !p.downed) {
+          interp.walkDist += moveDist + dt * 12;
+        }
+      }
+    }
+    for (const id of this.interpPlayers.keys()) {
+      if (!seenPlayers.has(id)) this.interpPlayers.delete(id);
+    }
+
+    const seenEnemies = new Set<number>();
+    for (const e of snap.enemies) {
+      seenEnemies.add(e.id);
+      const prev = this.interpEnemies.get(e.id);
+      if (!prev) {
+        this.interpEnemies.set(e.id, { x: e.x, y: e.y });
+        if (e.kind === 'boss' && !e.dying) {
+          this.coopBossSpawnTimers.set(e.id, 0.65);
+        }
+      } else {
+        prev.x = e.x;
+        prev.y = e.y;
+      }
+      if (e.dying) {
+        this.coopEnemyDeathTimers.set(e.id, (this.coopEnemyDeathTimers.get(e.id) ?? 0) + dt);
+      } else {
+        this.coopEnemyDeathTimers.delete(e.id);
+      }
+    }
+    for (const id of this.interpEnemies.keys()) {
+      if (!seenEnemies.has(id)) {
+        this.interpEnemies.delete(id);
+        this.coopBossSpawnTimers.delete(id);
+        this.coopEnemyDeathTimers.delete(id);
+      }
+    }
+
+    const seenProj = new Set<number>();
+    for (const pr of snap.projectiles) {
+      if (pr.id === undefined) continue;
+      seenProj.add(pr.id);
+      const prev = this.interpProjectiles.get(pr.id);
+      if (!prev) {
+        this.interpProjectiles.set(pr.id, { x: pr.x, y: pr.y });
+      } else {
+        prev.x = pr.x;
+        prev.y = pr.y;
+      }
+    }
+    for (const id of this.interpProjectiles.keys()) {
+      if (!seenProj.has(id)) this.interpProjectiles.delete(id);
+    }
+
+    this.updateEffects(dt);
+    this.updateParticles(dt);
+    this.lavaEmberTimer -= dt;
+    if (this.lavaEmberTimer <= 0) {
+      this.lavaEmberTimer = 0.24;
+      this.spawnLavaEmbers(snap.lava);
+    }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      sw.radius = 8 + (sw.maxRadius - 8) * (1 - Math.max(0, sw.life / sw.duration));
+      if (sw.life <= 0) this.shockwaves.splice(i, 1);
+    }
+
+    this.localHudEmitTimer -= dt;
+    if (this.localHudEmitTimer <= 0) {
+      this.localHudEmitTimer = 0.06;
+      this.emitHud();
+    }
+  }
+
+  private updateCoopClient(dt: number): void {
+    if (this.coopLocalSlashSuppress > 0) {
+      this.coopLocalSlashSuppress = Math.max(0, this.coopLocalSlashSuppress - dt);
+    }
+    if (this.coopLocalDashSuppress > 0) {
+      this.coopLocalDashSuppress = Math.max(0, this.coopLocalDashSuppress - dt);
+    }
+    if (this.coopLocalSlashCd > 0) {
+      this.coopLocalSlashCd = Math.max(0, this.coopLocalSlashCd - dt);
+    }
+    if (this.coopLocalDashCd > 0) {
+      this.coopLocalDashCd = Math.max(0, this.coopLocalDashCd - dt);
+    }
+
+    // Send input immediately on change/action, plus a light keepalive while playing
+    this.netSendTimer -= dt;
+    if (this.mode === 'playing' && !this.defeatActive) {
+      this.flushCoopInput(this.netSendTimer <= 0);
+    }
+
+    // Frame-rate-independent smoothing (tighter catch-up on self, smooth on remotes/foes/projectiles)
     if (this.netSnapshot) {
-      const alpha = Math.min(1, dt * 16);
+      const selfAlpha = 1 - Math.exp(-26 * dt);
+      const remoteAlpha = 1 - Math.exp(-18 * dt);
+      const projAlpha = 1 - Math.exp(-24 * dt);
+
       const seenPlayers = new Set<string>();
       for (const p of this.netSnapshot.players) {
         seenPlayers.add(p.id);
@@ -5651,10 +6206,16 @@ export class EmberCryptEngine {
         }
         const dx = p.x - interp.x;
         const dy = p.y - interp.y;
-        interp.x += dx * alpha;
-        interp.y += dy * alpha;
-        if (p.moving && !p.downed) {
-          interp.walkDist += Math.hypot(dx * alpha, dy * alpha) + dt * 18;
+        if (Math.hypot(dx, dy) > 48) {
+          interp.x = p.x;
+          interp.y = p.y;
+        } else {
+          const alpha = p.id === this.coopPlayerId ? selfAlpha : remoteAlpha;
+          interp.x += dx * alpha;
+          interp.y += dy * alpha;
+          if (p.moving && !p.downed) {
+            interp.walkDist += Math.hypot(dx * alpha, dy * alpha) + dt * 18;
+          }
         }
       }
       for (const id of this.interpPlayers.keys()) {
@@ -5680,8 +6241,15 @@ export class EmberCryptEngine {
         } else {
           this.coopEnemyDeathTimers.delete(e.id);
         }
-        interp.x += (e.x - interp.x) * alpha;
-        interp.y += (e.y - interp.y) * alpha;
+        const dx = e.x - interp.x;
+        const dy = e.y - interp.y;
+        if (Math.hypot(dx, dy) > 48) {
+          interp.x = e.x;
+          interp.y = e.y;
+        } else {
+          interp.x += dx * remoteAlpha;
+          interp.y += dy * remoteAlpha;
+        }
       }
       for (const id of this.interpEnemies.keys()) {
         if (!seenEnemies.has(id)) {
@@ -5689,6 +6257,30 @@ export class EmberCryptEngine {
           this.coopBossSpawnTimers.delete(id);
           this.coopEnemyDeathTimers.delete(id);
         }
+      }
+
+      const seenProj = new Set<number>();
+      for (const pr of this.netSnapshot.projectiles) {
+        if (pr.id === undefined) continue;
+        seenProj.add(pr.id);
+        let interp = this.interpProjectiles.get(pr.id);
+        if (!interp) {
+          interp = { x: pr.x, y: pr.y };
+          this.interpProjectiles.set(pr.id, interp);
+        } else {
+          const dx = pr.x - interp.x;
+          const dy = pr.y - interp.y;
+          if (Math.hypot(dx, dy) > 36) {
+            interp.x = pr.x;
+            interp.y = pr.y;
+          } else {
+            interp.x += dx * projAlpha;
+            interp.y += dy * projAlpha;
+          }
+        }
+      }
+      for (const id of this.interpProjectiles.keys()) {
+        if (!seenProj.has(id)) this.interpProjectiles.delete(id);
       }
     }
 
@@ -6099,7 +6691,15 @@ export class EmberCryptEngine {
       ctx.stroke();
     }
     for (const pr of snap.projectiles) {
-      this.drawProjectile(ctx, pr.style ?? 'arrow', pr.x, pr.y, pr.angle, pr.drop ?? 0);
+      const interp = pr.id !== undefined ? this.interpProjectiles.get(pr.id) : undefined;
+      this.drawProjectile(
+        ctx,
+        pr.style ?? 'arrow',
+        interp ? interp.x : pr.x,
+        interp ? interp.y : pr.y,
+        pr.angle,
+        pr.drop ?? 0
+      );
     }
 
     // Particles & embers & floating numbers
@@ -6140,6 +6740,61 @@ export class EmberCryptEngine {
       const self = snap.players.find((p) => p.id === this.coopPlayerId) ?? snap.players[0];
       const boss = snap.enemies.find((e) => e.kind === 'boss' && !e.dying);
       const bossDef = getBossDef(boss?.bossKind ?? snap.bossKind ?? this.activeBossKind);
+      const dashReady = self ? self.dashReadyRatio : 1;
+      const dashStep = Math.round(dashReady * 20);
+      const localUpgradeStates =
+        this.isLocalCoop && this.localCoopRoom
+          ? this.localCoopRoom.getIndividualUpgradeStates().map((st) => ({
+              playerId: st.playerId,
+              slot: st.slot,
+              name: st.name,
+              classId: st.classId,
+              color: PLAYER_SLOT_COLORS[st.slot % PLAYER_SLOT_COLORS.length],
+              deviceId: this.localPlayerDevices.get(st.playerId) ?? 'kb1',
+              choices: st.choices,
+              cursorIndex: this.localUpgradeCursors.get(st.playerId) ?? 0,
+              lockedIndex: st.lockedIndex,
+              activeUpgrades: st.activeUpgrades,
+            }))
+          : undefined;
+      const sig = [
+        this.mode,
+        this.isLocalCoop ? 1 : 0,
+        self ? self.hp : 0,
+        self ? self.maxHp : 8,
+        snap.xp,
+        snap.xpToNext,
+        snap.level,
+        snap.wave,
+        snap.enemiesRemaining,
+        snap.teamCoins,
+        snap.teamKills,
+        snap.teamScore,
+        boss ? boss.hp : 0,
+        boss ? boss.maxHp : 0,
+        bossDef.id,
+        dashStep,
+        this.audio.isMuted() ? 1 : 0,
+        this.audio.isMusicMuted() ? 1 : 0,
+        this.crt ? 1 : 0,
+        this.defeatActive ? 1 : 0,
+        this.upgradeChoices.length,
+        this.selectedUpgradeIndex,
+        this.coopStatus,
+        this.coopError,
+        snap.roomCode,
+        this.isCoopHost() ? 1 : 0,
+        self?.activePowerUp?.id ?? '',
+        self?.activePowerUp ? Math.ceil(self.activePowerUp.remaining * 4) : 0,
+        snap.players.map((p) => `${p.id}:${p.hp}/${p.maxHp}:${p.downed ? 1 : 0}:${p.activePowerUp?.id ?? ''}`).join(','),
+        localUpgradeStates
+          ? localUpgradeStates.map((u) => `${u.playerId}:${u.cursorIndex}:${u.lockedIndex ?? -1}`).join(',')
+          : '',
+      ].join('|');
+      if (sig === this.lastCoopHudSig) {
+        return;
+      }
+      this.lastCoopHudSig = sig;
       this.onHudUpdate({
         mode: this.mode,
         hp: self ? self.hp : 0,
@@ -6173,7 +6828,7 @@ export class EmberCryptEngine {
         bossAccent: bossDef.accent,
         bossHp: boss ? boss.hp : 0,
         bossMaxHp: boss ? boss.maxHp : 0,
-        dashReadyRatio: self ? self.dashReadyRatio : 1,
+        dashReadyRatio: dashReady,
         selectedClass: this.selectedClass,
         upgradeChoices: this.upgradeChoices,
         selectedUpgradeIndex: this.selectedUpgradeIndex,
@@ -6184,9 +6839,12 @@ export class EmberCryptEngine {
         defeatProgress: this.getDefeatProgress(),
         defeatSkipReady: this.isDefeatSkipReady(),
         isCoop: true,
+        isLocalCoop: this.isLocalCoop,
+        localUpgradeStates,
+        localConnectedPads: this.localConnectedPads,
         coopStatus: this.coopStatus,
         coopError: this.coopError,
-        coopRoomCode: snap.roomCode,
+        coopRoomCode: this.isLocalCoop ? '' : snap.roomCode,
         coopPlayerId: this.coopPlayerId,
         coopSlot: this.coopSlot,
         coopIsHost: this.isCoopHost(),
@@ -6205,6 +6863,7 @@ export class EmberCryptEngine {
       return;
     }
 
+    this.lastCoopHudSig = '';
     const boss = this.enemies.find((e) => e.kind === 'boss' && e.dyingTimer <= 0);
     const bossDef = getBossDef(boss?.bossKind ?? this.activeBossKind);
     const livingEnemies =
@@ -6264,6 +6923,8 @@ export class EmberCryptEngine {
       defeatProgress: this.getDefeatProgress(),
       defeatSkipReady: this.isDefeatSkipReady(),
       isCoop: this.isCoop,
+      isLocalCoop: false,
+      localConnectedPads: this.localConnectedPads,
       coopStatus: this.coopStatus,
       coopError: this.coopError,
       coopRoomCode: this.coopRoomCode,

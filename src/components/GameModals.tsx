@@ -16,6 +16,12 @@ import {
   PixelSkull,
   PixelUpgradeIcon,
 } from './PixelIcons';
+import {
+  ConnectedPadInfo,
+  LocalControlSettings,
+  LocalRosterSlot,
+} from '../game/localInput';
+import { LocalCoopLobbyPanel } from './LocalCoopPanel';
 
 const ClassSelectorRow: React.FC<{
   selected: ClassId;
@@ -121,11 +127,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <button
           type="button"
           onClick={onOpenCoop}
-          disabled={!coopAvailable}
-          title={coopAvailable ? 'Online Co-op' : 'Co-op requires the online server'}
-          className="pixel-btn-secondary w-52 sm:w-auto px-7 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6] disabled:opacity-50"
+          title={coopAvailable ? 'Local & Online Co-op' : 'Local Co-op (Online unavailable)'}
+          className="pixel-btn-secondary w-52 sm:w-auto px-7 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
         >
-          {coopAvailable ? 'Co-op' : 'Co-op (Offline)'}
+          Co-op
         </button>
       </div>
 
@@ -258,6 +263,12 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
 interface CoopLobbyModalProps {
   hud: HudSnapshot;
   coopAvailable?: boolean;
+  localRoster: LocalRosterSlot[];
+  controlSettings: LocalControlSettings;
+  connectedPads: ConnectedPadInfo[];
+  onChangeLocalRoster: (next: LocalRosterSlot[]) => void;
+  onOpenControls: () => void;
+  onStartLocal: () => void;
   onCreate: (name: string) => void;
   onJoin: (code: string, name: string) => void;
   onSelectClass: (id: ClassId) => void;
@@ -267,11 +278,18 @@ interface CoopLobbyModalProps {
 export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
   hud,
   coopAvailable = true,
+  localRoster,
+  controlSettings,
+  connectedPads,
+  onChangeLocalRoster,
+  onOpenControls,
+  onStartLocal,
   onCreate,
   onJoin,
   onSelectClass,
   onClose,
 }) => {
+  const [tab, setTab] = React.useState<'local' | 'online'>('local');
   const [name, setName] = React.useState('');
   const [roomCode, setRoomCode] = React.useState('');
 
@@ -279,101 +297,158 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
 
   return (
     <div
-      className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/78 pointer-events-auto"
+      className="fixed inset-0 flex flex-col justify-between p-4 sm:p-6 lg:p-8 bg-[#0d0814]/90 pointer-events-auto z-40 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Co-op Online Lobby"
+      aria-label="Co-op Lobby"
     >
-      <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col gap-3.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm sm:text-base text-[#f7cf4f] pixel-text-shadow">
-            CO-OP (UP TO 4)
+      {/* Top Bar: Title + Local/Online Tabs on left, Controls + Back on right */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#2e223d]">
+        <div className="flex items-center gap-3 sm:gap-5">
+          <h2 className="text-sm sm:text-lg text-[#f7cf4f] pixel-text-shadow whitespace-nowrap">
+            CO-OP
           </h2>
+          <div className="flex items-center gap-1.5" role="tablist" aria-label="Co-op mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'local'}
+              onClick={() => setTab('local')}
+              className={`px-3.5 py-2 text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap shrink-0 ${
+                tab === 'local'
+                  ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#f7cf4f]'
+                  : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
+              }`}
+            >
+              Local
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'online'}
+              onClick={() => setTab('online')}
+              className={`px-3.5 py-2 text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap shrink-0 ${
+                tab === 'online'
+                  ? 'bg-[#36254b] text-[#38b6d6] shadow-[0_0_0_2px_#38b6d6]'
+                  : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
+              }`}
+            >
+              Online
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {tab === 'local' && (
+            <button
+              type="button"
+              onClick={onOpenControls}
+              className="pixel-btn-secondary px-4 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0"
+            >
+              Controls
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
-            className="pixel-btn-secondary px-2.5 py-1.5 text-[9px]"
+            className="pixel-btn-secondary px-4 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0"
           >
             Back
           </button>
         </div>
-
-        <label className="flex flex-col gap-1.5 text-[9px] text-[#9ea2b8]">
-          <span>NAME (OPTIONAL)</span>
-          <input
-            type="text"
-            maxLength={10}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={CLASS_DEFS[hud.selectedClass].name}
-            className="w-full bg-[#120c1c] px-3 py-2 text-[11px] text-[#f4eedc] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
-          />
-        </label>
-
-        <div className="flex flex-col gap-1.5 text-[9px] text-[#9ea2b8]">
-          <span>CLASS · {CLASS_DEFS[hud.selectedClass].weapon}</span>
-          <ClassSelectorRow selected={hud.selectedClass} onSelect={onSelectClass} compact />
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onCreate(name)}
-          disabled={!coopAvailable || hud.coopStatus === 'connecting'}
-          className="pixel-btn w-full py-3 text-[11px] disabled:opacity-60"
-        >
-          {!coopAvailable
-            ? 'Server Required'
-            : hud.coopStatus === 'connecting'
-              ? 'Connecting...'
-              : 'Create Room'}
-        </button>
-
-        <div className="flex items-center gap-2 text-[8px] text-[#6b5d7a]">
-          <div className="h-px flex-1 bg-[#2e223d]" />
-          <span>OR JOIN</span>
-          <div className="h-px flex-1 bg-[#2e223d]" />
-        </div>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (coopAvailable && cleanCode.length >= 2) onJoin(cleanCode, name);
-          }}
-          className="flex gap-2"
-        >
-          <input
-            type="text"
-            maxLength={6}
-            value={cleanCode}
-            onChange={(e) => setRoomCode(e.target.value)}
-            placeholder="CODE"
-            aria-label="Room Code"
-            disabled={!coopAvailable}
-            className="flex-1 bg-[#120c1c] px-3 py-2.5 text-[11px] uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#38b6d6] disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            disabled={!coopAvailable || cleanCode.length < 2 || hud.coopStatus === 'connecting'}
-            className="pixel-btn-secondary px-5 py-2.5 text-[10px] disabled:opacity-50"
-          >
-            Join
-          </button>
-        </form>
-
-        {!coopAvailable && (
-          <p className="text-[9px] text-[#ff6b81] text-center">
-            CO-OP REQUIRES ONLINE SERVER
-          </p>
-        )}
-
-        {hud.coopError && (
-          <p className="text-[9px] text-[#ff6b81] text-center">{hud.coopError}</p>
-        )}
-
-        <p className="text-[8px] text-[#9ea2b8] text-center leading-relaxed">
-          Share your 4-letter room code so friends join the same crypt map.
-        </p>
       </div>
+
+      {tab === 'local' ? (
+        <div className="flex-1 flex flex-col pt-5 min-h-0">
+          <LocalCoopLobbyPanel
+            roster={localRoster}
+            controlSettings={controlSettings}
+            connectedPads={connectedPads}
+            onChangeRoster={onChangeLocalRoster}
+            onStart={onStartLocal}
+          />
+        </div>
+      ) : (
+        <div className="flex-1 flex items-center justify-center py-6">
+          <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col gap-3.5">
+            <label className="flex flex-col gap-1.5 text-[9px] text-[#9ea2b8]">
+              <span>NAME (OPTIONAL)</span>
+              <input
+                type="text"
+                maxLength={10}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={CLASS_DEFS[hud.selectedClass].name}
+                className="w-full bg-[#120c1c] px-3 py-2 text-[11px] text-[#f4eedc] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
+              />
+            </label>
+
+            <div className="flex flex-col gap-1.5 text-[9px] text-[#9ea2b8]">
+              <span>CLASS · {CLASS_DEFS[hud.selectedClass].weapon}</span>
+              <ClassSelectorRow selected={hud.selectedClass} onSelect={onSelectClass} compact />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onCreate(name)}
+              disabled={!coopAvailable || hud.coopStatus === 'connecting'}
+              className="pixel-btn w-full py-3 text-[11px] disabled:opacity-60"
+            >
+              {!coopAvailable
+                ? 'Server Required'
+                : hud.coopStatus === 'connecting'
+                  ? 'Connecting...'
+                  : 'Create Room'}
+            </button>
+
+            <div className="flex items-center gap-2 text-[8px] text-[#6b5d7a]">
+              <div className="h-px flex-1 bg-[#2e223d]" />
+              <span>OR JOIN</span>
+              <div className="h-px flex-1 bg-[#2e223d]" />
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (coopAvailable && cleanCode.length >= 2) onJoin(cleanCode, name);
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                maxLength={6}
+                value={cleanCode}
+                onChange={(e) => setRoomCode(e.target.value)}
+                placeholder="CODE"
+                aria-label="Room Code"
+                disabled={!coopAvailable}
+                className="flex-1 bg-[#120c1c] px-3 py-2.5 text-[11px] uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#38b6d6] disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                disabled={!coopAvailable || cleanCode.length < 2 || hud.coopStatus === 'connecting'}
+                className="pixel-btn-secondary px-5 py-2.5 text-[10px] disabled:opacity-50"
+              >
+                Join
+              </button>
+            </form>
+
+            {!coopAvailable && (
+              <p className="text-[9px] text-[#ff6b81] text-center">
+                CO-OP REQUIRES ONLINE SERVER
+              </p>
+            )}
+
+            {hud.coopError && (
+              <p className="text-[9px] text-[#ff6b81] text-center">{hud.coopError}</p>
+            )}
+
+            <p className="text-[8px] text-[#9ea2b8] text-center leading-relaxed">
+              Share your 4-letter room code so friends join the same crypt map.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -470,9 +545,11 @@ interface PauseModalProps {
   muted: boolean;
   musicMuted: boolean;
   isCoop?: boolean;
+  isLocalCoop?: boolean;
   isHost?: boolean;
   onToggleSfx: () => void;
   onToggleMusic: () => void;
+  onOpenControls?: () => void;
   onResume: () => void;
   onRestart: () => void;
   onTitle: () => void;
@@ -482,82 +559,96 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   muted,
   musicMuted,
   isCoop = false,
+  isLocalCoop = false,
   isHost = true,
   onToggleSfx,
   onToggleMusic,
+  onOpenControls,
   onResume,
   onRestart,
   onTitle,
-}) => (
-  <div
-    className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/70 pointer-events-auto"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Game Paused"
-  >
-    <div className="pixel-panel w-full max-w-sm p-6 flex flex-col items-center gap-5">
-      <div className="flex flex-col items-center gap-1.5 text-center">
-        <h2 className="text-lg text-[#f7cf4f] pixel-text-shadow">
-          {isCoop ? 'MENU (LIVE)' : 'PAUSED'}
-        </h2>
-        {isCoop && (
-          <p className="text-[8px] text-[#38b6d6]">CO-OP STAYS LIVE</p>
-        )}
-      </div>
+}) => {
+  const isOnlineLive = isCoop && !isLocalCoop;
+  return (
+    <div
+      className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/70 pointer-events-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Game Paused"
+    >
+      <div className="pixel-panel w-full max-w-sm p-6 flex flex-col items-center gap-5">
+        <div className="flex flex-col items-center gap-1.5 text-center">
+          <h2 className="text-lg text-[#f7cf4f] pixel-text-shadow">
+            {isOnlineLive ? 'MENU (LIVE)' : 'PAUSED'}
+          </h2>
+          {isOnlineLive && (
+            <p className="text-[8px] text-[#38b6d6]">CO-OP STAYS LIVE</p>
+          )}
+        </div>
 
-      <div className="flex flex-col gap-3 w-full">
-        <button
-          type="button"
-          onClick={onResume}
-          className="pixel-btn w-full py-3 text-[11px]"
-        >
-          Resume
-        </button>
-        <div className="grid grid-cols-2 gap-2.5 w-full">
+        <div className="flex flex-col gap-3 w-full">
           <button
             type="button"
-            onClick={onToggleMusic}
-            className="pixel-btn-secondary w-full py-2.5 text-[9px] flex items-center justify-center gap-1.5"
-            aria-pressed={!musicMuted}
+            onClick={onResume}
+            className="pixel-btn w-full py-3 text-[11px]"
           >
-            <span className={musicMuted ? 'text-[#9ea2b8]' : 'text-[#f7cf4f]'}>
-              MUSIC {musicMuted ? 'OFF' : 'ON'}
-            </span>
+            Resume
+          </button>
+          <div className="grid grid-cols-2 gap-2.5 w-full">
+            <button
+              type="button"
+              onClick={onToggleMusic}
+              className="pixel-btn-secondary w-full py-2.5 text-[9px] flex items-center justify-center gap-1.5"
+              aria-pressed={!musicMuted}
+            >
+              <span className={musicMuted ? 'text-[#9ea2b8]' : 'text-[#f7cf4f]'}>
+                MUSIC {musicMuted ? 'OFF' : 'ON'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleSfx}
+              className="pixel-btn-secondary w-full py-2.5 text-[9px] flex items-center justify-center gap-1.5"
+              aria-pressed={!muted}
+            >
+              <span className={muted ? 'text-[#9ea2b8]' : 'text-[#f7cf4f]'}>
+                SFX {muted ? 'OFF' : 'ON'}
+              </span>
+            </button>
+          </div>
+          {isLocalCoop && onOpenControls && (
+            <button
+              type="button"
+              onClick={onOpenControls}
+              className="pixel-btn-secondary w-full py-2.5 text-[10px]"
+            >
+              Controls & Remap
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onRestart}
+            disabled={isOnlineLive && !isHost}
+            className="pixel-btn-secondary w-full py-3 text-[11px] disabled:opacity-50"
+          >
+            {isOnlineLive && !isHost ? 'Restart (Host Only)' : 'Restart Run'}
           </button>
           <button
             type="button"
-            onClick={onToggleSfx}
-            className="pixel-btn-secondary w-full py-2.5 text-[9px] flex items-center justify-center gap-1.5"
-            aria-pressed={!muted}
+            onClick={onTitle}
+            className="pixel-btn-secondary w-full py-3 text-[11px]"
           >
-            <span className={muted ? 'text-[#9ea2b8]' : 'text-[#f7cf4f]'}>
-              SFX {muted ? 'OFF' : 'ON'}
-            </span>
+            {isOnlineLive ? 'Leave Room' : 'Title Screen'}
           </button>
         </div>
-        <button
-          type="button"
-          onClick={onRestart}
-          disabled={isCoop && !isHost}
-          className="pixel-btn-secondary w-full py-3 text-[11px] disabled:opacity-50"
-        >
-          {isCoop && !isHost ? 'Restart (Host Only)' : 'Restart Run'}
-        </button>
-        <button
-          type="button"
-          onClick={onTitle}
-          className="pixel-btn-secondary w-full py-3 text-[11px]"
-        >
-          {isCoop ? 'Leave Room' : 'Title Screen'}
-        </button>
-      </div>
 
-      <p className="text-[8px] text-[#9ea2b8] text-center">
-        ESC / P RESUME · M SFX · N MUSIC
-      </p>
+        <p className="text-[8px] text-[#9ea2b8] text-center">
+          ESC / P RESUME · M SFX · N MUSIC
+        </p>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 interface GameOverModalProps {
   hud: HudSnapshot;
