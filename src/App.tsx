@@ -10,13 +10,10 @@ import {
 } from './components/GameModals';
 import {
   PixelCoin,
-  PixelCrtIcon,
   PixelGearIcon,
   PixelHeart,
-  PixelMusicIcon,
   PixelPauseIcon,
   PixelPowerUpIcon,
-  PixelSoundIcon,
 } from './components/PixelIcons';
 import { OptionsModal } from './components/OptionsModal';
 import { TouchControls } from './components/TouchControls';
@@ -484,45 +481,6 @@ export default function App() {
                   <button
                     type="button"
                     tabIndex={-1}
-                    aria-label={hud.crt ? 'Disable CRT scanlines' : 'Enable CRT scanlines'}
-                    title="CRT Scanlines"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      engineRef.current?.toggleCrt();
-                    }}
-                    className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
-                  >
-                    <PixelCrtIcon active={hud.crt} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={hud.musicMuted ? 'Unmute music (N)' : 'Mute music (N)'}
-                    title="Music [N]"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      engineRef.current?.toggleMusicMute();
-                    }}
-                    className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
-                  >
-                    <PixelMusicIcon muted={hud.musicMuted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={hud.muted ? 'Unmute sound effects (M)' : 'Mute sound effects (M)'}
-                    title="SFX [M]"
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      engineRef.current?.toggleMute();
-                    }}
-                    className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
-                  >
-                    <PixelSoundIcon muted={hud.muted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    tabIndex={-1}
                     aria-label="Open options"
                     title="Options"
                     onClick={(e) => {
@@ -821,48 +779,9 @@ export default function App() {
             />
           )}
 
-          {/* Subtle top-right CRT/Mute buttons on Title & Game Over screens */}
-          {((hud.mode === 'title' && !hud.startingRun) || hud.mode === 'gameover') && (
+          {/* Subtle top-right Options button on Game Over */}
+          {hud.mode === 'gameover' && (
             <div className="absolute top-2 right-2 sm:top-3.5 sm:right-3.5 flex items-center gap-1.5 pointer-events-auto z-20">
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={hud.crt ? 'Disable CRT scanlines' : 'Enable CRT scanlines'}
-                title="CRT Scanlines"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  engineRef.current?.toggleCrt();
-                }}
-                className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
-              >
-                <PixelCrtIcon active={hud.crt} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={hud.musicMuted ? 'Unmute music (N)' : 'Mute music (N)'}
-                title="Music [N]"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  engineRef.current?.toggleMusicMute();
-                }}
-                className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
-              >
-                <PixelMusicIcon muted={hud.musicMuted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={hud.muted ? 'Unmute sound effects (M)' : 'Mute sound effects (M)'}
-                title="SFX [M]"
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  engineRef.current?.toggleMute();
-                }}
-                className="pixel-btn-icon w-7 h-7 sm:w-8 sm:h-8"
-              >
-                <PixelSoundIcon muted={hud.muted} className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </button>
               <button
                 type="button"
                 tabIndex={-1}
