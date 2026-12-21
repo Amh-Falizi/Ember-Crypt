@@ -5384,9 +5384,10 @@ export class EmberCryptEngine {
   private getHeroIdleSprite(
     facing: 'down' | 'up' | 'left' | 'right',
     classId: ClassId = this.selectedClass,
-    slot = 0
+    slot = 0,
+    useSlotColor = false
   ): SpriteVariant {
-    const heroSet = getHeroSpritesForClassAndSlot(classId, slot);
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor);
     const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
     if (facing === 'up') return heroSet.upIdle[idleFrame];
     if (facing === 'left') return heroSet.sideIdleFlip[idleFrame];
@@ -5434,9 +5435,10 @@ export class EmberCryptEngine {
   private getHeroDashSprite(
     facing: 'down' | 'up' | 'left' | 'right',
     classId: ClassId = this.selectedClass,
-    slot = 0
+    slot = 0,
+    useSlotColor = false
   ): SpriteVariant {
-    const heroSet = getHeroSpritesForClassAndSlot(classId, slot);
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor);
     if (facing === 'up') return heroSet.dashUp;
     if (facing === 'left') return heroSet.dashSideFlip;
     if (facing === 'right') return heroSet.dashSide;
@@ -5446,9 +5448,10 @@ export class EmberCryptEngine {
   private getHeroHurtSprite(
     facing: 'down' | 'up' | 'left' | 'right',
     classId: ClassId = this.selectedClass,
-    slot = 0
+    slot = 0,
+    useSlotColor = false
   ): SpriteVariant {
-    const heroSet = getHeroSpritesForClassAndSlot(classId, slot);
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor);
     if (facing === 'up') return heroSet.hurtUp;
     if (facing === 'left') return heroSet.hurtSideFlip;
     if (facing === 'right') return heroSet.hurtSide;
@@ -6458,7 +6461,8 @@ export class EmberCryptEngine {
       const sprite = this.getHeroDashSprite(
         ai.facing,
         ai.classId ?? this.selectedClass,
-        ai.slot ?? 0
+        ai.slot ?? 0,
+        true
       );
       const pad = sprite.height > 16 ? (sprite.height - 16) / 2 : 0;
       ctx.drawImage(
@@ -6597,14 +6601,14 @@ export class EmberCryptEngine {
       drawList.push({
         y: interp.y + 4,
         draw: () => {
-          const heroSet = getHeroSpritesForClassAndSlot(p.classId ?? 'knight', p.slot);
+          const heroSet = getHeroSpritesForClassAndSlot(p.classId ?? 'knight', p.slot, true);
           const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
           const atkAnim = !p.downed ? this.coopAttackAnims.get(p.id) : undefined;
           let variant: SpriteVariant;
           if (p.downed) {
             variant = heroSet.downed;
           } else if (p.dashing) {
-            variant = this.getHeroDashSprite(p.facing, p.classId ?? 'knight', p.slot);
+            variant = this.getHeroDashSprite(p.facing, p.classId ?? 'knight', p.slot, true);
           } else if (atkAnim) {
             const progress = 1 - atkAnim.timer / Math.max(0.01, atkAnim.duration);
             const af =
@@ -6618,7 +6622,7 @@ export class EmberCryptEngine {
                     ? heroSet.attackSide[af]
                     : heroSet.attackDown[af];
           } else if (p.flash) {
-            variant = this.getHeroHurtSprite(p.facing, p.classId ?? 'knight', p.slot);
+            variant = this.getHeroHurtSprite(p.facing, p.classId ?? 'knight', p.slot, true);
           } else if (p.moving) {
             const wf = Math.floor(interp.walkDist / 4.2) % 4;
             variant =

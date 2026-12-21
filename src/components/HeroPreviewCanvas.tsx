@@ -5,6 +5,7 @@ import { getHeroSpritesForClassAndSlot } from '../game/sprites';
 interface HeroPreviewCanvasProps {
   classId: ClassId;
   slot?: number;
+  useSlotColor?: boolean;
   glowColor?: string;
   className?: string;
 }
@@ -15,6 +16,7 @@ interface HeroPreviewCanvasProps {
 export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
   classId,
   slot = 0,
+  useSlotColor = false,
   glowColor,
   className = '',
 }) => {
@@ -30,7 +32,7 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const heroSet = getHeroSpritesForClassAndSlot(classId, slot);
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor);
     let rafId = 0;
     let lastTs = performance.now();
     let elapsed = 0;
@@ -99,7 +101,7 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [classId, slot, glowColor]);
+  }, [classId, slot, useSlotColor, glowColor]);
 
   return (
     <canvas

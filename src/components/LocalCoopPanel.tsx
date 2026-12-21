@@ -237,6 +237,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                   <HeroPreviewCanvas
                     classId={slot.classId}
                     slot={idx}
+                    useSlotColor
                     glowColor={active ? color : '#463959'}
                     className="w-24 h-24 sm:w-28 sm:h-28 lg:w-32 lg:h-32"
                   />

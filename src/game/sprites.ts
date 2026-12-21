@@ -3572,11 +3572,11 @@ function buildAttackFrames(
   };
 }
 
-const SLOT_CAPE_OVERRIDES: Array<Record<string, string> | undefined> = [
-  undefined, // P1: Crimson / class default
-  { r: '#2889a8', o: '#38b6d6' }, // P2: Arcane Cyan
-  { r: '#2c8c4f', o: '#6de058' }, // P3: Emerald
-  { r: '#673194', o: '#a86ee0' }, // P4: Shadow Violet
+const SLOT_CAPE_OVERRIDES: Array<Record<string, string>> = [
+  { r: '#c92a3e', o: '#ff6b7a', c: '#ff6b7a' }, // P1: Crimson
+  { r: '#2889a8', o: '#38b6d6', c: '#38b6d6' }, // P2: Arcane Cyan
+  { r: '#2c8c4f', o: '#6de058', c: '#6de058' }, // P3: Emerald
+  { r: '#673194', o: '#a86ee0', c: '#c084f5' }, // P4: Shadow Violet
 ];
 
 const CLASS_DEFAULT_OVERRIDES: Record<ClassId, Record<string, string> | undefined> = {
@@ -3859,12 +3859,17 @@ function buildClassHeroSet(
   };
 }
 
-export function getHeroSpritesForClassAndSlot(classId: ClassId, slot: number): HeroSpriteSet {
+export function getHeroSpritesForClassAndSlot(
+  classId: ClassId,
+  slot: number,
+  useSlotColor = false
+): HeroSpriteSet {
   const idx = ((slot % 4) + 4) % 4;
-  const key = `${classId}:${idx}`;
+  const useSlotPalette = useSlotColor || idx !== 0;
+  const key = `${classId}:${useSlotPalette ? `slot${idx}` : 'class'}`;
   if (cachedHeroSets[key]) return cachedHeroSets[key]!;
 
-  if (classId === 'knight' && idx === 0) {
+  if (classId === 'knight' && !useSlotPalette) {
     const b = getSpriteBank();
     const set: HeroSpriteSet = {
       down: b.heroDown,
@@ -3882,12 +3887,12 @@ export function getHeroSpritesForClassAndSlot(classId: ClassId, slot: number): H
     return set;
   }
 
-  const ov = idx === 0 ? CLASS_DEFAULT_OVERRIDES[classId] : SLOT_CAPE_OVERRIDES[idx];
+  const ov = useSlotPalette ? SLOT_CAPE_OVERRIDES[idx] : CLASS_DEFAULT_OVERRIDES[classId];
   const set = buildClassHeroSet(classId, ov);
   cachedHeroSets[key] = set;
   return set;
 }
 
 export function getHeroSpritesForSlot(slot: number): HeroSpriteSet {
-  return getHeroSpritesForClassAndSlot('knight', slot);
+  return getHeroSpritesForClassAndSlot('knight', slot, true);
 }
