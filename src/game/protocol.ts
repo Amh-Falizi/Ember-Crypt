@@ -112,6 +112,7 @@ export interface NetProjectileState {
   style: ProjectileStyle;
   drop?: number;
   finisher?: boolean;
+  boomerangPhase?: 'out' | 'return';
 }
 
 export interface NetPickupState {
@@ -223,6 +224,8 @@ export type NetEvent =
   | { type: 'lightning'; points: { x: number; y: number }[] }
   | { type: 'slam'; x: number; y: number; maxRadius: number }
   | { type: 'arrow'; finisher?: boolean }
+  | { type: 'bone' }
+  | { type: 'bone_catch'; x: number; y: number }
   | { type: 'shoot'; style: ProjectileStyle; playerId?: string; finisher?: boolean }
   | { type: 'arcane_burst'; x: number; y: number; radius: number }
   | { type: 'combo_tier'; tier: ComboTierId; label: string; combo: number; accent: string }

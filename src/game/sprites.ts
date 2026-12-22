@@ -78,6 +78,7 @@ export interface SpriteBank {
   xpGem: HTMLCanvasElement[];
   powerUps: Record<PowerUpId, HTMLCanvasElement[]>;
   arrow: HTMLCanvasElement;
+  bone: HTMLCanvasElement;
   arcaneBolt: HTMLCanvasElement;
   fireball: HTMLCanvasElement;
   soulOrb: HTMLCanvasElement;
@@ -627,6 +628,123 @@ const SKELETON_DEATH_1 = [
   '...kwwkwwkk.kkk.',
   '..kwaaawkkakwwwk',
   '.kkkkkkkkkkkkkkk',
+  '................',
+  '................',
+];
+
+// ============================================================
+// SKELETON BONE THROWER (16x16) — bowless poses with bone
+// ============================================================
+const SKELETON_THROW_0 = [
+  '.....kkkkkk.....',
+  '....kwwwwwwk....',
+  '...kwwaaaawwk...',
+  '...kwwkwwkwwk...',
+  '...kwwkwwkwwk...',
+  '....kwawwawk..k.',
+  '...k.kwwwwk..kwk',
+  '..kvkkakkaak.kak',
+  '.kvvkawkkwak.kwk',
+  '.kvvkkwwwwkkkwwk',
+  '..k..kawwak..kk.',
+  '.....kw..wk.....',
+  '.....ka..ak.....',
+  '.....kw..wk.....',
+  '.....kk..kk.....',
+  '................',
+];
+
+const SKELETON_THROW_1 = [
+  '................',
+  '.....kkkkkk.....',
+  '....kwwwwwwk....',
+  '...kwwaaaawwk...',
+  '...kwwkwwkwwk...',
+  '...kwwkwwkwwk...',
+  '....kwawwawk..k.',
+  '...k.kwwwwk..kwk',
+  '..kvkkakkaak.kak',
+  '.kvvkawkkwak.kwk',
+  '.kvvkkwwwwkkkwwk',
+  '.....kawwak..kk.',
+  '....kw....wk....',
+  '....ka....ak....',
+  '....kk....kk....',
+  '................',
+];
+
+const SKELETON_THROW_WINDUP = [
+  '..........kk.kk.',
+  '....kkkkkkwwkwwk',
+  '...kwwwwwwkwaak.',
+  '..kwwaaaawwkwwk.',
+  '..kwwkwwkwwkwwk.',
+  '..kwwkwwkwwk.k..',
+  '...kwawwawk.kwk.',
+  '..kvkkwwwwkkwak.',
+  '.kvvkakkaak.kk..',
+  '.kvvkkwwwwk.....',
+  '..k..kawwak.....',
+  '.....kw..wk.....',
+  '....ka....ak....',
+  '....kw....wk....',
+  '....kk....kk....',
+  '................',
+];
+
+const SKELETON_THROW_RELEASE = [
+  '................',
+  '.....kkkkkk.....',
+  '....kwwwwwwk....',
+  '...kwwaaaawwk...',
+  '...kwwkwwkwwk...',
+  '...kwwkwwkwwk...',
+  '....kwawwawk....',
+  '..kvkkwwwwkkkkk.',
+  '.kvvkakkaakwwwwk',
+  '.kvvkwwwwkkakkak',
+  '..k..kawwak..kk.',
+  '....kw...wk.....',
+  '...ka.....ak....',
+  '...kw.....wk....',
+  '...kk.....kk....',
+  '................',
+];
+
+const SKELETON_THROW_DEATH_0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '.....kkkkkk.....',
+  '....kwwwwwwk....',
+  '...kwwkwwkwwk...',
+  '..kvkwawwawk.kk.',
+  '.kvvkkakkaakkwwk',
+  '..kk.kw..wk.kaak',
+  '..kkkkk..kkkkkk.',
+  '................',
+  '................',
+];
+
+const SKELETON_THROW_DEATH_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '....kkkkkk...kk.',
+  '...kwwkwwkk.kwwk',
+  '..kwaaawkka.kaak',
+  '.kkkkkkkkkkkkkk.',
   '................',
   '................',
 ];
@@ -2459,6 +2577,20 @@ const ARROW = [
   '........',
 ];
 
+// 10x10 spinning bone projectile (centered at 5,5)
+const BONE = [
+  '..........',
+  '..........',
+  '.kk....kk.',
+  'kwwkkkkwwk',
+  'kwawaawawk',
+  'kwwkkkkwwk',
+  '.kk....kk.',
+  '..........',
+  '..........',
+  '..........',
+];
+
 const ARCANE_BOLT = [
   '..kkkk..',
   '.kcccck.',
@@ -2674,10 +2806,10 @@ export function getSpriteBank(): SpriteBank {
     miniSlime: [buildVariant(MINI_SLIME_0), buildVariant(MINI_SLIME_1)],
     miniSlimeLunge: buildVariant(MINI_SLIME_LUNGE),
     miniSlimeDeath: [buildVariant(MINI_SLIME_DEATH_0), buildVariant(MINI_SLIME_DEATH_1)],
-    skeleton: [buildVariant(SKELETON_0), buildVariant(SKELETON_1)],
-    skeletonDraw: buildVariant(SKELETON_DRAW),
-    skeletonRelease: buildVariant(SKELETON_RELEASE),
-    skeletonDeath: [buildVariant(SKELETON_DEATH_0), buildVariant(SKELETON_DEATH_1)],
+    skeleton: [buildVariant(SKELETON_THROW_0), buildVariant(SKELETON_THROW_1)],
+    skeletonDraw: buildVariant(SKELETON_THROW_WINDUP),
+    skeletonRelease: buildVariant(SKELETON_THROW_RELEASE),
+    skeletonDeath: [buildVariant(SKELETON_THROW_DEATH_0), buildVariant(SKELETON_THROW_DEATH_1)],
     bat: [buildVariant(BAT_0), buildVariant(BAT_1)],
     batAttack: buildVariant(BAT_ATTACK),
     batDeath: buildVariant(BAT_DEATH),
@@ -2763,6 +2895,7 @@ export function getSpriteBank(): SpriteBank {
       wrath: [renderMatrix(RUNE_WRATH_0), renderMatrix(RUNE_WRATH_1)],
     },
     arrow: renderMatrix(ARROW),
+    bone: renderMatrix(BONE),
     arcaneBolt: renderMatrix(ARCANE_BOLT),
     fireball: renderMatrix(FIREBALL),
     soulOrb: renderMatrix(SOUL_ORB),

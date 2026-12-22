@@ -225,7 +225,7 @@ export interface CodexEnemyDef {
 export const CODEX_ENEMIES: readonly CodexEnemyDef[] = [
   { kind: 'slime', name: 'CRYPT SLIME', trait: 'Splits into mini slimes in Wave 2+.', accent: '#6de058' },
   { kind: 'miniSlime', name: 'SLIMELET', trait: 'Fast fragment born from larger slimes.', accent: '#6de058' },
-  { kind: 'skeleton', name: 'BONE ARCHER', trait: 'Keeps distance and fires aimed bone bolts.', accent: '#f4eedc' },
+  { kind: 'skeleton', name: 'BONE THROWER', trait: 'Hurls spinning boomerang bones that curve back.', accent: '#f4eedc' },
   { kind: 'bat', name: 'GLOOM BAT', trait: 'Flies over chasms and swoops in tight packs.', accent: '#8d48c4' },
   { kind: 'shieldbearer', name: 'SHIELDBEARER', trait: 'Blocks frontal hits; flank or blast behind.', accent: '#9ea2b8' },
   { kind: 'volatile', name: 'VOLATILE IMP', trait: 'Fuses near you and explodes, hurting foes too.', accent: '#e86a24' },

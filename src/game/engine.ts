@@ -168,10 +168,16 @@ import {
   SHIFT_TELEGRAPH_SECONDS,
   ShiftBlockDef,
   shouldSlimeSplit,
+  BONE_BOOMERANG_ELITE_MAX_DIST,
+  BONE_BOOMERANG_ELITE_SPEED,
+  BONE_BOOMERANG_MAX_DIST,
+  BONE_BOOMERANG_SPEED,
+  BoomerangPhase,
   SpawnModifier,
   SpikeDef,
   stepArrowBallistics,
   stepAttackCombo,
+  stepBoomerangBone,
   stepShiftBlocks,
   THERMAL_SHOCK_RADIUS,
   tickLavaPools,
@@ -293,6 +299,14 @@ interface ProjectileEntity {
   splashRadius?: number;
   splashDamageRatio?: number;
   bouncesLeft?: number;
+  boomerangPhase?: BoomerangPhase;
+  ownerEnemyId?: number;
+  originX?: number;
+  originY?: number;
+  outboundDirX?: number;
+  outboundDirY?: number;
+  boneSpeed?: number;
+  hitPlayerThisPass?: boolean;
 }
 
 interface PickupEntity {
@@ -1071,6 +1085,13 @@ export class EmberCryptEngine {
           break;
         case 'arrow':
           this.audio.sfxArrow();
+          break;
+        case 'bone':
+          this.audio.sfxBoneThrow();
+          break;
+        case 'bone_catch':
+          this.spawnBurst(ev.x, ev.y, 3, PALETTE_HEX.bone, 22);
+          this.audio.sfxBoneCatch();
           break;
         case 'shoot':
           if (ev.playerId) {
@@ -4871,28 +4892,42 @@ export class EmberCryptEngine {
           if (e.stateTimer <= 0) {
             const shotDir = normalizeVector(e.aimX - e.x, e.aimY - e.y);
             const baseAngle = Math.atan2(shotDir.y, shotDir.x);
-            const spreads = e.isElite ? [-0.22, 0, 0.22] : [0];
+            const spreads = e.isElite ? [-0.24, 0, 0.24] : [0];
+            const boneSpeed = e.isElite ? BONE_BOOMERANG_ELITE_SPEED : BONE_BOOMERANG_SPEED;
+            const maxDist = e.isElite ? BONE_BOOMERANG_ELITE_MAX_DIST : BONE_BOOMERANG_MAX_DIST;
             for (const offset of spreads) {
               const ang = baseAngle + offset;
+              const dirX = Math.cos(ang);
+              const dirY = Math.sin(ang);
               this.projectiles.push({
-                x: e.x + Math.cos(ang) * 6,
-                y: e.y + Math.sin(ang) * 6,
-                vx: Math.cos(ang) * (e.isElite ? 116 : 104),
-                vy: Math.sin(ang) * (e.isElite ? 116 : 104),
-                life: 2.6,
+                x: e.x + dirX * 6,
+                y: e.y + dirY * 6,
+                vx: dirX * boneSpeed,
+                vy: dirY * boneSpeed,
+                life: 3.8,
                 damage: 1,
                 angle: ang,
                 owner: 'enemy',
-                style: 'arrow',
+                style: 'bone',
                 pierce: 0,
                 knockSpeed: 0,
                 hitEnemyIds: new Set(),
+                dist: 0,
+                maxDist,
+                boomerangPhase: 'out',
+                ownerEnemyId: e.id,
+                originX: e.x,
+                originY: e.y,
+                outboundDirX: dirX,
+                outboundDirY: dirY,
+                boneSpeed,
+                hitPlayerThisPass: false,
               });
             }
-            this.audio.sfxArrow();
+            this.audio.sfxBoneThrow();
             e.state = 'recover';
             e.stateTimer = e.isElite ? 0.26 : 0.35;
-            e.cooldown = (e.isElite ? 1.25 : 1.65) + Math.random() * 0.6;
+            e.cooldown = (e.isElite ? 1.55 : 1.95) + Math.random() * 0.6;
           }
         } else if (e.state === 'recover') {
           e.stateTimer -= dt;
@@ -5280,6 +5315,7 @@ export class EmberCryptEngine {
       const pr = this.projectiles[i];
       pr.life -= dt;
       let arrowLanded = false;
+      let boneCaught = false;
       if (pr.owner === 'player' && pr.style === 'arrow' && pr.maxDist && pr.maxDist > 0) {
         const res = stepArrowBallistics(
           {
@@ -5305,12 +5341,58 @@ export class EmberCryptEngine {
         pr.dropVy = res.dropVy;
         pr.angle = res.angle;
         arrowLanded = res.landed;
+      } else if (pr.style === 'bone' && pr.boomerangPhase) {
+        const thrower =
+          pr.ownerEnemyId !== undefined
+            ? this.enemies.find((en) => en.id === pr.ownerEnemyId && en.dyingTimer <= 0)
+            : undefined;
+        const targetX = thrower ? thrower.x : (pr.originX ?? pr.x);
+        const targetY = thrower ? thrower.y : (pr.originY ?? pr.y);
+        const res = stepBoomerangBone(
+          {
+            x: pr.x,
+            y: pr.y,
+            vx: pr.vx,
+            vy: pr.vy,
+            outboundDirX: pr.outboundDirX ?? Math.cos(pr.angle),
+            outboundDirY: pr.outboundDirY ?? Math.sin(pr.angle),
+            baseSpeed: pr.boneSpeed ?? BONE_BOOMERANG_SPEED,
+            dist: pr.dist ?? 0,
+            maxDist: pr.maxDist ?? BONE_BOOMERANG_MAX_DIST,
+            phase: pr.boomerangPhase,
+            spinAngle: pr.angle,
+          },
+          targetX,
+          targetY,
+          dt
+        );
+        pr.x = res.x;
+        pr.y = res.y;
+        pr.vx = res.vx;
+        pr.vy = res.vy;
+        pr.dist = res.dist;
+        pr.boomerangPhase = res.phase;
+        pr.angle = res.spinAngle;
+        if (res.turnedAround) {
+          pr.hitPlayerThisPass = false;
+          this.spawnBurst(pr.x, pr.y, 3, PALETTE_HEX.bone, 20);
+        }
+        boneCaught = res.caught;
+        if (boneCaught && thrower) {
+          this.audio.sfxBoneCatch();
+        }
       } else {
         pr.x += pr.vx * dt;
         pr.y += pr.vy * dt;
         if (pr.owner === 'player' && pr.style === 'bolt' && Math.random() < 0.35) {
           this.spawnBurst(pr.x, pr.y, 1, PALETTE_HEX.cyan, 14);
         }
+      }
+
+      if (boneCaught) {
+        this.spawnBurst(pr.x, pr.y, 3, PALETTE_HEX.bone, 22);
+        this.projectiles.splice(i, 1);
+        continue;
       }
 
       if (
@@ -5522,8 +5604,16 @@ export class EmberCryptEngine {
       }
 
       if (Math.hypot(pr.x - this.px, pr.y - this.py) < this.pRadius + 3) {
-        this.damagePlayer(pr.damage, pr.x, pr.y);
-        this.projectiles.splice(i, 1);
+        if (pr.style === 'bone') {
+          if (!pr.hitPlayerThisPass) {
+            pr.hitPlayerThisPass = true;
+            this.damagePlayer(pr.damage, pr.x, pr.y);
+            this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.bone, 28);
+          }
+        } else {
+          this.damagePlayer(pr.damage, pr.x, pr.y);
+          this.projectiles.splice(i, 1);
+        }
       }
     }
   }
@@ -6072,9 +6162,18 @@ export class EmberCryptEngine {
       ctx.stroke();
     }
 
-    // 12. Projectiles (arrows, arcane bolts, fireballs, soul orbs)
+    // 12. Projectiles (arrows, spinning bones, arcane bolts, fireballs, soul orbs)
     for (const pr of this.projectiles) {
-      this.drawProjectile(ctx, pr.style, pr.x, pr.y, pr.angle, pr.drop ?? 0, Boolean(pr.finisher));
+      this.drawProjectile(
+        ctx,
+        pr.style,
+        pr.x,
+        pr.y,
+        pr.angle,
+        pr.drop ?? 0,
+        Boolean(pr.finisher),
+        pr.boomerangPhase === 'return'
+      );
     }
     this.drawBurstRings(ctx);
 
@@ -6332,7 +6431,8 @@ export class EmberCryptEngine {
     y: number,
     angle: number,
     drop = 0,
-    finisher = false
+    finisher = false,
+    returning = false
   ): void {
     const rx = Math.round(x);
     const ry = Math.round(y);
@@ -6354,6 +6454,18 @@ export class EmberCryptEngine {
       ctx.fillStyle = 'rgba(141, 72, 196, 0.30)';
       ctx.fillRect(rx - 4, ry - 4, 8, 8);
       ctx.drawImage(this.sprites.soulOrb, rx - 4, ry - 4);
+    } else if (style === 'bone') {
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.36)';
+      ctx.fillRect(rx - 3, ry + 4, 6, 2);
+      if (returning) {
+        ctx.fillStyle = 'rgba(247, 207, 79, 0.26)';
+        ctx.fillRect(rx - 5, ry - 5, 10, 10);
+      }
+      ctx.save();
+      ctx.translate(rx, ry);
+      ctx.rotate(angle);
+      ctx.drawImage(this.sprites.bone, -5, -5);
+      ctx.restore();
     } else {
       if (drop > 0.2) {
         ctx.fillStyle = 'rgba(13, 8, 20, 0.42)';
@@ -7608,7 +7720,8 @@ export class EmberCryptEngine {
         interp ? interp.y : pr.y,
         pr.angle,
         pr.drop ?? 0,
-        Boolean(pr.finisher)
+        Boolean(pr.finisher),
+        pr.boomerangPhase === 'return'
       );
     }
     this.drawBurstRings(ctx);

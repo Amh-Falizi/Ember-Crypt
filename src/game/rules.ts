@@ -21,7 +21,7 @@ export type EnemyKind =
 
 export type ClassId = 'knight' | 'rogue' | 'mage' | 'archer';
 export type AttackStyle = 'melee' | 'projectile';
-export type ProjectileStyle = 'arrow' | 'bolt' | 'fireball' | 'soul';
+export type ProjectileStyle = 'arrow' | 'bone' | 'bolt' | 'fireball' | 'soul';
 export type BossKind =
   | 'crypt_knight'
   | 'magma_golem'
@@ -44,6 +44,12 @@ export const ARROW_DROP_START_DIST = 64;
 export const ARROW_MAX_DIST = 108;
 export const ARROW_DROP_GRAVITY = 260;
 export const ARROW_MAX_DROP = 12;
+export const BONE_BOOMERANG_MAX_DIST = 112;
+export const BONE_BOOMERANG_ELITE_MAX_DIST = 124;
+export const BONE_BOOMERANG_SPEED = 118;
+export const BONE_BOOMERANG_ELITE_SPEED = 132;
+export const BONE_BOOMERANG_SPIN_RATE = 18;
+export const BONE_BOOMERANG_CATCH_RADIUS = 10;
 export const ROGUE_DAGGER_SPREAD = 0.36;
 export const ROGUE_DAGGER_HAND_OFFSET = 4;
 export const ROGUE_DAGGER_HALF_ARC = Math.PI * 0.24;
@@ -1613,6 +1619,126 @@ export function stepArrowBallistics(
     dropVy,
     angle,
     landed,
+  };
+}
+
+export type BoomerangPhase = 'out' | 'return';
+
+export interface BoomerangBoneInput {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  outboundDirX: number;
+  outboundDirY: number;
+  baseSpeed: number;
+  dist: number;
+  maxDist: number;
+  phase: BoomerangPhase;
+  spinAngle: number;
+}
+
+export interface BoomerangBoneOutput {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  dist: number;
+  phase: BoomerangPhase;
+  spinAngle: number;
+  turnedAround: boolean;
+  caught: boolean;
+}
+
+/**
+ * Advances a skeleton's thrown boomerang bone:
+ * - Outbound: travels along outboundDir while decelerating into a brief apex hang at maxDist.
+ * - Return: accelerates toward the target point (live thrower or launch origin) until caught.
+ */
+export function stepBoomerangBone(
+  state: BoomerangBoneInput,
+  targetX: number,
+  targetY: number,
+  dt: number
+): BoomerangBoneOutput {
+  const spinAngle = state.spinAngle + BONE_BOOMERANG_SPIN_RATE * dt;
+  const maxDist = Math.max(16, state.maxDist);
+
+  if (state.phase === 'out') {
+    const progress = Math.min(1, Math.max(0, state.dist / maxDist));
+    const speedMult = Math.max(0.24, Math.cos(progress * Math.PI * 0.48));
+    const speed = state.baseSpeed * speedMult;
+    const vx = state.outboundDirX * speed;
+    const vy = state.outboundDirY * speed;
+    const stepDist = speed * dt;
+    const nextDist = state.dist + stepDist;
+    const x = state.x + vx * dt;
+    const y = state.y + vy * dt;
+    const turnedAround = nextDist >= maxDist;
+    return {
+      x,
+      y,
+      vx,
+      vy,
+      dist: nextDist,
+      phase: turnedAround ? 'return' : 'out',
+      spinAngle,
+      turnedAround,
+      caught: false,
+    };
+  }
+
+  const dx = targetX - state.x;
+  const dy = targetY - state.y;
+  const distToTarget = Math.hypot(dx, dy);
+  if (distToTarget <= BONE_BOOMERANG_CATCH_RADIUS) {
+    return {
+      x: targetX,
+      y: targetY,
+      vx: 0,
+      vy: 0,
+      dist: state.dist,
+      phase: 'return',
+      spinAngle,
+      turnedAround: false,
+      caught: true,
+    };
+  }
+
+  const prevSpeed = Math.hypot(state.vx, state.vy);
+  const maxReturnSpeed = state.baseSpeed * 1.18;
+  const nextSpeed = Math.min(
+    maxReturnSpeed,
+    Math.max(state.baseSpeed * 0.34, prevSpeed + state.baseSpeed * 2.4 * dt)
+  );
+  const inv = 1 / distToTarget;
+  const vx = dx * inv * nextSpeed;
+  const vy = dy * inv * nextSpeed;
+  const stepDist = nextSpeed * dt;
+  if (stepDist >= distToTarget - BONE_BOOMERANG_CATCH_RADIUS * 0.5) {
+    return {
+      x: targetX,
+      y: targetY,
+      vx,
+      vy,
+      dist: state.dist + distToTarget,
+      phase: 'return',
+      spinAngle,
+      turnedAround: false,
+      caught: true,
+    };
+  }
+
+  return {
+    x: state.x + vx * dt,
+    y: state.y + vy * dt,
+    vx,
+    vy,
+    dist: state.dist + stepDist,
+    phase: 'return',
+    spinAngle,
+    turnedAround: false,
+    caught: false,
   };
 }
 

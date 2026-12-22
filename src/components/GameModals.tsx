@@ -439,7 +439,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   ? `Daily Seed ${dailyConfig.label} · ${CLASS_DEFS[dailyConfig.featuredClass].name}`
                   : 'Start Daily Seed Run'
               }
-              className="pixel-btn-secondary px-4 sm:px-5 py-3 text-[11px] sm:text-sm text-[#38b6d6] tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
+              className="pixel-btn-cyan px-4 sm:px-5 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#58d1ee]"
             >
               Daily
             </button>
@@ -449,7 +449,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             type="button"
             onClick={onOpenCoop}
             title="Local Couch Co-op"
-            className="pixel-btn-secondary px-4 sm:px-6 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
+            className="pixel-btn-green px-4 sm:px-6 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#72e088]"
           >
             Co-op
           </button>

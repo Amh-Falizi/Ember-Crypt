@@ -103,7 +103,12 @@ import {
   sanitizePowerUpId,
   SHIFT_TELEGRAPH_SECONDS,
   shouldSlimeSplit,
+  BONE_BOOMERANG_CATCH_RADIUS,
+  BONE_BOOMERANG_MAX_DIST,
+  BONE_BOOMERANG_SPEED,
+  BONE_BOOMERANG_SPIN_RATE,
   stepArrowBallistics,
+  stepBoomerangBone,
   stepShiftBlocks,
   tickLavaPools,
   triggerRandomShift,
@@ -1151,5 +1156,133 @@ test('loadLocalRoster strips disallowed characters and falls back to default nam
     }
   }
 });
+
+test('stepBoomerangBone decelerates outbound, reverses at apex, homes toward target, spins, and catches', () => {
+  let state: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    outboundDirX: number;
+    outboundDirY: number;
+    baseSpeed: number;
+    dist: number;
+    maxDist: number;
+    phase: 'out' | 'return';
+    spinAngle: number;
+  } = {
+    x: 100,
+    y: 100,
+    vx: BONE_BOOMERANG_SPEED,
+    vy: 0,
+    outboundDirX: 1,
+    outboundDirY: 0,
+    baseSpeed: BONE_BOOMERANG_SPEED,
+    dist: 0,
+    maxDist: BONE_BOOMERANG_MAX_DIST,
+    phase: 'out',
+    spinAngle: 0,
+  };
+
+  // Early outbound steps decelerate slightly while advancing spinAngle
+  const step1 = stepBoomerangBone(state, 100, 100, 0.05);
+  assert.equal(step1.phase, 'out');
+  assert.equal(step1.turnedAround, false);
+  assert.equal(step1.caught, false);
+  assert.ok(step1.x > 100);
+  assert.ok(Math.abs(step1.spinAngle - BONE_BOOMERANG_SPIN_RATE * 0.05) < 1e-6);
+
+  const step2 = stepBoomerangBone(
+    {
+      ...state,
+      x: step1.x,
+      y: step1.y,
+      vx: step1.vx,
+      vy: step1.vy,
+      dist: step1.dist,
+      phase: step1.phase,
+      spinAngle: step1.spinAngle,
+    },
+    100,
+    100,
+    0.05
+  );
+  assert.ok(step2.x - step1.x < step1.x - state.x, 'Outbound bone should decelerate as it nears apex');
+
+  // Step until apex turnaround
+  let turned = false;
+  for (let i = 0; i < 80; i++) {
+    const next = stepBoomerangBone(state, 100, 100, 0.025);
+    state = {
+      ...state,
+      x: next.x,
+      y: next.y,
+      vx: next.vx,
+      vy: next.vy,
+      dist: next.dist,
+      phase: next.phase,
+      spinAngle: next.spinAngle,
+    };
+    if (next.turnedAround) {
+      turned = true;
+      assert.equal(next.phase, 'return');
+      break;
+    }
+  }
+  assert.equal(turned, true, 'Expected boomerang bone to reverse at apex');
+
+  // Move target skeleton left/down and verify homing return + continuous spin + catch
+  const targetX = 80;
+  const targetY = 128;
+  const prevSpin = state.spinAngle;
+  const returnStep = stepBoomerangBone(state, targetX, targetY, 0.04);
+  assert.equal(returnStep.phase, 'return');
+  assert.ok(returnStep.x < state.x, 'Returning bone should home leftward toward moved target');
+  assert.ok(returnStep.y > state.y, 'Returning bone should home downward toward moved target');
+  assert.ok(returnStep.spinAngle > prevSpin, 'Spin angle should advance continuously on return');
+
+  let caught = false;
+  for (let i = 0; i < 120; i++) {
+    const next = stepBoomerangBone(state, targetX, targetY, 0.025);
+    state = {
+      ...state,
+      x: next.x,
+      y: next.y,
+      vx: next.vx,
+      vy: next.vy,
+      dist: next.dist,
+      phase: next.phase,
+      spinAngle: next.spinAngle,
+    };
+    if (next.caught) {
+      caught = true;
+      assert.ok(Math.hypot(next.x - targetX, next.y - targetY) <= BONE_BOOMERANG_CATCH_RADIUS + 0.01);
+      break;
+    }
+  }
+  assert.equal(caught, true, 'Expected returning boomerang bone to be caught within catch radius');
+
+  // Fallback return to origin works identically when thrower is gone
+  const fallback = stepBoomerangBone(
+    {
+      x: 112,
+      y: 100,
+      vx: -20,
+      vy: 0,
+      outboundDirX: 1,
+      outboundDirY: 0,
+      baseSpeed: BONE_BOOMERANG_SPEED,
+      dist: BONE_BOOMERANG_MAX_DIST,
+      maxDist: BONE_BOOMERANG_MAX_DIST,
+      phase: 'return',
+      spinAngle: 2,
+    },
+    105,
+    100,
+    0.05
+  );
+  assert.equal(fallback.caught, true);
+});
+
 
 

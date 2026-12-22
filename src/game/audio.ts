@@ -1124,6 +1124,19 @@ export class RetroAudio {
     this.playTone(680, 'square', 0.06, 0.04, 240);
   }
 
+  public sfxBoneThrow(): void {
+    const pitch = 0.92 + Math.random() * 0.16;
+    // Crisp hollow clatter + spinning air whoosh
+    this.playTone(480 * pitch, 'triangle', 0.055, 0.05, 860 * pitch);
+    this.playTone(320 * pitch, 'square', 0.045, 0.03, 180 * pitch, 0.03);
+    this.playNoise(0.065, 0.045, 1900 * pitch);
+  }
+
+  public sfxBoneCatch(): void {
+    const pitch = 0.94 + Math.random() * 0.12;
+    this.playTone(540 * pitch, 'triangle', 0.035, 0.025, 290 * pitch);
+  }
+
   public sfxBowShot(): void {
     const pitch = 0.94 + Math.random() * 0.12;
     this.playTone(760 * pitch, 'triangle', 0.07, 0.055, 290 * pitch);

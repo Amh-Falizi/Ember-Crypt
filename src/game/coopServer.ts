@@ -102,10 +102,16 @@ import {
   SHIFT_INTERVAL_MIN,
   ShiftBlockDef,
   shouldSlimeSplit,
+  BONE_BOOMERANG_ELITE_MAX_DIST,
+  BONE_BOOMERANG_ELITE_SPEED,
+  BONE_BOOMERANG_MAX_DIST,
+  BONE_BOOMERANG_SPEED,
+  BoomerangPhase,
   SpawnModifier,
   SpikeDef,
   stepArrowBallistics,
   stepAttackCombo,
+  stepBoomerangBone,
   stepShiftBlocks,
   THERMAL_SHOCK_RADIUS,
   tickLavaPools,
@@ -236,6 +242,14 @@ interface ServerProjectile {
   splashRadius?: number;
   splashDamageRatio?: number;
   bouncesLeft?: number;
+  boomerangPhase?: BoomerangPhase;
+  ownerEnemyId?: number;
+  originX?: number;
+  originY?: number;
+  outboundDirX?: number;
+  outboundDirY?: number;
+  boneSpeed?: number;
+  hitPlayerIds?: Set<string>;
 }
 
 interface ServerPickup {
@@ -2611,29 +2625,43 @@ export class CoopRoom {
           if (e.stateTimer <= 0) {
             const shotDir = normalizeVector(e.aimX - e.x, e.aimY - e.y);
             const baseAngle = Math.atan2(shotDir.y, shotDir.x);
-            const spreads = e.isElite ? [-0.22, 0, 0.22] : [0];
+            const spreads = e.isElite ? [-0.24, 0, 0.24] : [0];
+            const boneSpeed = e.isElite ? BONE_BOOMERANG_ELITE_SPEED : BONE_BOOMERANG_SPEED;
+            const maxDist = e.isElite ? BONE_BOOMERANG_ELITE_MAX_DIST : BONE_BOOMERANG_MAX_DIST;
             for (const offset of spreads) {
               const ang = baseAngle + offset;
+              const dirX = Math.cos(ang);
+              const dirY = Math.sin(ang);
               this.projectiles.push({
                 id: this.nextId++,
-                x: e.x + Math.cos(ang) * 6,
-                y: e.y + Math.sin(ang) * 6,
-                vx: Math.cos(ang) * (e.isElite ? 116 : 104),
-                vy: Math.sin(ang) * (e.isElite ? 116 : 104),
-                life: 2.6,
+                x: e.x + dirX * 6,
+                y: e.y + dirY * 6,
+                vx: dirX * boneSpeed,
+                vy: dirY * boneSpeed,
+                life: 3.8,
                 damage: 1,
                 angle: ang,
                 owner: 'enemy',
-                style: 'arrow',
+                style: 'bone',
                 pierce: 0,
                 knockSpeed: 0,
                 hitEnemyIds: new Set(),
+                dist: 0,
+                maxDist,
+                boomerangPhase: 'out',
+                ownerEnemyId: e.id,
+                originX: e.x,
+                originY: e.y,
+                outboundDirX: dirX,
+                outboundDirY: dirY,
+                boneSpeed,
+                hitPlayerIds: new Set(),
               });
             }
-            this.pendingEvents.push({ type: 'arrow' });
+            this.pendingEvents.push({ type: 'bone' });
             e.state = 'recover';
             e.stateTimer = e.isElite ? 0.26 : 0.35;
-            e.cooldown = (e.isElite ? 1.25 : 1.65) + Math.random() * 0.6;
+            e.cooldown = (e.isElite ? 1.55 : 1.95) + Math.random() * 0.6;
           }
         } else if (e.state === 'recover') {
           e.stateTimer -= dt;
@@ -3012,6 +3040,7 @@ export class CoopRoom {
       const pr = this.projectiles[i];
       pr.life -= dt;
       let arrowLanded = false;
+      let boneCaught = false;
       if (pr.owner === 'player' && pr.style === 'arrow' && pr.maxDist && pr.maxDist > 0) {
         const res = stepArrowBallistics(
           {
@@ -3037,9 +3066,53 @@ export class CoopRoom {
         pr.dropVy = res.dropVy;
         pr.angle = res.angle;
         arrowLanded = res.landed;
+      } else if (pr.style === 'bone' && pr.boomerangPhase) {
+        const thrower =
+          pr.ownerEnemyId !== undefined
+            ? this.enemies.find((en) => en.id === pr.ownerEnemyId && en.dyingTimer <= 0)
+            : undefined;
+        const targetX = thrower ? thrower.x : (pr.originX ?? pr.x);
+        const targetY = thrower ? thrower.y : (pr.originY ?? pr.y);
+        const res = stepBoomerangBone(
+          {
+            x: pr.x,
+            y: pr.y,
+            vx: pr.vx,
+            vy: pr.vy,
+            outboundDirX: pr.outboundDirX ?? Math.cos(pr.angle),
+            outboundDirY: pr.outboundDirY ?? Math.sin(pr.angle),
+            baseSpeed: pr.boneSpeed ?? BONE_BOOMERANG_SPEED,
+            dist: pr.dist ?? 0,
+            maxDist: pr.maxDist ?? BONE_BOOMERANG_MAX_DIST,
+            phase: pr.boomerangPhase,
+            spinAngle: pr.angle,
+          },
+          targetX,
+          targetY,
+          dt
+        );
+        pr.x = res.x;
+        pr.y = res.y;
+        pr.vx = res.vx;
+        pr.vy = res.vy;
+        pr.dist = res.dist;
+        pr.boomerangPhase = res.phase;
+        pr.angle = res.spinAngle;
+        if (res.turnedAround) {
+          pr.hitPlayerIds?.clear();
+        }
+        boneCaught = res.caught;
+        if (boneCaught && thrower) {
+          this.pendingEvents.push({ type: 'bone_catch', x: pr.x, y: pr.y });
+        }
       } else {
         pr.x += pr.vx * dt;
         pr.y += pr.vy * dt;
+      }
+
+      if (boneCaught) {
+        this.projectiles.splice(i, 1);
+        continue;
       }
 
       if (
@@ -3229,9 +3302,17 @@ export class CoopRoom {
       for (const p of this.players.values()) {
         if (p.downed) continue;
         if (Math.hypot(pr.x - p.x, pr.y - p.y) < p.radius + 3) {
-          this.damagePlayer(p, pr.damage, pr.x, pr.y);
-          this.projectiles.splice(i, 1);
-          break;
+          if (pr.style === 'bone') {
+            if (!pr.hitPlayerIds) pr.hitPlayerIds = new Set();
+            if (!pr.hitPlayerIds.has(p.id)) {
+              pr.hitPlayerIds.add(p.id);
+              this.damagePlayer(p, pr.damage, pr.x, pr.y);
+            }
+          } else {
+            this.damagePlayer(p, pr.damage, pr.x, pr.y);
+            this.projectiles.splice(i, 1);
+            break;
+          }
         }
       }
     }
@@ -3461,6 +3542,7 @@ export class CoopRoom {
         style: pr.style,
         ...(pr.drop && pr.drop > 0 ? { drop: Math.round(pr.drop * 10) / 10 } : {}),
         ...(pr.finisher ? { finisher: true } : {}),
+        ...(pr.boomerangPhase ? { boomerangPhase: pr.boomerangPhase } : {}),
       })),
       pickups: this.pickups.map((pk) => ({
         id: pk.id,

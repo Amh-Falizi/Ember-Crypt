@@ -1497,4 +1497,86 @@ test('CoopRoom Shieldbearer blocks frontal projectile hits and Volatile detonate
   assert.equal(blasted, true, 'Expected volatile_blast event after fuse expires');
 });
 
+test('CoopRoom skeletons throw returning boomerang bones that damage once per pass and emit bone_catch', () => {
+  const room = new CoopRoom('BONE');
+  const p = room.addPlayer('p1', 'Knight', 'knight')!;
+  p.x = 120;
+  p.y = 90;
+  p.invulnTimer = 0;
+
+  const roomAny = room as unknown as {
+    pillars: unknown[];
+    props: unknown[];
+    enemies: Array<Record<string, unknown>>;
+    projectiles: Array<Record<string, unknown>>;
+    updateEnemies: (dt: number) => void;
+    updateProjectiles: (dt: number) => void;
+  };
+  roomAny.pillars = [];
+  roomAny.props = [];
+  roomAny.projectiles = [];
+  roomAny.enemies = [
+    {
+      id: 950,
+      kind: 'skeleton',
+      x: 190,
+      y: 90,
+      radius: 6,
+      hp: 40,
+      maxHp: 40,
+      dyingTimer: 0,
+      slowTimer: 0,
+      slowFactor: 1,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnTickDamage: 0,
+      flashTimer: 0,
+      knockX: 0,
+      knockY: 0,
+      score: 50,
+      xp: 15,
+      coins: 2,
+      damage: 1,
+      speed: 0,
+      state: 'telegraph',
+      stateTimer: 0.01,
+      cooldown: 0,
+      hopPhase: 0,
+      aimX: p.x,
+      aimY: p.y,
+      facingLeft: true,
+      slashHitIds: 0,
+      lavaBurnTimer: 0,
+    },
+  ];
+
+  room.drainEvents();
+  roomAny.updateEnemies(1 / 30);
+  const throwEvents = room.drainEvents();
+  assert.ok(throwEvents.some((e) => e.type === 'bone'), 'Expected bone throw event from skeleton');
+
+  const boneProj = room.getSnapshot().projectiles.find((pr) => pr.style === 'bone');
+  assert.ok(boneProj, 'Expected skeleton projectile style to be bone');
+  assert.equal(boneProj.boomerangPhase, 'out');
+
+  let sawReturn = false;
+  let sawCatch = false;
+  const startHp = p.hp;
+  for (let i = 0; i < 160; i++) {
+    roomAny.updateProjectiles(1 / 30);
+    const snapProj = room.getSnapshot().projectiles.find((pr) => pr.id === boneProj.id);
+    if (snapProj?.boomerangPhase === 'return') {
+      sawReturn = true;
+    }
+    if (room.drainEvents().some((e) => e.type === 'bone_catch')) {
+      sawCatch = true;
+      break;
+    }
+  }
+  assert.ok(p.hp < startHp, 'Expected thrown bone to damage player');
+  assert.equal(sawReturn, true, 'Expected boomerang bone to enter return phase');
+  assert.equal(sawCatch, true, 'Expected skeleton to catch returning boomerang bone');
+});
+
+
 
