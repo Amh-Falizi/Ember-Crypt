@@ -21,14 +21,46 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 }) => {
   const activePointers = useRef(new Map<number, string>());
   const aimPointers = useRef(new Set<number>());
+  const onMoveRef = useRef(onMove);
+  const onAimChangeRef = useRef(onAimChange);
   const [aimHeld, setAimHeld] = useState(false);
 
   useEffect(() => {
-    return () => {
+    onMoveRef.current = onMove;
+    onAimChangeRef.current = onAimChange;
+  }, [onMove, onAimChange]);
+
+  useEffect(() => {
+    const clearAllPointers = () => {
+      const hadMove = activePointers.current.size > 0;
+      const hadAim = aimPointers.current.size > 0;
+      activePointers.current.clear();
       aimPointers.current.clear();
-      onAimChange?.(false);
+      if (hadAim) {
+        setAimHeld(false);
+        onAimChangeRef.current?.(false);
+      }
+      if (hadMove) {
+        onMoveRef.current(0, 0);
+      }
     };
-  }, [onAimChange]);
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) clearAllPointers();
+    };
+
+    window.addEventListener('blur', clearAllPointers);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('blur', clearAllPointers);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      activePointers.current.clear();
+      aimPointers.current.clear();
+      onMoveRef.current(0, 0);
+      onAimChangeRef.current?.(false);
+    };
+  }, []);
 
   const emitDir = () => {
     let dx = 0;
@@ -39,7 +71,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       if (dir === 'up') dy -= 1;
       if (dir === 'down') dy += 1;
     }
-    onMove(Math.max(-1, Math.min(1, dx)), Math.max(-1, Math.min(1, dy)));
+    onMoveRef.current(Math.max(-1, Math.min(1, dx)), Math.max(-1, Math.min(1, dy)));
   };
 
   const releasePointer = (e: React.PointerEvent) => {
@@ -67,7 +99,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const releaseAimPointer = (e: React.PointerEvent) => {
     if (aimPointers.current.delete(e.pointerId) && aimPointers.current.size === 0) {
       setAimHeld(false);
-      onAimChange?.(false);
+      onAimChangeRef.current?.(false);
     }
   };
 

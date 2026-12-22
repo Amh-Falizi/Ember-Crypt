@@ -236,9 +236,10 @@ export function loadLocalRoster(): LocalRosterSlot[] {
     if (!Array.isArray(parsed)) return defaults;
     return defaults.map((def, idx) => {
       const item = parsed[idx] && typeof parsed[idx] === 'object' ? (parsed[idx] as Record<string, unknown>) : {};
-      const name = typeof item.name === 'string' && item.name.trim().length > 0
-        ? item.name.trim().slice(0, 10).toUpperCase()
-        : def.name;
+      const cleanedName = typeof item.name === 'string'
+        ? item.name.replace(/[^a-zA-Z0-9 _-]/g, '').trim().slice(0, 10).toUpperCase()
+        : '';
+      const name = cleanedName.length > 0 ? cleanedName : def.name;
       const deviceId = sanitizeDeviceId(item.deviceId, def.deviceId);
       const enabled = typeof item.enabled === 'boolean' ? item.enabled && deviceId !== 'off' : def.enabled;
       return {
@@ -407,7 +408,13 @@ export class LocalInputManager {
     this.settings = settings;
     this.onKeyDownBound = (e) => {
       if (this.captureSuspended) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
       if (!this.keysDown.has(e.code)) {
         this.keyJustPressed.add(e.code);
       }

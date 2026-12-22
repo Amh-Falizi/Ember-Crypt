@@ -377,11 +377,20 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <p className="text-[9px] sm:text-[10px] text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
           PRESS ENTER TO PLAY
         </p>
+
+        {hud.coopStatus === 'error' && hud.coopError && (
+          <p
+            role="alert"
+            className="text-[8px] sm:text-[9px] text-[#ff6b7a] bg-[#0d0814]/88 px-3 py-1.5 shadow-[0_0_0_1px_#c92a3e] pixel-text-shadow text-center"
+          >
+            {hud.coopError}
+          </p>
+        )}
       </div>
 
       {/* Single flat borderless control hint line */}
       <div className="text-[8px] sm:text-[9px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
-        WASD/ARROWS MOVE · SPACE/Z ATTACK · SHIFT/X DASH · C/L AIM · ESC PAUSE · M SFX · N MUSIC
+        WASD/ARROWS MOVE · SPACE/Z/J ATTACK · SHIFT/X/K DASH · C/L AIM · ESC PAUSE · M SFX · N MUSIC
       </div>
     </div>
   );

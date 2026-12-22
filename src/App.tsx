@@ -334,7 +334,7 @@ export default function App() {
           {/* Active Gameplay Perimeter HUD (leaves central playfield >=85% clear) */}
           {hud.mode === 'playing' && (
             <div
-              className="pointer-events-none absolute inset-0 flex flex-col justify-between p-2 sm:p-3.5 transition-opacity duration-150"
+              className="pointer-events-none sm:absolute sm:inset-0 sm:flex sm:flex-col sm:justify-between sm:p-3.5 transition-opacity duration-150"
               style={{
                 opacity: hud.defeating
                   ? Math.max(0, 1 - (hud.defeatProgress ?? 0) * 1.9)
@@ -342,7 +342,7 @@ export default function App() {
               }}
             >
               {/* Top Perimeter Strip */}
-              <div className="flex items-start justify-between gap-2">
+              <div className="fixed top-2 inset-x-2 z-20 flex items-start justify-between gap-1.5 sm:static sm:inset-auto sm:z-auto sm:gap-2">
                 {/* Top-Left: Hearts + XP Bar (or compact 4P Local Co-op strip + Shared XP) */}
                 <div className="flex flex-col gap-1.5 bg-[#0d0814]/88 px-2 py-1.5 shadow-[0_0_0_2px_#2e223d]">
                   {hud.isLocalCoop ? (
@@ -376,7 +376,7 @@ export default function App() {
                           <PixelHeart
                             key={idx}
                             state={state}
-                            className="w-3.5 h-3.5 sm:w-5 sm:h-5"
+                            className="w-3 h-3 sm:w-5 sm:h-5"
                           />
                         );
                       })}
@@ -388,7 +388,7 @@ export default function App() {
                     <span className="text-[7px] sm:text-[9px] text-[#38b6d6] pixel-text-shadow tabular-nums">
                       LV{hud.level}
                     </span>
-                    <div className="w-20 sm:w-28 h-2 bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]">
+                    <div className="w-16 sm:w-28 h-2 bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]">
                       <div
                         className="h-full bg-[#38b6d6] transition-[width] duration-150"
                         style={{ width: `${xpPercent}%` }}
@@ -427,7 +427,7 @@ export default function App() {
 
                 {/* Top-Center: Wave, Coins, Score */}
                 <div className="flex flex-col items-center">
-                  <div className="flex items-center gap-3 sm:gap-5 bg-[#0d0814]/88 px-2.5 py-1.5 shadow-[0_0_0_2px_#2e223d] tabular-nums">
+                  <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:flex-nowrap sm:gap-5 bg-[#0d0814]/88 px-2 sm:px-2.5 py-1.5 shadow-[0_0_0_2px_#2e223d] tabular-nums">
                     <div className="flex flex-col items-center">
                       <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">WAVE</span>
                       <span
@@ -447,7 +447,7 @@ export default function App() {
                         {hud.coins}
                       </span>
                     </div>
-                    <div className="hidden sm:flex flex-col items-center pl-1 border-l border-[#2e223d]">
+                    <div className="flex flex-col items-center pl-2 border-l border-[#2e223d]">
                       <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">SCORE</span>
                       <span
                         className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
@@ -589,11 +589,11 @@ export default function App() {
               </div>
 
               {/* Bottom Perimeter: Boss Health Bar (only when Boss is alive) + Dash readiness & active power-up */}
-              <div className="flex items-end justify-between gap-3">
-                <div className="flex items-center gap-1.5 sm:gap-2">
-                  <div className="hidden sm:flex items-center gap-1.5 bg-[#0d0814]/65 px-2 py-1 shadow-[0_0_0_1px_#2e223d]">
+              <div className="absolute top-full inset-x-0 z-20 px-2 pt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 sm:static sm:inset-auto sm:z-auto sm:p-0 sm:flex-nowrap sm:items-end sm:gap-3">
+                <div className="flex items-center gap-1.5 sm:gap-2 order-1">
+                  <div className="flex items-center gap-1.5 bg-[#0d0814]/80 sm:bg-[#0d0814]/65 px-2 py-1 shadow-[0_0_0_1px_#2e223d]">
                     <span className="text-[7px] text-[#9ea2b8]">DASH</span>
-                    <div className="w-14 h-1.5 bg-[#1c1428]">
+                    <div className="w-12 sm:w-14 h-1.5 bg-[#1c1428]">
                       <div
                         className="h-full transition-[width] duration-75"
                         style={{
@@ -640,7 +640,7 @@ export default function App() {
 
                 {hud.bossMaxHp > 0 && hud.bossHp > 0 && (
                   <div
-                    className="flex-1 max-w-md mx-auto bg-[#0d0814]/82 px-3 py-1.5"
+                    className="order-3 w-full sm:order-2 sm:w-auto sm:flex-1 sm:max-w-md sm:mx-auto bg-[#0d0814]/82 px-3 py-1.5"
                     style={{ boxShadow: `0 0 0 2px ${hud.bossAccent}` }}
                     data-testid="boss-bar"
                   >
@@ -659,7 +659,7 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="hidden sm:flex items-center gap-2 text-[7px] text-[#9ea2b8] pixel-text-shadow tabular-nums">
+                <div className="flex items-center gap-2 text-[7px] text-[#9ea2b8] pixel-text-shadow tabular-nums order-2 sm:order-3">
                   <span>FOES {hud.enemiesRemaining}</span>
                 </div>
               </div>

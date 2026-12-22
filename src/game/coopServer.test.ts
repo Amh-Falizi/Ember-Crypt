@@ -1363,6 +1363,8 @@ test('CoopRoom Combo Guard preserves team combo on hit and synergies emit shatte
 
 test('CoopRoom applies Run Modifiers (boss_rush and glass_cannon) and records modifier in snapshot', () => {
   const manager = new CoopRoomManager();
+  assert.equal(manager.getRoom('NOPE'), undefined);
+  assert.equal(manager.getRoomCount(), 0);
   const brRoom = manager.getOrCreateRoom('BR01', { modifier: 'boss_rush' });
   brRoom.addPlayer('h1', 'Host', 'knight');
   const brSnap = brRoom.getSnapshot();

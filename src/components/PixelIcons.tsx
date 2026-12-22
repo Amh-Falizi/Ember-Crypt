@@ -405,6 +405,7 @@ export const EmberCryptLogo: React.FC<{ className?: string }> = ({
       fill="#0d0814"
       dx="3"
       dy="4"
+      aria-hidden="true"
     >
       EMBER
     </text>
@@ -418,6 +419,7 @@ export const EmberCryptLogo: React.FC<{ className?: string }> = ({
       stroke="#0d0814"
       strokeWidth="5"
       paintOrder="stroke fill"
+      aria-hidden="true"
     >
       EMBER
     </text>
@@ -432,6 +434,7 @@ export const EmberCryptLogo: React.FC<{ className?: string }> = ({
       fill="#0d0814"
       dx="2"
       dy="3"
+      aria-hidden="true"
     >
       CRYPT
     </text>
@@ -446,6 +449,7 @@ export const EmberCryptLogo: React.FC<{ className?: string }> = ({
       stroke="#0d0814"
       strokeWidth="4"
       paintOrder="stroke fill"
+      aria-hidden="true"
     >
       CRYPT
     </text>

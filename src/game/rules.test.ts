@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadLocalRoster } from './localInput';
 import {
   addXp,
   applyEliteModifiers,
@@ -1120,6 +1121,35 @@ test('User settings defaults, sanitizers, and screen shake scale validate bounds
   assert.equal(sanitizeTouchControlsMode('on'), 'on');
   assert.equal(sanitizeTouchControlsMode('off'), 'off');
   assert.equal(sanitizeTouchControlsMode('tablet'), 'auto');
+});
+
+test('loadLocalRoster strips disallowed characters and falls back to default names', () => {
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  const mockStorage = new Map<string, string>([
+    [
+      'ember_crypt_local_roster_v1',
+      JSON.stringify([
+        { name: '<b>he_ro!</b>', classId: 'knight', deviceId: 'kb1', enabled: true },
+        { name: '!!!@@@', classId: 'rogue', deviceId: 'kb2', enabled: true },
+      ]),
+    ],
+  ]);
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (k: string) => mockStorage.get(k) ?? null,
+    },
+  };
+  try {
+    const roster = loadLocalRoster();
+    assert.equal(roster[0].name, 'BHE_ROB');
+    assert.equal(roster[1].name, 'P2');
+  } finally {
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+  }
 });
 
 

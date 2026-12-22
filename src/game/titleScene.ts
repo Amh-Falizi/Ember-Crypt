@@ -90,8 +90,10 @@ export class TitleSceneRenderer {
     }
 
     // Subtle distant crescent moon nestled upper-right
-    ctx.fillStyle = 'rgba(244, 238, 220, 0.08)';
-    ctx.fillRect(244, 14, 28, 28);
+    ctx.fillStyle = 'rgba(244, 238, 220, 0.04)';
+    this.fillCirclePixels(ctx, 258, 28, 17);
+    ctx.fillStyle = 'rgba(244, 238, 220, 0.07)';
+    this.fillCirclePixels(ctx, 258, 28, 13);
     ctx.fillStyle = PALETTE_HEX.bone;
     this.fillCirclePixels(ctx, 258, 28, 9);
     ctx.fillStyle = PALETTE_HEX.ink;
@@ -597,12 +599,14 @@ export class TitleSceneRenderer {
       const f = reducedMotion ? 0 : Math.floor(elapsedTime * 10 + i * 2) % 3;
       const sway = reducedMotion ? 0 : Math.round(Math.sin(elapsedTime * 12 + i * 3) * 1);
 
-      // Stepped pixel glow halo
+      // Concentric pixel-stepped glow halo
       const haloOuter = 20 + (reducedMotion ? 0 : Math.round(Math.sin(elapsedTime * 7 + i) * 2));
-      ctx.fillStyle = 'rgba(232, 106, 36, 0.13)';
-      ctx.fillRect(b.x - haloOuter, b.y - 8 - Math.round(haloOuter * 0.6), haloOuter * 2, Math.round(haloOuter * 1.4));
-      ctx.fillStyle = 'rgba(247, 207, 79, 0.11)';
-      ctx.fillRect(b.x - 11, b.y - 16, 22, 18);
+      ctx.fillStyle = 'rgba(232, 106, 36, 0.07)';
+      this.fillCirclePixels(ctx, b.x, b.y - 8, haloOuter);
+      ctx.fillStyle = 'rgba(232, 106, 36, 0.11)';
+      this.fillCirclePixels(ctx, b.x, b.y - 8, Math.round(haloOuter * 0.72));
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.12)';
+      this.fillCirclePixels(ctx, b.x, b.y - 8, 10);
 
       // Outer crimson/orange flame tongue
       ctx.fillStyle = PALETTE_HEX.crimson;

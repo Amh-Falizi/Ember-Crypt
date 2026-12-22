@@ -1546,8 +1546,12 @@ export class EmberCryptEngine {
       if (!this.isCoop) return;
       if (this.coopStatus === 'connected') {
         this.cancelDefeatSequence();
+        this.keysHeld.clear();
+        this.localInput.clear();
+        this.clearVirtualInputs();
         this.coopStatus = 'error';
         this.coopError = 'DISCONNECTED FROM ROOM';
+        this.titleView = 'main';
         this.mode = 'title';
         this.isCoop = false;
         this.coopRoomCode = '';
@@ -1557,6 +1561,7 @@ export class EmberCryptEngine {
         this.upgradeChoices = [];
         this.coopAttackAnims.clear();
         this.resetCoopTransientState();
+        this.resetTitleLayout();
         this.lastSentInputDx = 0;
         this.lastSentInputDy = 0;
         this.lastSentAimLock = false;
@@ -2186,11 +2191,15 @@ export class EmberCryptEngine {
     }
   };
 
-  private handleBlur = (): void => {
-    this.keysHeld.clear();
+  private clearVirtualInputs(): void {
     this.virtualMoveX = 0;
     this.virtualMoveY = 0;
     this.virtualAimLock = false;
+  }
+
+  private handleBlur = (): void => {
+    this.keysHeld.clear();
+    this.clearVirtualInputs();
     if (this.isCoop) {
       this.flushCoopInput(false);
     }
@@ -2199,9 +2208,7 @@ export class EmberCryptEngine {
   private handleVisibilityChange = (): void => {
     if (document.hidden) {
       this.keysHeld.clear();
-      this.virtualMoveX = 0;
-      this.virtualMoveY = 0;
-      this.virtualAimLock = false;
+      this.clearVirtualInputs();
       if (this.isCoop) {
         this.flushCoopInput(false);
       }
@@ -2277,8 +2284,7 @@ export class EmberCryptEngine {
     this.defeatDuration = this.getDefeatDuration();
     this.hudEmitTimer = 0;
     this.keysHeld.clear();
-    this.virtualMoveX = 0;
-    this.virtualMoveY = 0;
+    this.clearVirtualInputs();
     this.netSlashQueued = false;
     this.netDashQueued = false;
     this.slashBuffer = 0;
@@ -2439,8 +2445,7 @@ export class EmberCryptEngine {
     }
 
     this.keysHeld.clear();
-    this.virtualMoveX = 0;
-    this.virtualMoveY = 0;
+    this.clearVirtualInputs();
 
     this.stats = createInitialStats(this.selectedClass);
     if (this.selectedModifier === 'glass_cannon') {
@@ -2539,10 +2544,14 @@ export class EmberCryptEngine {
       this.audio.sfxMenuClick();
       this.keysHeld.clear();
       this.localInput.clear();
+      this.clearVirtualInputs();
       if (this.isCoop && !this.isLocalCoop) {
         this.netSlashQueued = false;
         this.netDashQueued = false;
-        this.sendWs({ type: 'input', dx: 0, dy: 0, slash: false, dash: false });
+        this.lastSentInputDx = 0;
+        this.lastSentInputDy = 0;
+        this.lastSentAimLock = false;
+        this.sendWs({ type: 'input', dx: 0, dy: 0, slash: false, dash: false, aimLock: false });
       }
       this.syncBodyState();
       this.emitHud();
@@ -2591,6 +2600,7 @@ export class EmberCryptEngine {
     this.syncMusicState();
     this.audio.sfxMenuClick();
     this.keysHeld.clear();
+    this.clearVirtualInputs();
     this.syncBodyState();
     this.emitHud();
   }

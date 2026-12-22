@@ -134,21 +134,30 @@ async function startServer() {
 
         const create = Boolean(msg.create);
         const rawCode = typeof msg.roomCode === 'string' ? sanitizeRoomCode(msg.roomCode) : '';
-        const requested = create
-          ? roomManager.generateRoomCode()
-          : rawCode || roomManager.generateRoomCode();
-
-        if (!roomManager.getRoom(requested) && roomManager.getRoomCount() >= MAX_ROOMS) {
-          sendJson(ws, { type: 'error', message: 'SERVER FULL (TRY LATER)' });
-          return;
+        let room;
+        if (create) {
+          const requested = roomManager.generateRoomCode();
+          if (!roomManager.getRoom(requested) && roomManager.getRoomCount() >= MAX_ROOMS) {
+            sendJson(ws, { type: 'error', message: 'SERVER FULL (TRY LATER)' });
+            return;
+          }
+          room = roomManager.getOrCreateRoom(
+            requested,
+            msg.modifier !== undefined
+              ? { modifier: sanitizeRunModifier(msg.modifier) }
+              : undefined
+          );
+        } else {
+          if (!rawCode) {
+            sendJson(ws, { type: 'error', message: 'ENTER A ROOM CODE' });
+            return;
+          }
+          room = roomManager.getRoom(rawCode);
+          if (!room) {
+            sendJson(ws, { type: 'error', message: 'ROOM NOT FOUND' });
+            return;
+          }
         }
-
-        const room = roomManager.getOrCreateRoom(
-          requested,
-          create && msg.modifier !== undefined
-            ? { modifier: sanitizeRunModifier(msg.modifier) }
-            : undefined
-        );
         const rawName = typeof msg.name === 'string' ? msg.name : undefined;
         const player = room.addPlayer(conn.id, rawName, msg.classId);
         if (!player) {
