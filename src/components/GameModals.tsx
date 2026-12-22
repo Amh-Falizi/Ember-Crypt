@@ -1,9 +1,11 @@
 import React from 'react';
 import { HudSnapshot } from '../game/engine';
 import {
+  ActivePowerUp,
   CLASS_DEFS,
   CLASS_ORDER,
   ClassId,
+  computeDerivedCombat,
   CURSE_DEFS,
   CurseId,
   LocalScoreEntry,
@@ -15,7 +17,9 @@ import {
   UPGRADE_POOL,
   UpgradeId,
 } from '../game/rules';
+import { FEAT_DEFS, getUpgradeSynergies } from '../game/progression';
 import { HeroPreviewCanvas } from './HeroPreviewCanvas';
+import { PWAInstallButton } from './PWAStatus';
 import {
   EmberCryptLogo,
   PixelClassIcon,
@@ -147,11 +151,15 @@ const RunModifierRow: React.FC<{
   );
 };
 
+type ScoreBoardTab = RunModifierId | 'daily';
+
 interface ModifierHighScoreBoardProps {
   highScoresByModifier: Record<RunModifierId, LocalScoreEntry[]>;
   fallbackScores?: LocalScoreEntry[];
-  activeTab: RunModifierId;
-  onChangeTab: (mod: RunModifierId) => void;
+  dailyScores?: LocalScoreEntry[];
+  dailyLabel?: string;
+  activeTab: ScoreBoardTab;
+  onChangeTab: (tab: ScoreBoardTab) => void;
   savedRunId?: string | null;
   justSaved?: boolean;
   maxHeightClass?: string;
@@ -160,21 +168,29 @@ interface ModifierHighScoreBoardProps {
 const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
   highScoresByModifier,
   fallbackScores = [],
+  dailyScores = [],
+  dailyLabel,
   activeTab,
   onChangeTab,
   savedRunId = null,
   justSaved = false,
   maxHeightClass = 'max-h-[30vh] sm:max-h-[195px]',
 }) => {
-  const list =
-    highScoresByModifier?.[activeTab] ?? (activeTab === 'standard' ? fallbackScores : []);
-  const modDef = RUN_MODIFIER_DEFS[activeTab];
+  const isDaily = activeTab === 'daily';
+  const list = isDaily
+    ? dailyScores
+    : highScoresByModifier?.[activeTab] ?? (activeTab === 'standard' ? fallbackScores : []);
+  const headerName = isDaily
+    ? dailyLabel ? `DAILY ${dailyLabel}` : 'DAILY SEED'
+    : RUN_MODIFIER_DEFS[activeTab].name;
+  const headerAccent = isDaily ? '#38b6d6' : RUN_MODIFIER_DEFS[activeTab].accent;
+  const emptyLabel = isDaily ? 'DAILY' : RUN_MODIFIER_DEFS[activeTab].shortLabel;
 
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow px-1">
         <span>
-          HIGH SCORES · <span style={{ color: modDef.accent }}>{modDef.name}</span>
+          HIGH SCORES · <span style={{ color: headerAccent }}>{headerName}</span>
         </span>
         {justSaved && savedRunId && (
           <span className="text-[#f7cf4f]">SAVED</span>
@@ -182,7 +198,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
       </div>
 
       <div
-        className="grid grid-cols-6 gap-1"
+        className="grid grid-cols-4 sm:grid-cols-7 gap-1"
         role="tablist"
         aria-label="High score modifier mode"
       >
@@ -208,6 +224,20 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
             </button>
           );
         })}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isDaily}
+          data-score-tab="daily"
+          onClick={() => onChangeTab('daily')}
+          className={`py-1 text-[6px] sm:text-[7px] cursor-pointer whitespace-nowrap truncate transition-colors ${
+            isDaily
+              ? 'bg-[#36254b] text-[#38b6d6] shadow-[inset_0_-2px_0_0_#38b6d6]'
+              : 'bg-[#120c1c]/85 text-[#9ea2b8] hover:text-[#38b6d6]'
+          }`}
+        >
+          DAILY
+        </button>
       </div>
 
       <div className="grid grid-cols-[2rem_1fr_4.5rem_3rem_4.5rem] gap-1 px-2 py-1 text-[6px] sm:text-[7px] text-[#9ea2b8] pixel-text-shadow border-b border-[#463959]/60">
@@ -220,7 +250,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
 
       {list.length === 0 ? (
         <div className="py-4 text-center text-[8px] text-[#9ea2b8] pixel-text-shadow">
-          NO {modDef.shortLabel} SCORES YET
+          NO {emptyLabel} SCORES YET
         </div>
       ) : (
         <div className={`${maxHeightClass} overflow-y-auto tabular-nums divide-y divide-[#463959]/30`}>
@@ -268,7 +298,9 @@ interface HighScoresModalProps {
 }
 
 export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }) => {
-  const [tab, setTab] = React.useState<RunModifierId>(hud.activeModifier ?? 'standard');
+  const [tab, setTab] = React.useState<ScoreBoardTab>(
+    hud.activeDailyDateKey ? 'daily' : hud.activeModifier ?? 'standard'
+  );
 
   return (
     <div
@@ -293,6 +325,8 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
         <ModifierHighScoreBoard
           highScoresByModifier={hud.highScoresByModifier}
           fallbackScores={hud.highScores}
+          dailyScores={hud.progression?.dailyHighScores ?? []}
+          dailyLabel={hud.dailyConfig?.dateKey}
           activeTab={tab}
           onChangeTab={setTab}
           maxHeightClass="max-h-[45vh]"
@@ -306,6 +340,9 @@ interface TitleOverlayProps {
   hud: HudSnapshot;
   coopAvailable?: boolean;
   onPlay: () => void;
+  onResumeRun?: () => void;
+  onStartDaily?: () => void;
+  onOpenCodex?: () => void;
   onOpenCoop: () => void;
   onOpenScores: () => void;
   onOpenOptions: () => void;
@@ -315,16 +352,23 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hud,
   coopAvailable = true,
   onPlay,
+  onResumeRun,
+  onStartDaily,
+  onOpenCodex,
   onOpenCoop,
   onOpenScores,
   onOpenOptions,
 }) => {
   const modList = hud.highScoresByModifier?.[hud.activeModifier] ?? hud.highScores;
   const modTop = modList[0]?.score ?? (hud.activeModifier === 'standard' ? hud.highScore : 0);
+  const featCount = hud.progression?.unlockedFeats.length ?? 0;
+  const savedRun = hud.savedSoloRun ?? null;
+  const dailyConfig = hud.dailyConfig ?? null;
+
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-between py-6 px-4 sm:py-8 bg-gradient-to-b from-[#0d0814]/52 via-transparent to-[#0d0814]/72 pointer-events-auto">
+    <div className="fixed inset-0 sm:absolute flex flex-col items-center justify-between py-6 px-4 sm:py-7 bg-gradient-to-b from-[#0d0814]/65 via-[#0d0814]/15 to-[#0d0814]/82 sm:from-[#0d0814]/52 sm:via-transparent sm:to-[#0d0814]/72 pointer-events-auto">
       {/* Top record readout */}
-      <div className="flex flex-wrap items-center justify-center gap-3 text-[10px] sm:text-xs text-[#f4eedc]/95 pixel-text-shadow tabular-nums">
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[9px] sm:text-xs text-[#f4eedc]/95 pixel-text-shadow tabular-nums">
         <span>BEST WAVE {hud.bestWave > 0 ? hud.bestWave : '—'}</span>
         <span aria-hidden="true" className="text-[#9ea2b8]">
           ·
@@ -340,27 +384,70 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         >
           SCORES
         </button>
+        {onOpenCodex && (
+          <>
+            <span aria-hidden="true" className="text-[#9ea2b8]">
+              ·
+            </span>
+            <button
+              type="button"
+              data-open-codex="true"
+              onClick={onOpenCodex}
+              className="text-[8px] sm:text-[10px] text-[#6de058] hover:text-[#f7cf4f] underline underline-offset-2 cursor-pointer"
+            >
+              CODEX {featCount}/{FEAT_DEFS.length}
+            </button>
+          </>
+        )}
+        <PWAInstallButton compact className="ml-0.5" />
       </div>
 
       {/* Centerpiece Logo & Primary Actions floating over the crypt entrance */}
-      <div className="flex flex-col items-center gap-5 sm:gap-6 max-w-md w-full -mt-2">
-        <EmberCryptLogo className="w-[270px] sm:w-[420px] h-auto" />
+      <div className="flex flex-col items-center gap-4 sm:gap-5 max-w-2xl w-full -mt-1">
+        <EmberCryptLogo className="w-[260px] sm:w-[400px] h-auto" />
 
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 w-full sm:w-auto">
+        {savedRun && onResumeRun && (
+          <button
+            type="button"
+            data-resume="true"
+            onClick={onResumeRun}
+            className="pixel-btn px-7 py-2.5 text-[10px] sm:text-xs tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+          >
+            Resume · Wv {savedRun.wave} {CLASS_DEFS[savedRun.classId].name}
+          </button>
+        )}
+
+        <div className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center justify-center gap-2.5 sm:gap-3 w-full max-w-xs sm:max-w-none">
           <button
             type="button"
             data-start="true"
             onClick={onPlay}
-            className="pixel-btn w-52 sm:w-auto px-9 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+            className={`${savedRun ? 'pixel-btn-secondary' : 'pixel-btn'} px-5 sm:px-7 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]`}
           >
-            Play
+            {savedRun ? 'New Run' : 'Play'}
           </button>
+
+          {onStartDaily && (
+            <button
+              type="button"
+              data-daily="true"
+              onClick={onStartDaily}
+              title={
+                dailyConfig
+                  ? `Daily Seed ${dailyConfig.label} · ${CLASS_DEFS[dailyConfig.featuredClass].name}`
+                  : 'Start Daily Seed Run'
+              }
+              className="pixel-btn-secondary px-4 sm:px-5 py-3 text-[11px] sm:text-sm text-[#38b6d6] tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
+            >
+              Daily
+            </button>
+          )}
 
           <button
             type="button"
             onClick={onOpenCoop}
             title={coopAvailable ? 'Local & Online Co-op' : 'Local Co-op (Online unavailable)'}
-            className="pixel-btn-secondary w-52 sm:w-auto px-7 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
+            className="pixel-btn-secondary px-4 sm:px-6 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
           >
             Co-op
           </button>
@@ -368,15 +455,25 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <button
             type="button"
             onClick={onOpenOptions}
-            className="pixel-btn-secondary w-52 sm:w-auto px-5 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+            className="pixel-btn-secondary px-4 sm:px-5 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
           >
             Options
           </button>
         </div>
 
-        <p className="text-[9px] sm:text-[10px] text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
-          PRESS ENTER TO PLAY
-        </p>
+        <div className="flex flex-col items-center gap-1">
+          <p className="hidden sm:block text-[10px] text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
+            PRESS ENTER TO PLAY
+          </p>
+          {dailyConfig && (
+            <p className="text-[7px] text-[#9ea2b8] pixel-text-shadow text-center tabular-nums">
+              DAILY SEED · {dailyConfig.label} ·{' '}
+              <span style={{ color: CLASS_DEFS[dailyConfig.featuredClass].accent }}>
+                {CLASS_DEFS[dailyConfig.featuredClass].name}
+              </span>
+            </p>
+          )}
+        </div>
 
         {hud.coopStatus === 'error' && hud.coopError && (
           <p
@@ -389,8 +486,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* Single flat borderless control hint line */}
-      <div className="text-[8px] sm:text-[9px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
+      <div className="hidden sm:block text-[9px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
         WASD/ARROWS MOVE · SPACE/Z/J ATTACK · SHIFT/X/K DASH · C/L AIM · ESC PAUSE · M SFX · N MUSIC
+      </div>
+      <div className="sm:hidden text-[7px] text-[#9ea2b8] pixel-text-shadow text-center tracking-wide">
+        TOUCH CONTROLS ENABLE IN RUN
       </div>
     </div>
   );
@@ -821,6 +921,8 @@ interface PauseModalProps {
   isCoop?: boolean;
   isLocalCoop?: boolean;
   isHost?: boolean;
+  selectedClass?: ClassId;
+  activePowerUp?: ActivePowerUp | null;
   activeModifier?: RunModifierId;
   activeUpgrades?: Partial<Record<UpgradeId, number>>;
   activeCurses?: CurseId[];
@@ -840,6 +942,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   isCoop = false,
   isLocalCoop = false,
   isHost = true,
+  selectedClass = 'knight',
+  activePowerUp = null,
   activeModifier = 'standard',
   activeUpgrades = {},
   activeCurses = [],
@@ -859,44 +963,52 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   const selectedHero = showHeroSwitcher ? coopPlayers[safeHeroIdx] : null;
   const shownUpgrades: Partial<Record<UpgradeId, number>> =
     selectedHero?.activeUpgrades ?? activeUpgrades;
+  const shownClass: ClassId = selectedHero?.classId ?? selectedClass;
+  const shownPowerUp = selectedHero?.activePowerUp ?? activePowerUp;
   const ownedUpgrades = UPGRADE_POOL.map((u) => ({
     def: u,
     level: shownUpgrades[u.id] ?? 0,
   })).filter((item) => item.level > 0);
   const modDef = RUN_MODIFIER_DEFS[activeModifier];
+  const derived = computeDerivedCombat(
+    shownUpgrades,
+    shownClass,
+    shownPowerUp?.id ?? null,
+    activeCurses,
+    activeModifier
+  );
+  const speedPct = Math.round((derived.moveSpeed / 68) * 100);
+  const critPct = Math.round(derived.critChance * 100);
+  const synergies = getUpgradeSynergies(shownUpgrades, activeCurses);
+  const activeSynergies = synergies.filter((s) => s.active);
 
   return (
     <div
-      className="absolute inset-0 flex items-center justify-center p-3 sm:p-4 bg-[#0d0814]/70 pointer-events-auto"
+      className="absolute inset-0 flex items-center justify-center p-2.5 sm:p-4 bg-[#0d0814]/74 pointer-events-auto z-30"
       role="dialog"
       aria-modal="true"
       aria-label="Game Paused"
     >
-      <div className="pixel-panel w-full max-w-sm p-5 sm:p-6 flex flex-col items-center gap-4">
-        <div className="flex flex-col items-center gap-1.5 text-center w-full">
-          <h2 className="text-lg text-[#f7cf4f] pixel-text-shadow">
+      <div className="pixel-panel w-full max-w-md max-h-[94%] overflow-y-auto p-4 sm:p-5 flex flex-col items-center gap-3">
+        <div className="flex flex-col items-center gap-1 text-center w-full">
+          <h2 className="text-base sm:text-lg text-[#f7cf4f] pixel-text-shadow">
             {isOnlineLive ? 'MENU (LIVE)' : 'PAUSED'}
           </h2>
           {isOnlineLive && (
-            <p className="text-[8px] text-[#38b6d6]">CO-OP STAYS LIVE</p>
+            <p className="text-[7px] text-[#38b6d6]">CO-OP STAYS LIVE</p>
           )}
           {activeModifier !== 'standard' && (
             <p className="text-[7px]" style={{ color: modDef.accent }}>
               {modDef.name} · {modDef.scoreMult.toFixed(2).replace(/\.?0+$/, '')}× SCORE
             </p>
           )}
-          {activeCurses.length > 0 && (
-            <p className="text-[7px] text-[#e86a24] leading-relaxed">
-              {activeCurses.map((c) => `${CURSE_DEFS[c].shortLabel} (${CURSE_DEFS[c].gift})`).join(' · ')}
-            </p>
-          )}
         </div>
 
-        {/* Active Build Strip */}
-        <div className="w-full bg-[#120c1c] px-2.5 py-2 shadow-[inset_0_0_0_1px_#463959] flex flex-col gap-1.5">
+        {/* Live Derived Stats & Active Build Panel */}
+        <div className="w-full bg-[#120c1c] px-2.5 py-2 shadow-[inset_0_0_0_1px_#463959] flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2 text-[6px] sm:text-[7px]">
             <span className="text-[#9ea2b8] tracking-wide">
-              ACTIVE BUILD ({ownedUpgrades.length})
+              {CLASS_DEFS[shownClass].name} · BUILD ({ownedUpgrades.length})
             </span>
             {showHeroSwitcher && (
               <div className="flex items-center gap-1" role="tablist" aria-label="Inspect hero build">
@@ -920,6 +1032,29 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               </div>
             )}
           </div>
+
+          <div
+            className="grid grid-cols-4 gap-1 bg-[#0d0814]/85 px-2 py-1.5 text-center tabular-nums"
+            data-testid="pause-stats"
+          >
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[6px] text-[#9ea2b8]">DMG</span>
+              <span className="text-[8px] text-[#f7cf4f]">{derived.slashDamage}</span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[6px] text-[#9ea2b8]">SPD</span>
+              <span className="text-[8px] text-[#f4eedc]">{speedPct}%</span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[6px] text-[#9ea2b8]">CRIT</span>
+              <span className="text-[8px] text-[#ff7b3b]">{critPct}%</span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="text-[6px] text-[#9ea2b8]">DASH</span>
+              <span className="text-[8px] text-[#38b6d6]">{derived.dashCooldown.toFixed(2)}s</span>
+            </div>
+          </div>
+
           {ownedUpgrades.length === 0 ? (
             <p className="text-[7px] text-[#6b5d7a] text-center py-0.5">
               NO UPGRADES YET
@@ -940,6 +1075,56 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                   )}
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* Active Synergies */}
+          <div className="flex flex-col gap-1 pt-1 border-t border-[#2e223d]/80">
+            <span className="text-[6px] text-[#9ea2b8] tracking-wide">
+              SYNERGIES ({activeSynergies.length}/{synergies.length})
+            </span>
+            {activeSynergies.length === 0 ? (
+              <span className="text-[6px] text-[#6b5d7a]">
+                Pair elemental upgrades (e.g. Frostbite + Chain Lightning) to unlock synergies.
+              </span>
+            ) : (
+              <div className="flex flex-col gap-1">
+                {activeSynergies.map((syn) => (
+                  <div
+                    key={syn.id}
+                    className="flex flex-col bg-[#1c1428] px-2 py-1 shadow-[inset_2px_0_0_0_#f7cf4f]"
+                  >
+                    <span className="text-[7px]" style={{ color: syn.accent }}>
+                      {syn.name}
+                    </span>
+                    <span className="text-[6px] text-[#d6cfe3]/85">{syn.desc}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Active Curses */}
+          {activeCurses.length > 0 && (
+            <div className="flex flex-col gap-1 pt-1 border-t border-[#2e223d]/80">
+              <span className="text-[6px] text-[#e86a24] tracking-wide">
+                ACTIVE CURSES ({activeCurses.length})
+              </span>
+              <div className="flex flex-col gap-1">
+                {activeCurses.map((cId) => {
+                  const c = CURSE_DEFS[cId];
+                  return (
+                    <div
+                      key={cId}
+                      className="flex items-center justify-between gap-2 bg-[#22142b] px-2 py-1 text-[6px]"
+                    >
+                      <span style={{ color: c.accent }}>{c.name}</span>
+                      <span className="text-[#6de058]">{c.gift}</span>
+                      <span className="text-[#ff6b7a]">{c.curse}</span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -1034,14 +1219,17 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 }) => {
   const [initials, setInitials] = React.useState(() => sanitizeInitials(hud.lastInitials));
   const [justSaved, setJustSaved] = React.useState(false);
-  const [scoreTab, setScoreTab] = React.useState<RunModifierId>(hud.activeModifier ?? 'standard');
+  const [scoreTab, setScoreTab] = React.useState<ScoreBoardTab>(
+    hud.activeDailyDateKey ? 'daily' : hud.activeModifier ?? 'standard'
+  );
   const initialsInputRef = React.useRef<HTMLInputElement | null>(null);
+  const isVictory = hud.endReason === 'victory';
 
   React.useEffect(() => {
     setInitials(sanitizeInitials(hud.lastInitials));
     setJustSaved(false);
-    setScoreTab(hud.activeModifier ?? 'standard');
-  }, [hud.lastRunId, hud.lastInitials, hud.activeModifier]);
+    setScoreTab(hud.activeDailyDateKey ? 'daily' : hud.activeModifier ?? 'standard');
+  }, [hud.lastRunId, hud.lastInitials, hud.activeModifier, hud.activeDailyDateKey]);
 
   React.useEffect(() => {
     if (!hud.qualifiesForHighScore) return;
@@ -1071,12 +1259,16 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       className="absolute inset-0 flex flex-col items-center justify-between py-4 px-3 sm:py-6 sm:px-6 pointer-events-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Game Over"
+      aria-label={isVictory ? 'Victory' : 'Game Over'}
     >
       {/* Header & Compact Run Summary floating directly over the fading-ember crypt */}
       <div className="gameover-stagger-1 flex flex-col items-center gap-2">
-        <h2 className="text-lg sm:text-2xl text-[#c92a3e] pixel-text-shadow leading-none">
-          GAME OVER
+        <h2
+          className={`text-lg sm:text-2xl pixel-text-shadow leading-none ${
+            isVictory ? 'text-[#f7cf4f]' : 'text-[#c92a3e]'
+          }`}
+        >
+          {isVictory ? 'VICTORY!' : 'GAME OVER'}
         </h2>
 
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[8px] sm:text-[10px] text-[#f4eedc] pixel-text-shadow tabular-nums">
@@ -1101,6 +1293,12 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           <span className="text-[#f7cf4f]">
             BEST {Math.max(activeModBest, hud.score)}
           </span>
+          {hud.activeDailyDateKey && (
+            <>
+              <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
+              <span className="text-[#38b6d6]">DAILY {hud.activeDailyDateKey}</span>
+            </>
+          )}
           {hud.activeModifier !== 'standard' && (
             <>
               <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
@@ -1161,6 +1359,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         <ModifierHighScoreBoard
           highScoresByModifier={hud.highScoresByModifier}
           fallbackScores={hud.highScores}
+          dailyScores={hud.progression?.dailyHighScores ?? []}
+          dailyLabel={hud.dailyConfig?.dateKey}
           activeTab={scoreTab}
           onChangeTab={setScoreTab}
           savedRunId={hud.savedRunId}

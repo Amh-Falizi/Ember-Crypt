@@ -1,0 +1,303 @@
+import React from 'react';
+import {
+  CODEX_BOSSES,
+  CODEX_ENEMIES,
+  CURSE_DEFS,
+  CURSE_ORDER,
+  FEAT_DEFS,
+  ProgressionData,
+  createEmptyProgression,
+} from '../game/progression';
+import { UPGRADE_POOL } from '../game/rules';
+import { PixelSkull, PixelUpgradeIcon } from './PixelIcons';
+
+type CodexTab = 'feats' | 'bestiary' | 'upgrades' | 'curses';
+
+interface CodexModalProps {
+  progression?: ProgressionData;
+  onClose: () => void;
+}
+
+export const CodexModal: React.FC<CodexModalProps> = ({ progression, onClose }) => {
+  const data = progression ?? createEmptyProgression();
+  const [tab, setTab] = React.useState<CodexTab>('feats');
+
+  const unlockedFeatSet = new Set(data.unlockedFeats);
+  const seenEnemySet = new Set(data.discoveredEnemies);
+  const seenBossSet = new Set(data.discoveredBosses);
+  const defeatedBossSet = new Set(data.defeatedBosses);
+  const seenUpgradeSet = new Set(data.discoveredUpgrades);
+  const seenCurseSet = new Set(data.discoveredCurses);
+
+  const tabs: Array<{ id: CodexTab; label: string; count: string }> = [
+    { id: 'feats', label: 'FEATS', count: `${data.unlockedFeats.length}/${FEAT_DEFS.length}` },
+    {
+      id: 'bestiary',
+      label: 'BESTIARY',
+      count: `${data.discoveredEnemies.length + data.discoveredBosses.length}/${CODEX_ENEMIES.length + CODEX_BOSSES.length}`,
+    },
+    { id: 'upgrades', label: 'UPGRADES', count: `${data.discoveredUpgrades.length}/${UPGRADE_POOL.length}` },
+    { id: 'curses', label: 'CURSES', count: `${data.discoveredCurses.length}/${CURSE_ORDER.length}` },
+  ];
+
+  return (
+    <div
+      className="absolute inset-0 flex items-center justify-center p-2.5 sm:p-5 bg-[#0d0814]/78 pointer-events-auto z-30"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Crypt Codex"
+    >
+      <div className="pixel-panel-gold w-full max-w-2xl max-h-[90%] p-3.5 sm:p-5 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-xs sm:text-base text-[#f7cf4f] pixel-text-shadow">
+              CRYPT CODEX
+            </h2>
+            <p className="text-[6px] sm:text-[7px] text-[#9ea2b8] tabular-nums">
+              RUNS {data.totalRuns} · KILLS {data.totalKills} · WINS {data.victories} · BEST COMBO {data.bestCombo}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="pixel-btn-secondary px-3 py-1.5 text-[8px] sm:text-[9px] shrink-0"
+          >
+            Close
+          </button>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="Codex sections">
+          {tabs.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-codex-tab={t.id}
+                onClick={() => setTab(t.id)}
+                className={`px-1.5 py-2 flex flex-col items-center gap-0.5 cursor-pointer transition-colors ${
+                  active
+                    ? 'bg-[#36254b] text-[#f7cf4f] shadow-[inset_0_-2px_0_0_#f7cf4f]'
+                    : 'bg-[#120c1c] text-[#9ea2b8] hover:text-[#f4eedc]'
+                }`}
+              >
+                <span className="text-[6px] sm:text-[8px] leading-none">{t.label}</span>
+                <span className="text-[6px] text-[#d6cfe3]/80 tabular-nums leading-none">{t.count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto pr-1">
+          {tab === 'feats' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {FEAT_DEFS.map((feat) => {
+                const earned = unlockedFeatSet.has(feat.id);
+                return (
+                  <div
+                    key={feat.id}
+                    className={`p-2.5 flex items-start gap-2.5 ${
+                      earned
+                        ? 'bg-[#261a36] shadow-[inset_0_0_0_1px_#f7cf4f]'
+                        : 'bg-[#120c1c]/85 shadow-[inset_0_0_0_1px_#2e223d] opacity-75'
+                    }`}
+                  >
+                    <div
+                      className="w-6 h-6 shrink-0 flex items-center justify-center text-[9px] font-bold bg-[#0d0814]"
+                      style={{
+                        color: earned ? feat.accent : '#463959',
+                        boxShadow: `inset 0 0 0 1px ${earned ? feat.accent : '#2e223d'}`,
+                      }}
+                      aria-hidden="true"
+                    >
+                      {earned ? '★' : '·'}
+                    </div>
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="text-[7px] sm:text-[8px] pixel-text-shadow truncate"
+                          style={{ color: earned ? feat.accent : '#9ea2b8' }}
+                        >
+                          {feat.name}
+                        </span>
+                        {earned && (
+                          <span className="text-[6px] text-[#6de058] shrink-0">DONE</span>
+                        )}
+                      </div>
+                      <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                        {feat.desc}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'bestiary' && (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[7px] text-[#9ea2b8] tracking-wide px-0.5">
+                  CRYPT FOES ({data.discoveredEnemies.length}/{CODEX_ENEMIES.length})
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {CODEX_ENEMIES.map((enemy) => {
+                    const seen = seenEnemySet.has(enemy.kind);
+                    return (
+                      <div
+                        key={enemy.kind}
+                        className={`p-2 flex flex-col gap-1 ${
+                          seen
+                            ? 'bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]'
+                            : 'bg-[#120c1c]/80 shadow-[inset_0_0_0_1px_#2e223d] opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[7px] sm:text-[8px] pixel-text-shadow"
+                            style={{ color: seen ? enemy.accent : '#6b5d7a' }}
+                          >
+                            {seen ? enemy.name : '???'}
+                          </span>
+                          <span className="text-[6px] text-[#9ea2b8]">
+                            {seen ? 'DISCOVERED' : 'UNSEEN'}
+                          </span>
+                        </div>
+                        <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                          {seen ? enemy.trait : 'Encounter this creature inside the crypt.'}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[7px] text-[#9ea2b8] tracking-wide px-0.5">
+                  BOSSES ({data.defeatedBosses.length}/{CODEX_BOSSES.length} SLAIN)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {CODEX_BOSSES.map((boss) => {
+                    const seen = seenBossSet.has(boss.kind) || defeatedBossSet.has(boss.kind);
+                    const slain = defeatedBossSet.has(boss.kind);
+                    return (
+                      <div
+                        key={boss.kind}
+                        className={`p-2 flex flex-col gap-1 ${
+                          slain
+                            ? 'bg-[#2a1a28] shadow-[inset_0_0_0_1px_#f7cf4f]'
+                            : seen
+                              ? 'bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]'
+                              : 'bg-[#120c1c]/80 shadow-[inset_0_0_0_1px_#2e223d] opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[7px] sm:text-[8px] pixel-text-shadow flex items-center gap-1"
+                            style={{ color: seen ? boss.accent : '#6b5d7a' }}
+                          >
+                            {slain && <PixelSkull className="w-2.5 h-2.5 shrink-0" />}
+                            <span>{seen ? boss.name : '???'}</span>
+                          </span>
+                          <span
+                            className="text-[6px]"
+                            style={{ color: slain ? '#f7cf4f' : '#9ea2b8' }}
+                          >
+                            {slain ? 'SLAIN' : seen ? 'SEEN' : 'UNSEEN'}
+                          </span>
+                        </div>
+                        <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                          {seen ? boss.trait : 'Face this warden on a boss wave.'}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'upgrades' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {UPGRADE_POOL.map((u) => {
+                const seen = seenUpgradeSet.has(u.id);
+                return (
+                  <div
+                    key={u.id}
+                    className={`p-2 flex items-start gap-2 ${
+                      seen
+                        ? 'bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]'
+                        : 'bg-[#120c1c]/80 shadow-[inset_0_0_0_1px_#2e223d] opacity-65'
+                    }`}
+                  >
+                    <div className="w-7 h-7 shrink-0 flex items-center justify-center bg-[#0d0814] shadow-[inset_0_0_0_1px_#2e223d]">
+                      {seen ? (
+                        <PixelUpgradeIcon id={u.id} className="w-5 h-5" />
+                      ) : (
+                        <span className="text-[8px] text-[#463959]">?</span>
+                      )}
+                    </div>
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span
+                        className="text-[7px] sm:text-[8px] pixel-text-shadow truncate"
+                        style={{ color: seen ? u.accent : '#6b5d7a' }}
+                      >
+                        {seen ? u.name : 'UNDISCOVERED'}
+                      </span>
+                      <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                        {seen ? u.desc : 'Claim this upgrade on a level-up or merchant pedestal.'}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'curses' && (
+            <div className="grid grid-cols-1 gap-2">
+              {CURSE_ORDER.map((id) => {
+                const c = CURSE_DEFS[id];
+                const seen = seenCurseSet.has(id);
+                return (
+                  <div
+                    key={id}
+                    className={`p-3 flex flex-col gap-1.5 ${
+                      seen
+                        ? 'bg-[#22142b] shadow-[inset_0_0_0_1px_#8d48c4]'
+                        : 'bg-[#120c1c]/80 shadow-[inset_0_0_0_1px_#2e223d] opacity-70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[8px] sm:text-[9px] pixel-text-shadow"
+                        style={{ color: seen ? c.accent : '#6b5d7a' }}
+                      >
+                        {seen ? c.name : 'SEALED SHRINE PACT'}
+                      </span>
+                      <span className="text-[6px] text-[#9ea2b8]">
+                        {seen ? 'ACCEPTED' : 'LOCKED'}
+                      </span>
+                    </div>
+                    {seen ? (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[7px]">
+                        <span className="text-[#6de058]">GIFT: {c.gift}</span>
+                        <span className="text-[#ff6b7a]">COST: {c.curse}</span>
+                      </div>
+                    ) : (
+                      <p className="text-[6px] sm:text-[7px] text-[#9ea2b8]">
+                        Accept this pact at a merchant shrine to reveal its power.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

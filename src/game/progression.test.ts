@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BOSS_RUSH_VICTORY_WAVE,
+  STANDARD_VICTORY_WAVE,
+  createEmptyProgression,
+  createSeededRng,
+  getDailyRunConfig,
+  getUpgradeSynergies,
+  getUtcDateKey,
+  getVictoryWaveForModifier,
+  hashStringToSeed,
+  insertDailyHighScore,
+  isVictoryMilestoneWave,
+  recordProgressionBossDefeated,
+  recordProgressionEnemySeen,
+  sanitizeSavedSoloRun,
+  unlockFeat,
+} from './progression';
+import { BOSS_KINDS } from './rules';
+
+test('seeded RNG is deterministic for the same seed and bounded to [0, 1)', () => {
+  const s1 = hashStringToSeed('ember-crypt-daily:2026-12-22');
+  const s2 = hashStringToSeed('ember-crypt-daily:2026-12-22');
+  assert.equal(s1, s2);
+  assert.notEqual(s1, hashStringToSeed('ember-crypt-daily:2026-12-23'));
+
+  const rngA = createSeededRng(s1);
+  const rngB = createSeededRng(s2);
+  for (let i = 0; i < 20; i++) {
+    const a = rngA();
+    const b = rngB();
+    assert.equal(a, b);
+    assert.ok(a >= 0 && a < 1);
+  }
+});
+
+test('getDailyRunConfig produces stable config per UTC date', () => {
+  const d1 = new Date('2026-12-22T01:00:00Z');
+  const d2 = new Date('2026-12-22T23:59:59Z');
+  const d3 = new Date('2026-12-23T00:00:01Z');
+
+  assert.equal(getUtcDateKey(d1), '2026-12-22');
+  const cfg1 = getDailyRunConfig(d1);
+  const cfg2 = getDailyRunConfig(d2);
+  const cfg3 = getDailyRunConfig(d3);
+
+  assert.deepEqual(cfg1, cfg2);
+  assert.notEqual(cfg1.dateKey, cfg3.dateKey);
+  assert.notEqual(cfg1.seed, cfg3.seed);
+  assert.ok(cfg1.label.includes('2026-12-22'));
+});
+
+test('victory milestone wave respects standard vs boss_rush', () => {
+  assert.equal(getVictoryWaveForModifier('standard'), STANDARD_VICTORY_WAVE);
+  assert.equal(getVictoryWaveForModifier('boss_rush'), BOSS_RUSH_VICTORY_WAVE);
+
+  assert.equal(isVictoryMilestoneWave(19, 'standard'), false);
+  assert.equal(isVictoryMilestoneWave(20, 'standard'), true);
+  assert.equal(isVictoryMilestoneWave(4, 'boss_rush'), false);
+  assert.equal(isVictoryMilestoneWave(5, 'boss_rush'), true);
+});
+
+test('upgrade synergies activate from upgrade pairs and ember_tithe curse', () => {
+  const empty = getUpgradeSynergies({});
+  assert.equal(empty.some((s) => s.active), false);
+
+  const shatter = getUpgradeSynergies({ frostbite: 1, chain_lightning: 1 });
+  assert.equal(shatter.find((s) => s.id === 'shatter')?.active, true);
+  assert.equal(shatter.find((s) => s.id === 'thermal_shock')?.active, false);
+
+  const thermalViaCurse = getUpgradeSynergies({ frostbite: 1 }, ['ember_tithe']);
+  assert.equal(thermalViaCurse.find((s) => s.id === 'thermal_shock')?.active, true);
+});
+
+test('progression discovery, boss feats, and daily high score insertion', () => {
+  let prog = createEmptyProgression();
+
+  assert.equal(recordProgressionEnemySeen(prog, 'slime'), true);
+  assert.equal(recordProgressionEnemySeen(prog, 'slime'), false);
+  assert.equal(recordProgressionEnemySeen(prog, 'boss', 'magma_golem'), true);
+  assert.deepEqual(prog.discoveredBosses, ['magma_golem']);
+
+  assert.equal(unlockFeat(prog, 'first_blood'), true);
+  assert.equal(unlockFeat(prog, 'first_blood'), false);
+
+  const firstBossFeats = recordProgressionBossDefeated(prog, BOSS_KINDS[0]);
+  assert.ok(firstBossFeats.includes('boss_slayer'));
+  assert.equal(firstBossFeats.includes('all_bosses'), false);
+
+  let unlockedAll = false;
+  for (const kind of BOSS_KINDS.slice(1)) {
+    const unlocked = recordProgressionBossDefeated(prog, kind);
+    if (unlocked.includes('all_bosses')) unlockedAll = true;
+  }
+  assert.equal(unlockedAll, true);
+  assert.equal(prog.defeatedBosses.length, BOSS_KINDS.length);
+
+  prog = insertDailyHighScore(
+    prog,
+    {
+      id: 'd1',
+      initials: 'AAA',
+      score: 1200,
+      wave: 8,
+      kills: 40,
+      gold: 100,
+      classId: 'knight',
+      mode: 'solo',
+      modifier: 'standard',
+      createdAt: 1000,
+    },
+    '2026-12-22'
+  );
+  prog = insertDailyHighScore(
+    prog,
+    {
+      id: 'd2',
+      initials: 'BBB',
+      score: 2500,
+      wave: 12,
+      kills: 80,
+      gold: 200,
+      classId: 'mage',
+      mode: 'solo',
+      modifier: 'standard',
+      createdAt: 2000,
+    },
+    '2026-12-22'
+  );
+  assert.equal(prog.dailyHighScores[0]?.id, 'd2');
+  assert.equal(prog.dailyBestScore['2026-12-22'], 2500);
+});
+
+test('sanitizeSavedSoloRun validates fields and rejects invalid versions', () => {
+  assert.equal(sanitizeSavedSoloRun(null), null);
+  assert.equal(sanitizeSavedSoloRun({ version: 2 }), null);
+
+  const clean = sanitizeSavedSoloRun({
+    version: 1,
+    savedAt: 12345,
+    classId: 'unknown_class',
+    modifier: 'bad_mod',
+    dailyDateKey: 'not-a-date',
+    runSeed: 99,
+    wave: 7,
+    hp: 999,
+    maxHp: 10,
+    xp: 20,
+    xpToNext: 50,
+    level: 3,
+    coins: 45,
+    kills: 19,
+    score: 880,
+    maxCombo: 9,
+    upgrades: { frostbite: 2, fake_upgrade: 99, wrath: 999 },
+    curses: ['blood_pact', 'blood_pact', 'bad_curse'],
+    biome: 'frost',
+    roomShape: 'pillars',
+    entrySide: 'west',
+    victoryShown: false,
+    endlessActive: false,
+  });
+
+  assert.ok(clean);
+  assert.equal(clean.classId, 'knight');
+  assert.equal(clean.modifier, 'standard');
+  assert.equal(clean.dailyDateKey, null);
+  assert.equal(clean.hp, 10);
+  assert.equal(clean.wave, 7);
+  assert.deepEqual(clean.upgrades, { frostbite: 2, wrath: 20 });
+  assert.deepEqual(clean.curses, ['blood_pact']);
+  assert.equal(clean.biome, 'frost');
+  assert.equal(clean.roomShape, 'pillars');
+  assert.equal(clean.entrySide, 'west');
+});

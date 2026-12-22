@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { HudSnapshot } from '../game/engine';
 import { ScreenShakeMode, TouchControlsMode } from '../game/rules';
+import { PWAInstallButton } from './PWAStatus';
 
 export type OptionsTab = 'audio' | 'display' | 'controls' | 'data';
 
@@ -459,6 +460,10 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                     </button>
                   </div>
                 )}
+              </div>
+
+              <div className="pt-2 border-t border-[#2e223d]/80 flex items-center justify-between gap-3 empty:hidden">
+                <PWAInstallButton />
               </div>
 
               {notice && (

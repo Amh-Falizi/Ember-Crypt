@@ -1,0 +1,131 @@
+import {
+  ActivePowerUp,
+  BossKind,
+  ClassId,
+  ComboTierId,
+  CurseId,
+  GameMode,
+  LocalScoreEntry,
+  RunModifierId,
+  ScreenShakeMode,
+  TouchControlsMode,
+  UpgradeDef,
+  UpgradeId,
+} from './rules';
+import { ConnectedPadInfo, LocalDeviceId } from './localInput';
+import { DailyRunConfig, FeatId, ProgressionData, SavedSoloRun } from './progression';
+
+export interface NearbyPedestalInfo {
+  label: string;
+  subLabel: string;
+  kind: 'upgrade' | 'supply_heart' | 'supply_xp' | 'supply_powerup' | 'reroll' | 'shrine';
+  cost: number;
+  canAfford: boolean;
+  accent: string;
+  curseId?: CurseId;
+}
+
+export interface HudSnapshot {
+  mode: GameMode;
+  hp: number;
+  maxHp: number;
+  xp: number;
+  xpToNext: number;
+  level: number;
+  wave: number;
+  enemiesRemaining: number;
+  coins: number;
+  kills: number;
+  score: number;
+  highScore: number;
+  bestWave: number;
+  combo?: number;
+  maxCombo?: number;
+  comboTier?: ComboTierId;
+  comboLabel?: string;
+  comboAccent?: string;
+  comboScoreMult?: number;
+  comboXpMult?: number;
+  comboDamageMult?: number;
+  highScores: LocalScoreEntry[];
+  highScoresByModifier: Record<RunModifierId, LocalScoreEntry[]>;
+  activeModifier: RunModifierId;
+  lastInitials: string;
+  lastRunId: string | null;
+  savedRunId: string | null;
+  qualifiesForHighScore: boolean;
+  muted: boolean;
+  musicMuted: boolean;
+  sfxVolume: number;
+  musicVolume: number;
+  crt: boolean;
+  screenShake: ScreenShakeMode;
+  hitFlashes: boolean;
+  damageNumbers: boolean;
+  directionalPointers: boolean;
+  touchControlsMode: TouchControlsMode;
+  isBossWave: boolean;
+  bossKind?: BossKind;
+  bossName: string;
+  bossAccent: string;
+  bossHp: number;
+  bossMaxHp: number;
+  dashReadyRatio: number;
+  selectedClass: ClassId;
+  upgradeChoices: UpgradeDef[];
+  selectedUpgradeIndex: number;
+  activeUpgrades: Partial<Record<UpgradeId, number>>;
+  activePowerUp?: ActivePowerUp | null;
+  inMerchantRoom?: boolean;
+  activeCurses?: CurseId[];
+  comboGuardCharges?: number;
+  nearbyPedestal?: NearbyPedestalInfo | null;
+  endReason: 'defeat' | 'victory' | null;
+  victoryModalOpen?: boolean;
+  victoryMilestoneWave?: number;
+  endlessActive?: boolean;
+  dailyConfig?: DailyRunConfig;
+  activeDailyDateKey?: string | null;
+  savedSoloRun?: SavedSoloRun | null;
+  progression?: ProgressionData;
+  recentFeat?: FeatId | null;
+  startingRun?: boolean;
+  defeating?: boolean;
+  defeatProgress?: number;
+  defeatSkipReady?: boolean;
+  // Co-op multiplayer metadata
+  isCoop: boolean;
+  coopStatus: 'idle' | 'connecting' | 'connected' | 'error';
+  coopError: string;
+  coopRoomCode: string;
+  coopPlayerId: string;
+  coopSlot: number;
+  coopIsHost: boolean;
+  coopPlayers: Array<{
+    id: string;
+    slot: number;
+    name: string;
+    classId: ClassId;
+    hp: number;
+    maxHp: number;
+    downed: boolean;
+    color: string;
+    activePowerUp?: ActivePowerUp | null;
+    activeUpgrades?: Partial<Record<UpgradeId, number>>;
+  }>;
+  // Local couch co-op metadata
+  isLocalCoop?: boolean;
+  localUpgradeStates?: Array<{
+    playerId: string;
+    slot: number;
+    name: string;
+    classId: ClassId;
+    color: string;
+    deviceId: LocalDeviceId;
+    choices: UpgradeDef[];
+    cursorIndex: number;
+    lockedIndex: number | null;
+    activeUpgrades: Partial<Record<UpgradeId, number>>;
+  }>;
+  localConnectedPads?: ConnectedPadInfo[];
+}

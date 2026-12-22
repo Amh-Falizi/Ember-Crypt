@@ -15,7 +15,10 @@ import {
   PixelPauseIcon,
   PixelPowerUpIcon,
 } from './components/PixelIcons';
+import { CodexModal } from './components/CodexModal';
+import { VictoryModal } from './components/VictoryModal';
 import { OptionsModal, OptionsTab } from './components/OptionsModal';
+import { OfflineIndicator } from './components/PWAStatus';
 import { TouchControls } from './components/TouchControls';
 import { ControlsRemapModal, LocalUpgradeModal } from './components/LocalCoopPanel';
 import { EmberCryptEngine, HudSnapshot } from './game/engine';
@@ -25,6 +28,10 @@ import {
   loadLocalControlSettings,
   loadLocalRoster,
 } from './game/localInput';
+import {
+  CURSE_DEFS,
+  FEAT_DEFS,
+} from './game/progression';
 import {
   CLASS_DEFS,
   CLASS_ORDER,
@@ -114,6 +121,7 @@ export default function App() {
   const [titleStep, setTitleStep] = useState<'main' | 'class_select'>('main');
   const [showCoopLobby, setShowCoopLobby] = useState(false);
   const [showScoresModal, setShowScoresModal] = useState(false);
+  const [showCodexModal, setShowCodexModal] = useState(false);
   const [showOptionsModal, setShowOptionsModal] = useState(false);
   const [optionsTab, setOptionsTab] = useState<OptionsTab>('audio');
   const [showControlsModal, setShowControlsModal] = useState(false);
@@ -180,6 +188,15 @@ export default function App() {
         return;
       }
 
+      if (showCodexModal) {
+        if (code === 'Escape') {
+          e.preventDefault();
+          engineRef.current?.playMenuClick();
+          setShowCodexModal(false);
+        }
+        return;
+      }
+
       if (showScoresModal) {
         if (code === 'Escape') {
           e.preventDefault();
@@ -225,13 +242,14 @@ export default function App() {
         engineRef.current?.setSelectedClass(next);
       } else if ((code === 'Enter' || code === 'Space') && !(target instanceof HTMLButtonElement)) {
         e.preventDefault();
+        engineRef.current?.clearActiveDailyContext();
         engineRef.current?.beginSoloRunWithWipe();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.mode, hud.selectedClass, showCoopLobby, showControlsModal, showOptionsModal, showScoresModal, titleStep]);
+  }, [hud.mode, hud.selectedClass, showCodexModal, showCoopLobby, showControlsModal, showOptionsModal, showScoresModal, titleStep]);
 
   const coopAvailable =
     typeof window !== 'undefined' &&
@@ -421,6 +439,30 @@ export default function App() {
                           )}
                         </div>
                       ))}
+                    </div>
+                  )}
+                  {/* Active Curses Compact Strip */}
+                  {(hud.activeCurses?.length ?? 0) > 0 && (
+                    <div
+                      className="flex flex-wrap items-center gap-1 pt-0.5 text-[6px] sm:text-[7px]"
+                      data-testid="hud-curses"
+                    >
+                      {hud.activeCurses!.map((cId) => {
+                        const c = CURSE_DEFS[cId];
+                        return (
+                          <span
+                            key={cId}
+                            title={`${c.name}: ${c.gift} / ${c.curse}`}
+                            className="px-1 py-0.5 bg-[#22142b]/95 pixel-text-shadow"
+                            style={{
+                              color: c.accent,
+                              boxShadow: `inset 0 0 0 1px ${c.accent}`,
+                            }}
+                          >
+                            {c.shortLabel}
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -666,6 +708,67 @@ export default function App() {
             </div>
           )}
 
+          {/* Nearby Merchant / Shrine Pedestal Preview Card */}
+          {hud.mode === 'playing' && !hud.victoryModalOpen && !hud.defeating && hud.nearbyPedestal && (
+            <div
+              className="pointer-events-none absolute bottom-12 sm:bottom-14 left-1/2 -translate-x-1/2 z-20 w-[min(92%,300px)] bg-[#0d0814]/92 px-3 py-2 text-center flex flex-col gap-0.5"
+              style={{ boxShadow: `0 0 0 2px ${hud.nearbyPedestal.accent}` }}
+              data-testid="pedestal-preview"
+            >
+              <div className="flex items-center justify-center gap-2 text-[7px] sm:text-[8px] pixel-text-shadow">
+                <span style={{ color: hud.nearbyPedestal.accent }}>{hud.nearbyPedestal.label}</span>
+                {hud.nearbyPedestal.cost > 0 && (
+                  <span
+                    className={`tabular-nums inline-flex items-center gap-0.5 ${
+                      hud.nearbyPedestal.canAfford ? 'text-[#f7cf4f]' : 'text-[#ff6b7a]'
+                    }`}
+                  >
+                    <PixelCoin className="w-2.5 h-2.5" />
+                    {hud.nearbyPedestal.cost}
+                  </span>
+                )}
+              </div>
+              {hud.nearbyPedestal.subLabel && (
+                <p className="text-[6px] sm:text-[7px] text-[#d6cfe3] leading-snug">
+                  {hud.nearbyPedestal.subLabel}
+                </p>
+              )}
+              {hud.nearbyPedestal.curseId && (
+                <p className="text-[6px] leading-snug">
+                  <span className="text-[#6de058]">{CURSE_DEFS[hud.nearbyPedestal.curseId].gift}</span>
+                  <span className="text-[#9ea2b8]"> · </span>
+                  <span className="text-[#ff6b7a]">{CURSE_DEFS[hud.nearbyPedestal.curseId].curse}</span>
+                </p>
+              )}
+              <span className="text-[5px] sm:text-[6px] text-[#9ea2b8]">
+                {hud.nearbyPedestal.canAfford ? 'STAND TO CLAIM' : 'NEED MORE GOLD'}
+              </span>
+            </div>
+          )}
+
+          {/* Non-blocking Feat Unlocked Toast */}
+          {hud.recentFeat && (() => {
+            const feat = FEAT_DEFS.find((f) => f.id === hud.recentFeat);
+            if (!feat) return null;
+            return (
+              <div
+                className="pointer-events-none absolute top-14 sm:top-16 right-3 sm:right-5 z-30 bg-[#1c1428]/95 px-3 py-2 flex items-center gap-2"
+                style={{ boxShadow: `0 0 0 2px ${feat.accent}` }}
+                role="status"
+                aria-live="polite"
+                data-testid="feat-toast"
+              >
+                <span className="text-[10px]" style={{ color: feat.accent }} aria-hidden="true">★</span>
+                <div className="flex flex-col gap-0.5 text-left">
+                  <span className="text-[6px] text-[#9ea2b8] leading-none">FEAT UNLOCKED</span>
+                  <span className="text-[7px] sm:text-[8px] pixel-text-shadow leading-none" style={{ color: feat.accent }}>
+                    {feat.name}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Quiet skip hint shown once defeat skip unlocks */}
           {hud.defeating && hud.defeatSkipReady && (
             <div className="defeat-skip-hint pointer-events-none absolute bottom-3 sm:bottom-5 inset-x-0 flex justify-center z-20 px-4">
@@ -676,27 +779,55 @@ export default function App() {
           )}
 
           {/* Screens & Modals */}
-          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'main' && (
+          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'main' && !showCodexModal && !showScoresModal && (
             <TitleOverlay
               hud={hud}
               coopAvailable={coopAvailable}
               onPlay={() => {
                 engineRef.current?.playMenuClick();
                 setShowScoresModal(false);
+                setShowCodexModal(false);
                 setTitleStep('class_select');
+              }}
+              onResumeRun={() => {
+                setShowScoresModal(false);
+                setShowCodexModal(false);
+                engineRef.current?.resumeSavedSoloRun();
+              }}
+              onStartDaily={() => {
+                setShowScoresModal(false);
+                setShowCodexModal(false);
+                engineRef.current?.startDailyRun();
+              }}
+              onOpenCodex={() => {
+                engineRef.current?.playMenuClick();
+                setShowScoresModal(false);
+                setShowCodexModal(true);
               }}
               onOpenCoop={() => {
                 engineRef.current?.playMenuClick();
                 setShowScoresModal(false);
+                setShowCodexModal(false);
                 setShowCoopLobby(true);
               }}
               onOpenScores={() => {
                 engineRef.current?.playMenuClick();
+                setShowCodexModal(false);
                 setShowScoresModal(true);
               }}
               onOpenOptions={() => {
                 engineRef.current?.playMenuClick();
                 setShowOptionsModal(true);
+              }}
+            />
+          )}
+
+          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && showCodexModal && (
+            <CodexModal
+              progression={hud.progression}
+              onClose={() => {
+                engineRef.current?.playMenuClick();
+                setShowCodexModal(false);
               }}
             />
           )}
@@ -717,11 +848,22 @@ export default function App() {
               activeModifier={hud.activeModifier}
               onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
               onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
-              onStartRun={() => engineRef.current?.beginSoloRunWithWipe()}
+              onStartRun={() => {
+                engineRef.current?.clearActiveDailyContext();
+                engineRef.current?.beginSoloRunWithWipe();
+              }}
               onBack={() => {
                 engineRef.current?.playMenuClick();
                 setTitleStep('main');
               }}
+            />
+          )}
+
+          {hud.victoryModalOpen && (
+            <VictoryModal
+              hud={hud}
+              onContinueEndless={() => engineRef.current?.continueEndlessAfterVictory()}
+              onFinishRun={() => engineRef.current?.finishRunFromVictory()}
             />
           )}
 
@@ -742,6 +884,8 @@ export default function App() {
               isCoop={hud.isCoop}
               isLocalCoop={hud.isLocalCoop}
               isHost={!hud.isCoop || hud.coopIsHost}
+              selectedClass={hud.selectedClass}
+              activePowerUp={hud.activePowerUp}
               activeModifier={hud.activeModifier}
               activeUpgrades={hud.activeUpgrades}
               activeCurses={hud.activeCurses}
@@ -889,6 +1033,9 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Offline connectivity indicator */}
+      <OfflineIndicator />
 
       {/* Mobile-only on-screen touch controls (respects Options touch mode) */}
       {hud.mode === 'playing' && !hud.defeating && !hud.isLocalCoop && hud.touchControlsMode !== 'off' && (

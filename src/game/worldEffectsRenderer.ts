@@ -1,0 +1,598 @@
+import { PALETTE_HEX } from './palette';
+import {
+  BIOME_DEFS,
+  BiomeId,
+  ChamberDoorDef,
+  DoorSide,
+  GAME_H,
+  GAME_W,
+  LavaPoolDef,
+  MerchantPedestal,
+  PEDESTAL_TRIGGER_RADIUS,
+  SHIFT_TELEGRAPH_SECONDS,
+  ShiftBlockDef,
+  VOLATILE_BLAST_RADIUS,
+  VOLATILE_FUSE_SECONDS,
+} from './rules';
+
+export interface SlashArcDrawData {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  timer: number;
+  duration: number;
+  color: string;
+  sweep?: number;
+  finisher?: boolean;
+}
+
+export interface BurstRingDrawData {
+  x: number;
+  y: number;
+  timer: number;
+  duration: number;
+  maxRadius: number;
+  outerColor?: string;
+  innerColor?: string;
+}
+
+// Crisp 3x5 bitmap glyphs rendered directly onto the 320x180 pixel canvas
+export const MINI_FONT: Record<string, string[]> = {
+  '0': ['111', '101', '101', '101', '111'],
+  '1': ['010', '110', '010', '010', '111'],
+  '2': ['111', '001', '111', '100', '111'],
+  '3': ['111', '001', '111', '001', '111'],
+  '4': ['101', '101', '111', '001', '001'],
+  '5': ['111', '100', '111', '001', '111'],
+  '6': ['111', '100', '111', '101', '111'],
+  '7': ['111', '001', '010', '010', '010'],
+  '8': ['111', '101', '111', '101', '111'],
+  '9': ['111', '101', '111', '001', '111'],
+  '+': ['000', '010', '111', '010', '000'],
+  '-': ['000', '000', '111', '000', '000'],
+  '!': ['010', '010', '010', '000', '010'],
+  ' ': ['000', '000', '000', '000', '000'],
+  A: ['010', '101', '111', '101', '101'],
+  B: ['110', '101', '110', '101', '110'],
+  C: ['111', '100', '100', '100', '111'],
+  D: ['110', '101', '101', '101', '110'],
+  E: ['111', '100', '110', '100', '111'],
+  F: ['111', '100', '110', '100', '100'],
+  G: ['111', '100', '101', '101', '111'],
+  H: ['101', '101', '111', '101', '101'],
+  I: ['111', '010', '010', '010', '111'],
+  K: ['101', '101', '110', '101', '101'],
+  L: ['100', '100', '100', '100', '111'],
+  M: ['101', '111', '111', '101', '101'],
+  N: ['111', '101', '101', '101', '101'],
+  O: ['111', '101', '101', '101', '111'],
+  P: ['111', '101', '111', '100', '100'],
+  R: ['110', '101', '110', '101', '101'],
+  S: ['111', '100', '111', '001', '111'],
+  T: ['111', '010', '010', '010', '010'],
+  U: ['101', '101', '101', '101', '111'],
+  V: ['101', '101', '101', '101', '010'],
+  W: ['101', '101', '111', '111', '101'],
+  X: ['101', '101', '010', '101', '101'],
+  Y: ['101', '101', '010', '010', '010'],
+  J: ['001', '001', '001', '101', '111'],
+  Q: ['111', '101', '101', '111', '001'],
+  Z: ['111', '001', '010', '100', '111'],
+  '.': ['000', '000', '000', '000', '010'],
+  '·': ['000', '000', '010', '000', '000'],
+  ':': ['000', '010', '000', '010', '000'],
+  '/': ['001', '001', '010', '100', '100'],
+  '%': ['101', '001', '010', '100', '101'],
+  '&': ['010', '101', '010', '101', '011'],
+};
+
+export function drawMiniText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+  centered = false
+): void {
+  const upper = text.toUpperCase();
+  const totalW = upper.length * 4 - 1;
+  let cursorX = centered ? Math.round(x - totalW / 2) : Math.round(x);
+  const startY = Math.round(y);
+
+  for (let i = 0; i < upper.length; i++) {
+    const glyph = MINI_FONT[upper[i]] ?? MINI_FONT[' '];
+    ctx.fillStyle = PALETTE_HEX.ink;
+    for (let gy = 0; gy < 5; gy++) {
+      for (let gx = 0; gx < 3; gx++) {
+        if (glyph[gy][gx] === '1') {
+          ctx.fillRect(cursorX + gx + 1, startY + gy + 1, 1, 1);
+        }
+      }
+    }
+    ctx.fillStyle = color;
+    for (let gy = 0; gy < 5; gy++) {
+      for (let gx = 0; gx < 3; gx++) {
+        if (glyph[gy][gx] === '1') {
+          ctx.fillRect(cursorX + gx, startY + gy, 1, 1);
+        }
+      }
+    }
+    cursorX += 4;
+  }
+}
+
+export function drawShiftBlockFloor(
+  ctx: CanvasRenderingContext2D,
+  blocks: readonly ShiftBlockDef[],
+  elapsedTime: number
+): void {
+  for (const b of blocks) {
+    if (b.phase === 'retracted') {
+      ctx.fillStyle = 'rgba(13, 8, 20, 0.36)';
+      ctx.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      ctx.strokeStyle = 'rgba(158, 162, 184, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(b.x + 1.5, b.y + 1.5, b.w - 3, b.h - 3);
+    } else if (b.phase === 'telegraph_rise') {
+      const pulse = Math.floor(elapsedTime * 14) % 2 === 0;
+      const pct = Math.max(0, Math.min(1, 1 - b.timer / SHIFT_TELEGRAPH_SECONDS));
+      ctx.fillStyle = pulse ? 'rgba(232, 106, 36, 0.32)' : 'rgba(247, 207, 79, 0.24)';
+      ctx.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+      ctx.strokeStyle = pulse ? PALETTE_HEX.gold : PALETTE_HEX.ember;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+      const innerH = Math.max(1, Math.round((b.h - 4) * pct));
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.55)';
+      ctx.fillRect(b.x + 2, b.y + b.h - 2 - innerH, b.w - 4, innerH);
+    }
+  }
+}
+
+export function drawShiftBlockSolid(
+  ctx: CanvasRenderingContext2D,
+  b: ShiftBlockDef,
+  biomeId: BiomeId,
+  elapsedTime: number
+): void {
+  const biome = BIOME_DEFS[biomeId];
+  const jitter =
+    b.phase === 'telegraph_drop' && Math.floor(elapsedTime * 22) % 2 === 0 ? 1 : 0;
+  const x = b.x + jitter;
+  const y = b.y;
+  ctx.fillStyle = 'rgba(13, 8, 20, 0.52)';
+  ctx.fillRect(x - 1, y + b.h - 2, b.w + 2, 5);
+  ctx.fillStyle = biome.wallShadow;
+  ctx.fillRect(x, y - 2, b.w, b.h + 2);
+  ctx.fillStyle = b.phase === 'telegraph_drop' ? '#5e6b7c' : biome.wallTop;
+  ctx.fillRect(x + 1, y - 1, b.w - 2, b.h - 4);
+  ctx.fillStyle = b.phase === 'telegraph_drop' ? PALETTE_HEX.cyan : biome.wallHighlight;
+  ctx.fillRect(x + 1, y - 1, b.w - 2, 1);
+  ctx.fillRect(x + 1, y + b.h - 5, b.w - 2, 1);
+  ctx.fillStyle = biome.wallBrick;
+  ctx.fillRect(x + 1, y + b.h - 4, b.w - 2, 3);
+  if (b.phase === 'telegraph_drop') {
+    ctx.fillStyle = PALETTE_HEX.cyan;
+    ctx.fillRect(x + 4, y + 3, 2, 4);
+    ctx.fillRect(x + 9, y + 6, 3, 2);
+  }
+}
+
+export function drawChamberDoors(
+  ctx: CanvasRenderingContext2D,
+  doors: readonly ChamberDoorDef[],
+  doorsOpen: boolean,
+  pendingDoorId: number | null,
+  countdown: number,
+  elapsedTime: number
+): void {
+  if (!doorsOpen || doors.length === 0) return;
+  const pulse = Math.sin(elapsedTime * 7) * 0.5 + 0.5;
+  const bob = Math.round(Math.sin(elapsedTime * 6) * 1.4);
+
+  for (const door of doors) {
+    const target = BIOME_DEFS[door.targetBiome];
+    const isShop = Boolean(door.isMerchantDoor);
+    const accent = door.isBossDoor
+      ? PALETTE_HEX.crimson
+      : isShop
+        ? PALETTE_HEX.gold
+        : target.accent;
+    const glow = door.isBossDoor
+      ? PALETTE_HEX.gold
+      : isShop
+        ? '#fff3b0'
+        : target.accent;
+
+    ctx.fillStyle = PALETTE_HEX.ink;
+    ctx.fillRect(door.x, door.y, door.w, door.h);
+
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(door.x + 0.5, door.y + 0.5, door.w - 1, door.h - 1);
+
+    if (isShop) {
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(door.x - 1, door.y - 1, 2, 2);
+      ctx.fillRect(door.x + door.w - 1, door.y - 1, 2, 2);
+      ctx.fillRect(door.x - 1, door.y + door.h - 1, 2, 2);
+      ctx.fillRect(door.x + door.w - 1, door.y + door.h - 1, 2, 2);
+    }
+
+    ctx.save();
+    ctx.globalAlpha = 0.22 + pulse * 0.2;
+    ctx.fillStyle = glow;
+    ctx.fillRect(door.triggerX - 10, door.triggerY - 8, 20, 16);
+    ctx.restore();
+
+    ctx.fillStyle = glow;
+    const rx = Math.round(door.x + door.w / 2);
+    const ry = Math.round(door.y + door.h / 2);
+    ctx.fillRect(rx - 2, ry - 2, 4, 4);
+    ctx.fillStyle = isShop ? PALETTE_HEX.ember : PALETTE_HEX.bone;
+    ctx.fillRect(rx - 1, ry - 1, 2, 2);
+
+    const label = door.isBossDoor ? 'BOSS' : isShop ? 'SHOP' : target.shortName;
+    const lx =
+      door.side === 'west'
+        ? door.triggerX + 8
+        : door.side === 'east'
+          ? door.triggerX - 12
+          : door.triggerX;
+    const ly =
+      door.side === 'north'
+        ? door.triggerY + 9 + bob
+        : door.side === 'south'
+          ? door.triggerY - 14 - bob
+          : door.triggerY - 14 + bob;
+    drawMiniText(
+      ctx,
+      label,
+      lx,
+      ly,
+      door.isBossDoor || isShop ? PALETTE_HEX.gold : glow,
+      true
+    );
+
+    if (pendingDoorId === door.id && countdown > 0) {
+      const secs = Math.max(1, Math.ceil(countdown));
+      drawMiniText(ctx, `${secs}`, door.triggerX, door.triggerY - 4, PALETTE_HEX.gold, true);
+    }
+  }
+}
+
+export function drawPedestals(
+  ctx: CanvasRenderingContext2D,
+  pedestals: readonly MerchantPedestal[],
+  teamCoins: number,
+  playerPositions: readonly { x: number; y: number }[],
+  elapsedTime: number
+): void {
+  if (!pedestals || pedestals.length === 0) return;
+  const pulse = Math.sin(elapsedTime * 5.5) * 0.5 + 0.5;
+  const bob = Math.round(Math.sin(elapsedTime * 4.5) * 1.4);
+
+  for (const pk of pedestals) {
+    const cx = Math.round(pk.x);
+    const cy = Math.round(pk.y);
+    const isShrine = pk.kind === 'shrine';
+    const canAfford = isShrine || teamCoins >= pk.cost;
+
+    if (!pk.purchased) {
+      ctx.save();
+      ctx.globalAlpha = pk.progress > 0 ? 0.55 : 0.22 + pulse * 0.1;
+      ctx.strokeStyle = isShrine ? pk.accent : canAfford ? PALETTE_HEX.gold : PALETTE_HEX.crimson;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy + 2, PEDESTAL_TRIGGER_RADIUS - 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.fillStyle = PALETTE_HEX.ink;
+    ctx.fillRect(cx - 8, cy - 2, 16, 9);
+    ctx.fillStyle = isShrine ? '#3b1e2e' : '#463959';
+    ctx.fillRect(cx - 7, cy - 1, 14, 7);
+    ctx.fillStyle = isShrine ? '#7a2b44' : '#6b5d7a';
+    ctx.fillRect(cx - 7, cy - 1, 14, 2);
+    ctx.fillStyle = isShrine ? pk.accent : PALETTE_HEX.gold;
+    ctx.fillRect(cx - 5, cy + 3, 10, 1);
+
+    if (pk.purchased) {
+      drawMiniText(ctx, isShrine ? 'SEAL' : 'SOLD', cx, cy - 11, '#9ea2b8', true);
+      continue;
+    }
+
+    const iy = cy - 9 + bob;
+    ctx.fillStyle = PALETTE_HEX.ink;
+    ctx.fillRect(cx - 4, iy - 4, 8, 8);
+    ctx.fillStyle = pk.accent;
+    if (pk.kind === 'supply_heart') {
+      ctx.fillRect(cx - 3, iy - 2, 2, 2);
+      ctx.fillRect(cx + 1, iy - 2, 2, 2);
+      ctx.fillRect(cx - 3, iy, 6, 2);
+      ctx.fillRect(cx - 1, iy + 2, 2, 1);
+    } else if (pk.kind === 'reroll') {
+      ctx.fillRect(cx - 2, iy - 3, 4, 1);
+      ctx.fillRect(cx + 2, iy - 2, 1, 4);
+      ctx.fillRect(cx - 2, iy + 2, 4, 1);
+      ctx.fillRect(cx - 3, iy - 2, 1, 4);
+    } else if (pk.kind === 'shrine') {
+      ctx.fillRect(cx - 1, iy - 3, 2, 6);
+      ctx.fillRect(cx - 3, iy - 1, 6, 2);
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(cx - 1, iy - 1, 2, 2);
+    } else if (pk.kind === 'supply_xp') {
+      ctx.fillRect(cx - 2, iy - 2, 4, 4);
+      ctx.fillStyle = PALETTE_HEX.bone;
+      ctx.fillRect(cx - 1, iy - 1, 2, 2);
+    } else {
+      ctx.fillRect(cx - 3, iy - 3, 6, 6);
+      ctx.fillStyle = PALETTE_HEX.bone;
+      ctx.fillRect(cx - 1, iy - 2, 2, 4);
+    }
+
+    if (pk.progress > 0) {
+      ctx.save();
+      ctx.strokeStyle = isShrine ? pk.accent : canAfford ? PALETTE_HEX.gold : PALETTE_HEX.crimson;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(
+        cx,
+        cy + 2,
+        PEDESTAL_TRIGGER_RADIUS - 3,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * pk.progress
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const priceText = isShrine ? 'CURSE' : `${pk.cost}G`;
+    const priceColor = isShrine
+      ? pk.accent
+      : canAfford
+        ? PALETTE_HEX.gold
+        : PALETTE_HEX.crimson;
+    drawMiniText(ctx, priceText, cx, cy + 9, priceColor, true);
+
+    const near = playerPositions.some((pl) => Math.hypot(pl.x - pk.x, pl.y - pk.y) <= 28);
+    if (near) {
+      drawMiniText(ctx, pk.label, cx, cy - 23, isShrine ? pk.accent : PALETTE_HEX.bone, true);
+      if (isShrine || pk.subLabel === '1 HERO') {
+        drawMiniText(ctx, pk.subLabel, cx, cy - 16, PALETTE_HEX.gold, true);
+      }
+    }
+  }
+}
+
+export function drawChamberWipe(
+  ctx: CanvasRenderingContext2D,
+  wipeProgress: number,
+  wipeSide: DoorSide
+): void {
+  const p = Math.max(0, Math.min(1, wipeProgress));
+  const cover = p <= 0.5 ? p * 2 : (1 - p) * 2;
+  ctx.fillStyle = PALETTE_HEX.ink;
+  if (wipeSide === 'north' || wipeSide === 'south') {
+    const h = Math.ceil(GAME_H * cover);
+    const y =
+      (p <= 0.5 && wipeSide === 'north') || (p > 0.5 && wipeSide === 'south')
+        ? 0
+        : GAME_H - h;
+    ctx.fillRect(0, y, GAME_W, h);
+  } else {
+    const w = Math.ceil(GAME_W * cover);
+    const x =
+      (p <= 0.5 && wipeSide === 'west') || (p > 0.5 && wipeSide === 'east')
+        ? 0
+        : GAME_W - w;
+    ctx.fillRect(x, 0, w, GAME_H);
+  }
+}
+
+export function drawBurstRings(
+  ctx: CanvasRenderingContext2D,
+  rings: readonly BurstRingDrawData[]
+): void {
+  for (const ring of rings) {
+    const progress = 1 - Math.max(0, ring.timer / ring.duration);
+    const r = 4 + (ring.maxRadius - 4) * progress;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - progress);
+    ctx.strokeStyle = ring.outerColor ?? PALETTE_HEX.gold;
+    ctx.lineWidth = Math.max(1, 3 - progress * 2);
+    ctx.beginPath();
+    ctx.arc(Math.round(ring.x), Math.round(ring.y), r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = ring.innerColor ?? PALETTE_HEX.cyan;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(Math.round(ring.x), Math.round(ring.y), Math.max(1, r - 3), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+export function drawFinisherPrimedGlint(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  elapsedTime: number
+): void {
+  const blink = Math.floor(elapsedTime * 14) % 2 === 0;
+  const cx = Math.round(x);
+  const cy = Math.round(y - 13);
+  ctx.save();
+  ctx.fillStyle = blink ? PALETTE_HEX.gold : PALETTE_HEX.bone;
+  ctx.fillRect(cx - 2, cy, 5, 1);
+  ctx.fillRect(cx, cy - 2, 1, 5);
+  ctx.restore();
+}
+
+export function drawAimLockChevron(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  color: string
+): void {
+  const cx = x;
+  const cy = y + 4;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const px = -sin;
+  const py = cos;
+  const tipX = Math.round(cx + cos * 11);
+  const tipY = Math.round(cy + sin * 7);
+  const w1x = Math.round(cx + cos * 8 + px * 2.5);
+  const w1y = Math.round(cy + sin * 5 + py * 2.5);
+  const w2x = Math.round(cx + cos * 8 - px * 2.5);
+  const w2y = Math.round(cy + sin * 5 - py * 2.5);
+  const mid1x = Math.round((tipX + w1x) * 0.5);
+  const mid1y = Math.round((tipY + w1y) * 0.5);
+  const mid2x = Math.round((tipX + w2x) * 0.5);
+  const mid2y = Math.round((tipY + w2y) * 0.5);
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(13, 8, 20, 0.85)';
+  ctx.fillRect(tipX - 1, tipY, 3, 2);
+  ctx.fillRect(mid1x, mid1y + 1, 1, 1);
+  ctx.fillRect(mid2x, mid2y + 1, 1, 1);
+  ctx.fillRect(w1x, w1y + 1, 1, 1);
+  ctx.fillRect(w2x, w2y + 1, 1, 1);
+
+  ctx.fillStyle = color;
+  ctx.fillRect(tipX, tipY, 1, 1);
+  ctx.fillRect(mid1x, mid1y, 1, 1);
+  ctx.fillRect(mid2x, mid2y, 1, 1);
+  ctx.fillRect(w1x, w1y, 1, 1);
+  ctx.fillRect(w2x, w2y, 1, 1);
+  ctx.restore();
+}
+
+export function drawShieldPlate(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  shieldAngle: number
+): void {
+  const startA = shieldAngle - 0.85;
+  const endA = shieldAngle + 0.85;
+  ctx.save();
+  ctx.strokeStyle = PALETTE_HEX.ink;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(Math.round(x), Math.round(y - 2), 8, startA, endA);
+  ctx.stroke();
+  ctx.strokeStyle = PALETTE_HEX.steel;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(Math.round(x), Math.round(y - 2), 8, startA, endA);
+  ctx.stroke();
+  ctx.fillStyle = PALETTE_HEX.gold;
+  ctx.fillRect(
+    Math.round(x + Math.cos(shieldAngle) * 8 - 1),
+    Math.round(y - 2 + Math.sin(shieldAngle) * 8 - 1),
+    2,
+    2
+  );
+  ctx.restore();
+}
+
+export function drawVolatileFuse(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  fuseTimer: number,
+  elapsedTime: number
+): void {
+  const ratio = Math.max(0, Math.min(1, fuseTimer / VOLATILE_FUSE_SECONDS));
+  const pulse = 0.45 + 0.45 * Math.sin(elapsedTime * (16 + ratio * 22));
+  ctx.save();
+  ctx.strokeStyle = ratio > 0.65 ? PALETTE_HEX.crimson : PALETTE_HEX.ember;
+  ctx.globalAlpha = pulse;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(Math.round(x), Math.round(y), VOLATILE_BLAST_RADIUS, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = PALETTE_HEX.ember;
+  ctx.globalAlpha = 0.14 + ratio * 0.18;
+  ctx.beginPath();
+  ctx.arc(Math.round(x), Math.round(y), Math.round(VOLATILE_BLAST_RADIUS * ratio), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawSlashArc(ctx: CanvasRenderingContext2D, sl: SlashArcDrawData): void {
+  const progress = 1 - sl.timer / sl.duration;
+  const sweep = sl.sweep ?? (sl.finisher ? Math.PI * 1.12 : Math.PI * 0.88);
+  const isMini = sweep < Math.PI * 0.7;
+  const startA = sl.angle - sweep * 0.5;
+  const endA = sl.angle + sweep * 0.5;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, 1 - progress * (sl.finisher ? 0.78 : 0.9));
+  ctx.strokeStyle = sl.finisher
+    ? PALETTE_HEX.ember
+    : sl.color === PALETTE_HEX.bone
+      ? isMini
+        ? PALETTE_HEX.cyan
+        : PALETTE_HEX.ember
+      : sl.color;
+  ctx.lineWidth = sl.finisher
+    ? Math.max(3, 8.5 - progress * 5)
+    : isMini
+      ? Math.max(1.5, 4 - progress * 2.5)
+      : Math.max(2, 6 - progress * 4);
+  ctx.beginPath();
+  ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 2, startA, endA);
+  ctx.stroke();
+
+  ctx.strokeStyle = sl.finisher ? PALETTE_HEX.gold : sl.color;
+  ctx.lineWidth = sl.finisher
+    ? Math.max(1.5, 5 - progress * 3.2)
+    : isMini
+      ? Math.max(1, 2.5 - progress * 1.8)
+      : Math.max(1, 4 - progress * 3);
+  ctx.beginPath();
+  ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 1, startA + 0.05, endA - 0.05);
+  ctx.stroke();
+
+  if (sl.finisher) {
+    ctx.strokeStyle = PALETTE_HEX.bone;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius, startA + 0.12, endA - 0.12);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+export function drawLavaPools(
+  ctx: CanvasRenderingContext2D,
+  pools: readonly LavaPoolDef[],
+  lavaWarnSprites: readonly HTMLCanvasElement[],
+  lavaSprites: readonly HTMLCanvasElement[],
+  elapsedTime: number
+): void {
+  for (const pool of pools) {
+    if (pool.phase === 'telegraph') {
+      const blinkRate = pool.timer < 0.45 ? 18 : 8;
+      const frame = Math.floor(elapsedTime * blinkRate + pool.phaseOffset) % 2;
+      ctx.drawImage(lavaWarnSprites[frame], pool.x, pool.y);
+      if (frame === 1) {
+        ctx.fillStyle = 'rgba(232, 106, 36, 0.14)';
+        ctx.fillRect(pool.x + 1, pool.y + 1, 14, 14);
+      }
+    } else {
+      ctx.fillStyle = 'rgba(232, 106, 36, 0.11)';
+      ctx.fillRect(pool.x - 1, pool.y + 2, 18, 12);
+      ctx.fillRect(pool.x + 2, pool.y - 1, 12, 18);
+      ctx.fillStyle = 'rgba(247, 207, 79, 0.08)';
+      ctx.fillRect(pool.x, pool.y + 1, 16, 14);
+      const frame = Math.floor(elapsedTime * 5 + pool.phaseOffset) % 3;
+      ctx.drawImage(lavaSprites[frame], pool.x, pool.y);
+    }
+  }
+}

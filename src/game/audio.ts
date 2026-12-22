@@ -6,13 +6,16 @@
 export type MusicTrack =
   | 'menu'
   | 'gameover'
+  | 'victory'
   | 'char_knight'
   | 'char_rogue'
   | 'char_mage'
   | 'char_archer'
   | 'boss_crypt_knight'
   | 'boss_magma_golem'
-  | 'boss_bone_lich';
+  | 'boss_bone_lich'
+  | 'boss_frost_warden'
+  | 'boss_briar_sovereign';
 
 type DrumStyle =
   | 'ambient'
@@ -23,7 +26,10 @@ type DrumStyle =
   | 'jig'
   | 'march'
   | 'stomp'
-  | 'toccata';
+  | 'toccata'
+  | 'glacial'
+  | 'ritual'
+  | 'fanfare';
 
 interface TrackDef {
   stepMs: number;
@@ -396,6 +402,123 @@ const TRACKS: Record<MusicTrack, TrackDef> = {
       [207.65, 261.63, 311.13, 415.3], // G#
     ],
   },
+
+  // Frost Warden: Glacial Citadel (F# minor crystalline arps, 162ms/step): F#m -> D -> Bm -> C#7
+  boss_frost_warden: {
+    stepMs: 162,
+    drumStyle: 'glacial',
+    bassVol: 0.11,
+    bassSawVol: 0.032,
+    leadVol: 0.052,
+    leadType: 'triangle',
+    arpVol: 0.032,
+    arpType: 'sine',
+    arpEveryStep: true,
+    bass: [
+      92.5, 0, 92.5, 0, 110.0, 0, 92.5, 0,
+      92.5, 0, 138.59, 0, 123.47, 0, 110.0, 0,
+      73.42, 0, 73.42, 0, 92.5, 0, 73.42, 0,
+      73.42, 0, 110.0, 0, 98.0, 0, 92.5, 0,
+      61.74, 0, 61.74, 0, 73.42, 0, 92.5, 0,
+      61.74, 0, 92.5, 0, 82.41, 0, 73.42, 0,
+      69.3, 0, 69.3, 0, 92.5, 0, 103.83, 0,
+      69.3, 0, 103.83, 0, 138.59, 0, 103.83, 0,
+    ],
+    lead: [
+      739.99, 0, 659.25, 0, 554.37, 0, 739.99, 880.0,
+      987.77, 0, 880.0, 0, 739.99, 0, 554.37, 0,
+      587.33, 0, 739.99, 0, 880.0, 0, 739.99, 659.25,
+      587.33, 0, 440.0, 0, 587.33, 0, 0, 0,
+      493.88, 0, 587.33, 0, 739.99, 0, 880.0, 0,
+      987.77, 0, 739.99, 0, 587.33, 0, 493.88, 0,
+      554.37, 0, 659.25, 0, 830.61, 0, 1108.73, 0,
+      987.77, 0, 830.61, 0, 659.25, 0, 554.37, 0,
+    ],
+    arpChords: [
+      [369.99, 440.0, 554.37, 739.99], // F#m
+      [293.66, 369.99, 440.0, 587.33], // D
+      [246.94, 293.66, 369.99, 493.88], // Bm
+      [277.18, 349.23, 415.3, 493.88], // C#7
+    ],
+  },
+
+  // Briar Sovereign: Thorncrown Ritual (G Dorian pulsing groove, 174ms/step): Gm -> C -> F -> Dm
+  boss_briar_sovereign: {
+    stepMs: 174,
+    drumStyle: 'ritual',
+    bassVol: 0.125,
+    bassSawVol: 0.04,
+    leadVol: 0.044,
+    leadType: 'sawtooth',
+    arpVol: 0.026,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      98.0, 0, 0, 98.0, 116.54, 0, 98.0, 0,
+      98.0, 0, 146.83, 0, 130.81, 0, 116.54, 0,
+      65.41, 0, 0, 65.41, 82.41, 0, 98.0, 0,
+      65.41, 0, 130.81, 0, 98.0, 0, 82.41, 0,
+      87.31, 0, 0, 87.31, 110.0, 0, 87.31, 0,
+      87.31, 0, 130.81, 0, 110.0, 0, 98.0, 0,
+      73.42, 0, 0, 73.42, 87.31, 0, 110.0, 0,
+      73.42, 0, 110.0, 0, 98.0, 0, 87.31, 0,
+    ],
+    lead: [
+      392.0, 0, 466.16, 0, 523.25, 0, 466.16, 392.0,
+      349.23, 0, 392.0, 0, 587.33, 0, 0, 0,
+      523.25, 0, 659.25, 0, 587.33, 0, 523.25, 440.0,
+      392.0, 0, 329.63, 0, 392.0, 0, 0, 0,
+      349.23, 0, 440.0, 0, 523.25, 0, 698.46, 0,
+      659.25, 0, 523.25, 0, 440.0, 0, 392.0, 0,
+      440.0, 0, 523.25, 0, 587.33, 0, 440.0, 0,
+      392.0, 0, 349.23, 0, 293.66, 0, 349.23, 0,
+    ],
+    arpChords: [
+      [196.0, 233.08, 293.66, 392.0], // Gm
+      [130.81, 164.81, 196.0, 261.63], // C
+      [174.61, 220.0, 261.63, 349.23], // F
+      [146.83, 174.61, 220.0, 293.66], // Dm
+    ],
+  },
+
+  // Victory: Dawn Over the Crypt (D major fanfare, 198ms/step): D -> G -> A -> D
+  victory: {
+    stepMs: 198,
+    drumStyle: 'fanfare',
+    bassVol: 0.115,
+    bassSawVol: 0.028,
+    leadVol: 0.056,
+    leadType: 'square',
+    arpVol: 0.028,
+    arpType: 'triangle',
+    arpEveryStep: false,
+    bass: [
+      146.83, 0, 0, 0, 146.83, 0, 185.0, 0,
+      220.0, 0, 0, 0, 185.0, 0, 146.83, 0,
+      98.0, 0, 0, 0, 98.0, 0, 123.47, 0,
+      146.83, 0, 0, 0, 123.47, 0, 98.0, 0,
+      110.0, 0, 0, 0, 110.0, 0, 138.59, 0,
+      164.81, 0, 0, 0, 138.59, 0, 110.0, 0,
+      146.83, 0, 185.0, 0, 220.0, 0, 146.83, 0,
+      146.83, 0, 0, 0, 146.83, 0, 0, 0,
+    ],
+    lead: [
+      587.33, 0, 587.33, 659.25, 739.99, 0, 880.0, 0,
+      1174.66, 0, 0, 0, 880.0, 0, 739.99, 0,
+      783.99, 0, 739.99, 659.25, 587.33, 0, 493.88, 0,
+      587.33, 0, 783.99, 0, 987.77, 0, 0, 0,
+      880.0, 0, 739.99, 0, 659.25, 0, 880.0, 0,
+      987.77, 0, 880.0, 0, 659.25, 0, 0, 0,
+      739.99, 0, 880.0, 0, 1174.66, 0, 987.77, 0,
+      880.0, 0, 0, 0, 1174.66, 0, 0, 0,
+    ],
+    arpChords: [
+      [293.66, 369.99, 440.0, 587.33], // D
+      [196.0, 246.94, 293.66, 392.0], // G
+      [220.0, 277.18, 329.63, 440.0], // A
+      [293.66, 369.99, 440.0, 587.33], // D
+    ],
+  },
 };
 
 export class RetroAudio {
@@ -760,6 +883,44 @@ export class RetroAudio {
         this.playMusicNoise(0.09, 0.052, 1300);
       } else if (stepInBar % 4 === 2) {
         this.playMusicNoise(0.04, 0.022, 3200);
+      }
+      return;
+    }
+
+    if (style === 'glacial') {
+      // Crystalline ice chimes + sparse crisp snare pulse
+      if (stepInBar === 0 || stepInBar === 8) {
+        this.playMusicTone(124, 'triangle', 0.13, 0.105, 42);
+      } else if (stepInBar === 4 || stepInBar === 12) {
+        this.playMusicNoise(0.05, 0.036, 3400);
+      } else if (stepInBar % 4 === 2) {
+        this.playMusicTone(1396.91, 'sine', 0.04, 0.015, 1174.66);
+      }
+      return;
+    }
+
+    if (style === 'ritual') {
+      // Hypnotic forest tom groove with shaker ticks
+      if (stepInBar === 0 || stepInBar === 6 || stepInBar === 10) {
+        this.playMusicTone(112, 'triangle', 0.13, 0.125, 36);
+      } else if (stepInBar === 3 || stepInBar === 14) {
+        this.playMusicTone(148, 'triangle', 0.09, 0.08, 62);
+      } else if (stepInBar === 4 || stepInBar === 12) {
+        this.playMusicNoise(0.06, 0.034, 1300);
+      } else if (stepInBar % 2 === 1) {
+        this.playMusicNoise(0.02, 0.016, 2800);
+      }
+      return;
+    }
+
+    if (style === 'fanfare') {
+      // Triumphant snare march & warm timpani cadence
+      if (stepInBar === 0 || stepInBar === 8) {
+        this.playMusicTone(138, 'triangle', 0.16, 0.12, 48);
+      } else if (stepInBar === 4 || stepInBar === 12 || (bar === 3 && stepInBar === 10)) {
+        this.playMusicNoise(0.055, 0.038, 2200);
+      } else if (bar === 3 && stepInBar >= 13) {
+        this.playMusicNoise(0.03, 0.028, 2600);
       }
       return;
     }

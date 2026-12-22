@@ -1,0 +1,572 @@
+import {
+  BiomeId,
+  BossKind,
+  BOSS_KINDS,
+  ClassId,
+  CURSE_DEFS,
+  CURSE_ORDER,
+  CurseId,
+  DoorSide,
+  EnemyKind,
+  LocalScoreEntry,
+  MAX_HIGH_SCORES,
+  RoomShapeId,
+  RunModifierId,
+  RUN_MODIFIER_DEFS,
+  RUN_MODIFIER_ORDER,
+  TILE,
+  sanitizeClassId,
+  sanitizeInitials,
+  sanitizeRunModifier,
+  UPGRADE_POOL,
+  UpgradeId,
+} from './rules';
+
+// ============================================================
+// DETERMINISTIC SEEDED RNG & DAILY RUN
+// ============================================================
+
+export function hashStringToSeed(input: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h === 0 ? 0x6d2b79f5 : h;
+}
+
+export function createSeededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function getUtcDateKey(date: Date = new Date()): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export interface DailyRunConfig {
+  dateKey: string;
+  seed: number;
+  modifier: RunModifierId;
+  featuredClass: ClassId;
+  label: string;
+}
+
+const DAILY_MODIFIER_POOL: readonly RunModifierId[] = [
+  'standard',
+  'boss_rush',
+  'fast_waves',
+  'glass_cannon',
+  'hyper_gold',
+  'no_hearts',
+];
+
+const DAILY_CLASS_POOL: readonly ClassId[] = ['knight', 'rogue', 'archer', 'mage'];
+
+export function getDailyRunConfig(date: Date = new Date()): DailyRunConfig {
+  const dateKey = getUtcDateKey(date);
+  const seed = hashStringToSeed(`ember-crypt-daily:${dateKey}`);
+  const rng = createSeededRng(seed);
+  const modifier = DAILY_MODIFIER_POOL[Math.floor(rng() * DAILY_MODIFIER_POOL.length)];
+  const featuredClass = DAILY_CLASS_POOL[Math.floor(rng() * DAILY_CLASS_POOL.length)];
+  return {
+    dateKey,
+    seed,
+    modifier,
+    featuredClass,
+    label: `${dateKey} · ${RUN_MODIFIER_DEFS[modifier].shortLabel}`,
+  };
+}
+
+// ============================================================
+// VICTORY MILESTONE
+// ============================================================
+
+export const STANDARD_VICTORY_WAVE = 20;
+export const BOSS_RUSH_VICTORY_WAVE = 5;
+
+export function getVictoryWaveForModifier(modifier: RunModifierId): number {
+  return modifier === 'boss_rush' ? BOSS_RUSH_VICTORY_WAVE : STANDARD_VICTORY_WAVE;
+}
+
+export function isVictoryMilestoneWave(wave: number, modifier: RunModifierId): boolean {
+  return wave >= getVictoryWaveForModifier(modifier);
+}
+
+// ============================================================
+// UPGRADE SYNERGIES
+// ============================================================
+
+export interface UpgradeSynergyInfo {
+  id: string;
+  name: string;
+  desc: string;
+  accent: string;
+  active: boolean;
+  requiresLabel: string;
+}
+
+export function getUpgradeSynergies(
+  upgrades: Partial<Record<UpgradeId, number>>,
+  curses: readonly CurseId[] = []
+): UpgradeSynergyInfo[] {
+  const has = (id: UpgradeId) => (upgrades[id] ?? 0) > 0;
+  const hasBurn = has('searing_brand') || has('flame_trail') || curses.includes('ember_tithe');
+  const hasFrost = has('frostbite') || has('frost_nova');
+  const hasLightning = has('chain_lightning');
+  const hasTwin = has('twin_slash');
+  const hasRicochet = has('ricochet');
+  const hasCrit = has('wrath');
+  const hasVamp = has('vampiric_blade');
+  const hasEcho = has('echo_dash');
+
+  return [
+    {
+      id: 'shatter',
+      name: 'SHATTER',
+      desc: 'Chain Lightning on chilled foes triggers bonus ice shatter burst.',
+      accent: '#9cecff',
+      active: hasFrost && hasLightning,
+      requiresLabel: 'Frostbite + Chain Lightning',
+    },
+    {
+      id: 'thermal_shock',
+      name: 'THERMAL SHOCK',
+      desc: 'Mixing burn & frost detonates shockwaves on enemies.',
+      accent: '#f7cf4f',
+      active: hasBurn && hasFrost,
+      requiresLabel: 'Burn + Frostbite',
+    },
+    {
+      id: 'wildfire',
+      name: 'WILDFIRE',
+      desc: 'Burning foes hit by dash flames ignite neighboring targets.',
+      accent: '#e86a24',
+      active: has('flame_trail') && (has('searing_brand') || hasEcho),
+      requiresLabel: 'Flame Trail + Searing/Echo',
+    },
+    {
+      id: 'storm_volley',
+      name: 'STORM VOLLEY',
+      desc: 'Extra strikes trigger extra bounces and chain lightning procs.',
+      accent: '#38b6d6',
+      active: hasTwin && (hasRicochet || hasLightning),
+      requiresLabel: 'Twin Slash + Ricochet/Lightning',
+    },
+    {
+      id: 'blood_wrath',
+      name: 'CRIMSON REAPER',
+      desc: 'Heavy crits & vampiric drains sustain deep endless waves.',
+      accent: '#c92a3e',
+      active: hasCrit && hasVamp,
+      requiresLabel: 'Wrath + Vampiric Blade',
+    },
+  ];
+}
+
+// ============================================================
+// FEATS / ACHIEVEMENTS & CODEX DEFINITIONS
+// ============================================================
+
+export type FeatId =
+  | 'first_blood'
+  | 'slayer_100'
+  | 'unscathed_wave'
+  | 'boss_slayer'
+  | 'all_bosses'
+  | 'crypt_victor'
+  | 'combo_legend'
+  | 'cursed_pact'
+  | 'merchant_patron'
+  | 'overgeared'
+  | 'daily_runner'
+  | 'synergy_master';
+
+export interface FeatDef {
+  id: FeatId;
+  name: string;
+  desc: string;
+  accent: string;
+}
+
+export const FEAT_DEFS: readonly FeatDef[] = [
+  { id: 'first_blood', name: 'FIRST BLOOD', desc: 'Defeat your first crypt foe.', accent: '#e86a24' },
+  { id: 'slayer_100', name: 'CENTURION', desc: 'Defeat 100 foes across all runs.', accent: '#f7cf4f' },
+  { id: 'unscathed_wave', name: 'UNSCATHED', desc: 'Clear any wave without taking damage.', accent: '#6de058' },
+  { id: 'boss_slayer', name: 'WARDEN BANE', desc: 'Defeat any crypt boss.', accent: '#c92a3e' },
+  { id: 'all_bosses', name: 'PANTHEON', desc: 'Defeat all 5 unique bosses.', accent: '#f7cf4f' },
+  { id: 'crypt_victor', name: 'EMBER VICTOR', desc: 'Reach the Victory milestone.', accent: '#f7cf4f' },
+  { id: 'combo_legend', name: 'UNSTOPPABLE', desc: 'Reach a 25+ hit combo.', accent: '#ff7b3b' },
+  { id: 'cursed_pact', name: 'DARK PACT', desc: 'Accept a shrine curse.', accent: '#8d48c4' },
+  { id: 'merchant_patron', name: 'PATRON', desc: 'Buy from the Ember Merchant.', accent: '#f7cf4f' },
+  { id: 'overgeared', name: 'ARSENAL', desc: 'Hold 6 or more upgrade levels.', accent: '#38b6d6' },
+  { id: 'daily_runner', name: 'DAILY DELVER', desc: 'Finish a Daily Seed run.', accent: '#38b6d6' },
+  { id: 'synergy_master', name: 'ALCHEMIST', desc: 'Activate an upgrade synergy.', accent: '#9cecff' },
+];
+
+export interface CodexEnemyDef {
+  kind: Exclude<EnemyKind, 'boss'>;
+  name: string;
+  trait: string;
+  accent: string;
+}
+
+export const CODEX_ENEMIES: readonly CodexEnemyDef[] = [
+  { kind: 'slime', name: 'CRYPT SLIME', trait: 'Splits into mini slimes in Wave 2+.', accent: '#6de058' },
+  { kind: 'miniSlime', name: 'SLIMELET', trait: 'Fast fragment born from larger slimes.', accent: '#6de058' },
+  { kind: 'skeleton', name: 'BONE ARCHER', trait: 'Keeps distance and fires aimed bone bolts.', accent: '#f4eedc' },
+  { kind: 'bat', name: 'GLOOM BAT', trait: 'Flies over chasms and swoops in tight packs.', accent: '#8d48c4' },
+  { kind: 'shieldbearer', name: 'SHIELDBEARER', trait: 'Blocks frontal hits; flank or blast behind.', accent: '#9ea2b8' },
+  { kind: 'volatile', name: 'VOLATILE IMP', trait: 'Fuses near you and explodes, hurting foes too.', accent: '#e86a24' },
+];
+
+export interface CodexBossDef {
+  kind: BossKind;
+  name: string;
+  biome: BiomeId;
+  trait: string;
+  accent: string;
+}
+
+export const CODEX_BOSSES: readonly CodexBossDef[] = [
+  { kind: 'crypt_knight', name: 'CRYPT KNIGHT', biome: 'crypt', trait: 'Heavy charge lanes & radial slam shockwaves.', accent: '#c92a3e' },
+  { kind: 'magma_golem', name: 'MAGMA GOLEM', biome: 'magma', trait: 'Erupts molten pools and fires ember arcs.', accent: '#e86a24' },
+  { kind: 'bone_lich', name: 'BONE LICH', biome: 'crypt', trait: 'Summons skeletons and launches soul volleys.', accent: '#8d48c4' },
+  { kind: 'frost_warden', name: 'FROST WARDEN', biome: 'frost', trait: 'Freezing ring slams & sweeping glacial lanes.', accent: '#38b6d6' },
+  { kind: 'briar_sovereign', name: 'BRIAR SOVEREIGN', biome: 'moss', trait: 'Summon circles & 3-ray briar volleys.', accent: '#6de058' },
+];
+
+// ============================================================
+// PROGRESSION PERSISTENCE
+// ============================================================
+
+const PROGRESSION_STORAGE_KEY = 'ember_crypt_progression_v1';
+
+export interface ProgressionData {
+  discoveredEnemies: Exclude<EnemyKind, 'boss'>[];
+  discoveredBosses: BossKind[];
+  defeatedBosses: BossKind[];
+  discoveredUpgrades: UpgradeId[];
+  discoveredCurses: CurseId[];
+  unlockedFeats: FeatId[];
+  totalKills: number;
+  totalRuns: number;
+  victories: number;
+  bestCombo: number;
+  merchantBuys: number;
+  dailyBestScore: Record<string, number>;
+  dailyHighScores: LocalScoreEntry[];
+}
+
+export function createEmptyProgression(): ProgressionData {
+  return {
+    discoveredEnemies: [],
+    discoveredBosses: [],
+    defeatedBosses: [],
+    discoveredUpgrades: [],
+    discoveredCurses: [],
+    unlockedFeats: [],
+    totalKills: 0,
+    totalRuns: 0,
+    victories: 0,
+    bestCombo: 0,
+    merchantBuys: 0,
+    dailyBestScore: {},
+    dailyHighScores: [],
+  };
+}
+
+const VALID_ENEMY_SET = new Set<string>(CODEX_ENEMIES.map((e) => e.kind));
+const VALID_BOSS_SET = new Set<string>(BOSS_KINDS);
+const VALID_UPGRADE_SET = new Set<string>(UPGRADE_POOL.map((u) => u.id));
+const VALID_CURSE_SET = new Set<string>(CURSE_ORDER);
+const VALID_FEAT_SET = new Set<string>(FEAT_DEFS.map((f) => f.id));
+
+function uniqueStrings<T extends string>(raw: unknown, allowed: Set<string>): T[] {
+  if (!Array.isArray(raw)) return [];
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === 'string' && allowed.has(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item as T);
+    }
+  }
+  return out;
+}
+
+export function loadProgression(): ProgressionData {
+  const empty = createEmptyProgression();
+  try {
+    if (typeof localStorage === 'undefined') return empty;
+    const raw = localStorage.getItem(PROGRESSION_STORAGE_KEY);
+    if (!raw) return empty;
+    const p = JSON.parse(raw) as Partial<ProgressionData>;
+    const dailyBest: Record<string, number> = {};
+    if (p.dailyBestScore && typeof p.dailyBestScore === 'object') {
+      for (const [k, v] of Object.entries(p.dailyBestScore)) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          dailyBest[k] = Math.floor(v);
+        }
+      }
+    }
+    const dailyScores: LocalScoreEntry[] = [];
+    if (Array.isArray(p.dailyHighScores)) {
+      for (const item of p.dailyHighScores) {
+        if (!item || typeof item !== 'object') continue;
+        const score = Number.isFinite(item.score) ? Math.max(0, Math.floor(item.score)) : 0;
+        if (score <= 0) continue;
+        dailyScores.push({
+          id: typeof item.id === 'string' ? item.id.slice(0, 64) : `daily_${dailyScores.length}`,
+          initials: sanitizeInitials(item.initials) || 'HERO',
+          score,
+          wave: Number.isFinite(item.wave) ? Math.max(1, Math.floor(item.wave)) : 1,
+          kills: Number.isFinite(item.kills) ? Math.max(0, Math.floor(item.kills)) : 0,
+          gold: Number.isFinite(item.gold) ? Math.max(0, Math.floor(item.gold)) : 0,
+          classId: sanitizeClassId(item.classId),
+          mode: item.mode === 'coop' ? 'coop' : 'solo',
+          modifier: sanitizeRunModifier(item.modifier),
+          createdAt: Number.isFinite(item.createdAt) ? item.createdAt : 0,
+        });
+      }
+    }
+    dailyScores.sort((a, b) => b.score - a.score || b.wave - a.wave || b.createdAt - a.createdAt);
+    return {
+      discoveredEnemies: uniqueStrings<Exclude<EnemyKind, 'boss'>>(p.discoveredEnemies, VALID_ENEMY_SET),
+      discoveredBosses: uniqueStrings<BossKind>(p.discoveredBosses, VALID_BOSS_SET),
+      defeatedBosses: uniqueStrings<BossKind>(p.defeatedBosses, VALID_BOSS_SET),
+      discoveredUpgrades: uniqueStrings<UpgradeId>(p.discoveredUpgrades, VALID_UPGRADE_SET),
+      discoveredCurses: uniqueStrings<CurseId>(p.discoveredCurses, VALID_CURSE_SET),
+      unlockedFeats: uniqueStrings<FeatId>(p.unlockedFeats, VALID_FEAT_SET),
+      totalKills: Number.isFinite(p.totalKills) ? Math.max(0, Math.floor(p.totalKills!)) : 0,
+      totalRuns: Number.isFinite(p.totalRuns) ? Math.max(0, Math.floor(p.totalRuns!)) : 0,
+      victories: Number.isFinite(p.victories) ? Math.max(0, Math.floor(p.victories!)) : 0,
+      bestCombo: Number.isFinite(p.bestCombo) ? Math.max(0, Math.floor(p.bestCombo!)) : 0,
+      merchantBuys: Number.isFinite(p.merchantBuys) ? Math.max(0, Math.floor(p.merchantBuys!)) : 0,
+      dailyBestScore: dailyBest,
+      dailyHighScores: dailyScores.slice(0, MAX_HIGH_SCORES),
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveProgression(data: ProgressionData): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(PROGRESSION_STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function unlockFeat(data: ProgressionData, id: FeatId): boolean {
+  if (data.unlockedFeats.includes(id)) return false;
+  data.unlockedFeats.push(id);
+  return true;
+}
+
+export function recordProgressionEnemySeen(
+  data: ProgressionData,
+  kind: EnemyKind,
+  bossKind?: BossKind
+): boolean {
+  if (kind === 'boss') {
+    if (bossKind && VALID_BOSS_SET.has(bossKind) && !data.discoveredBosses.includes(bossKind)) {
+      data.discoveredBosses.push(bossKind);
+      return true;
+    }
+    return false;
+  }
+  if (!data.discoveredEnemies.includes(kind)) {
+    data.discoveredEnemies.push(kind);
+    return true;
+  }
+  return false;
+}
+
+export function recordProgressionBossDefeated(data: ProgressionData, bossKind?: BossKind): FeatId[] {
+  const newlyUnlocked: FeatId[] = [];
+  if (bossKind && !data.discoveredBosses.includes(bossKind)) {
+    data.discoveredBosses.push(bossKind);
+  }
+  if (bossKind && !data.defeatedBosses.includes(bossKind)) {
+    data.defeatedBosses.push(bossKind);
+  }
+  if (unlockFeat(data, 'boss_slayer')) newlyUnlocked.push('boss_slayer');
+  if (BOSS_KINDS.every((b) => data.defeatedBosses.includes(b)) && unlockFeat(data, 'all_bosses')) {
+    newlyUnlocked.push('all_bosses');
+  }
+  return newlyUnlocked;
+}
+
+export function insertDailyHighScore(
+  data: ProgressionData,
+  entry: LocalScoreEntry,
+  dateKey: string,
+  limit = MAX_HIGH_SCORES
+): ProgressionData {
+  const cleanScore = Math.max(0, Math.floor(entry.score));
+  const nextDailyBest = { ...data.dailyBestScore };
+  if (cleanScore > (nextDailyBest[dateKey] ?? 0)) {
+    nextDailyBest[dateKey] = cleanScore;
+  }
+  const existing = data.dailyHighScores.filter((e) => e.id !== entry.id);
+  existing.push({ ...entry, score: cleanScore });
+  existing.sort((a, b) => b.score - a.score || b.wave - a.wave || b.createdAt - a.createdAt);
+  return {
+    ...data,
+    dailyBestScore: nextDailyBest,
+    dailyHighScores: existing.slice(0, Math.max(0, limit)),
+  };
+}
+
+// ============================================================
+// MID-RUN SOLO CHECKPOINT SAVE / RESUME
+// ============================================================
+
+const SAVED_RUN_STORAGE_KEY = 'ember_crypt_saved_run_v1';
+
+export interface SavedSoloRun {
+  version: 1;
+  savedAt: number;
+  classId: ClassId;
+  modifier: RunModifierId;
+  dailyDateKey: string | null;
+  runSeed: number;
+  wave: number;
+  hp: number;
+  maxHp: number;
+  xp: number;
+  xpToNext: number;
+  level: number;
+  coins: number;
+  kills: number;
+  score: number;
+  maxCombo: number;
+  upgrades: Partial<Record<UpgradeId, number>>;
+  curses: CurseId[];
+  biome: BiomeId;
+  roomShape: RoomShapeId;
+  entrySide: DoorSide;
+  victoryShown: boolean;
+  endlessActive: boolean;
+}
+
+const VALID_BIOME_SET = new Set<string>(['crypt', 'magma', 'moss', 'frost']);
+const VALID_SHAPE_SET = new Set<string>([
+  'hall',
+  'cross',
+  'pillars',
+  'bridge',
+  'hourglass',
+  'citadel',
+  'labyrinth',
+  'colosseum',
+]);
+const VALID_SIDE_SET = new Set<string>(['north', 'south', 'east', 'west']);
+
+export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<SavedSoloRun>;
+  if (r.version !== 1) return null;
+  const wave = typeof r.wave === 'number' && Number.isFinite(r.wave) ? Math.max(1, Math.floor(r.wave)) : 1;
+  const maxHp = typeof r.maxHp === 'number' && Number.isFinite(r.maxHp) ? Math.max(2, Math.floor(r.maxHp)) : 8;
+  const hp = typeof r.hp === 'number' && Number.isFinite(r.hp) ? Math.max(1, Math.min(maxHp, Math.floor(r.hp))) : maxHp;
+  const upgrades: Partial<Record<UpgradeId, number>> = {};
+  if (r.upgrades && typeof r.upgrades === 'object') {
+    for (const [k, v] of Object.entries(r.upgrades)) {
+      if (VALID_UPGRADE_SET.has(k) && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        upgrades[k as UpgradeId] = Math.min(20, Math.floor(v));
+      }
+    }
+  }
+  const curses = uniqueStrings<CurseId>(r.curses, VALID_CURSE_SET);
+  const modifier =
+    typeof r.modifier === 'string' && (RUN_MODIFIER_ORDER as readonly string[]).includes(r.modifier)
+      ? (r.modifier as RunModifierId)
+      : 'standard';
+  const biome = typeof r.biome === 'string' && VALID_BIOME_SET.has(r.biome) ? (r.biome as BiomeId) : 'crypt';
+  const roomShape =
+    typeof r.roomShape === 'string' && VALID_SHAPE_SET.has(r.roomShape)
+      ? (r.roomShape as RoomShapeId)
+      : 'hall';
+  const entrySide =
+    typeof r.entrySide === 'string' && VALID_SIDE_SET.has(r.entrySide)
+      ? (r.entrySide as DoorSide)
+      : 'south';
+  const dailyDateKey =
+    typeof r.dailyDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dailyDateKey)
+      ? r.dailyDateKey
+      : null;
+
+  return {
+    version: 1,
+    savedAt: typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : Date.now(),
+    classId: sanitizeClassId(r.classId),
+    modifier,
+    dailyDateKey,
+    runSeed: typeof r.runSeed === 'number' && Number.isFinite(r.runSeed) ? r.runSeed >>> 0 : 0,
+    wave,
+    hp,
+    maxHp,
+    xp: typeof r.xp === 'number' && Number.isFinite(r.xp) ? Math.max(0, Math.floor(r.xp)) : 0,
+    xpToNext:
+      typeof r.xpToNext === 'number' && Number.isFinite(r.xpToNext)
+        ? Math.max(10, Math.floor(r.xpToNext))
+        : 25,
+    level: typeof r.level === 'number' && Number.isFinite(r.level) ? Math.max(1, Math.floor(r.level)) : 1,
+    coins: typeof r.coins === 'number' && Number.isFinite(r.coins) ? Math.max(0, Math.floor(r.coins)) : 0,
+    kills: typeof r.kills === 'number' && Number.isFinite(r.kills) ? Math.max(0, Math.floor(r.kills)) : 0,
+    score: typeof r.score === 'number' && Number.isFinite(r.score) ? Math.max(0, Math.floor(r.score)) : 0,
+    maxCombo:
+      typeof r.maxCombo === 'number' && Number.isFinite(r.maxCombo) ? Math.max(0, Math.floor(r.maxCombo)) : 0,
+    upgrades,
+    curses,
+    biome,
+    roomShape,
+    entrySide,
+    victoryShown: Boolean(r.victoryShown),
+    endlessActive: Boolean(r.endlessActive),
+  };
+}
+
+export function loadSavedSoloRun(): SavedSoloRun | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(SAVED_RUN_STORAGE_KEY);
+    if (!raw) return null;
+    return sanitizeSavedSoloRun(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function saveSoloRun(run: SavedSoloRun): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(SAVED_RUN_STORAGE_KEY, JSON.stringify(run));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearSavedSoloRun(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(SAVED_RUN_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+// Re-export helpers for UI convenience
+export { CURSE_DEFS, CURSE_ORDER, TILE };
