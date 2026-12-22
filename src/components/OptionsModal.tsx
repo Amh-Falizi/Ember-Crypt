@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { HudSnapshot } from '../game/engine';
 import { ScreenShakeMode, TouchControlsMode } from '../game/rules';
 
-type OptionsTab = 'audio' | 'display' | 'controls' | 'data';
+export type OptionsTab = 'audio' | 'display' | 'controls' | 'data';
 
 interface OptionsModalProps {
   hud: HudSnapshot;
+  activeTab?: OptionsTab;
+  onTabChange?: (tab: OptionsTab) => void;
   onToggleSfx: () => void;
   onToggleMusic: () => void;
   onChangeSfxVolume: (vol: number, preview?: boolean) => void;
@@ -105,6 +107,8 @@ function SegmentedRow<T extends string>({
 
 export const OptionsModal: React.FC<OptionsModalProps> = ({
   hud,
+  activeTab,
+  onTabChange,
   onToggleSfx,
   onToggleMusic,
   onChangeSfxVolume,
@@ -120,7 +124,12 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
   onClearHighScores,
   onClose,
 }) => {
-  const [tab, setTab] = useState<OptionsTab>('audio');
+  const [internalTab, setInternalTab] = useState<OptionsTab>('audio');
+  const tab = activeTab ?? internalTab;
+  const setTab = (next: OptionsTab) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
   const [confirmClear, setConfirmClear] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -359,11 +368,11 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                 <span className="text-[#9ea2b8]">MOVE</span>
                 <span className="text-[#f4eedc] text-right">WASD / ARROWS</span>
                 <span className="text-[#9ea2b8]">ATTACK</span>
-                <span className="text-[#f4eedc] text-right">SPACE / Z</span>
+                <span className="text-[#f4eedc] text-right">SPACE / Z / J</span>
                 <span className="text-[#9ea2b8]">DASH</span>
-                <span className="text-[#f4eedc] text-right">SHIFT / X</span>
-                <span className="text-[#9ea2b8]">AIM LOCK</span>
-                <span className="text-[#f4eedc] text-right">C / L</span>
+                <span className="text-[#f4eedc] text-right">SHIFT / X / K</span>
+                <span className="text-[#9ea2b8]">AIM</span>
+                <span className="text-[#f4eedc] text-right">C / L (HOLD)</span>
                 <span className="text-[#9ea2b8]">PAUSE</span>
                 <span className="text-[#f4eedc] text-right">ESC / P</span>
                 <span className="text-[#9ea2b8]">AUDIO</span>

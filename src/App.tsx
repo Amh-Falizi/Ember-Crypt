@@ -15,7 +15,7 @@ import {
   PixelPauseIcon,
   PixelPowerUpIcon,
 } from './components/PixelIcons';
-import { OptionsModal } from './components/OptionsModal';
+import { OptionsModal, OptionsTab } from './components/OptionsModal';
 import { TouchControls } from './components/TouchControls';
 import { ControlsRemapModal, LocalUpgradeModal } from './components/LocalCoopPanel';
 import { EmberCryptEngine, HudSnapshot } from './game/engine';
@@ -115,6 +115,7 @@ export default function App() {
   const [showCoopLobby, setShowCoopLobby] = useState(false);
   const [showScoresModal, setShowScoresModal] = useState(false);
   const [showOptionsModal, setShowOptionsModal] = useState(false);
+  const [optionsTab, setOptionsTab] = useState<OptionsTab>('audio');
   const [showControlsModal, setShowControlsModal] = useState(false);
   const [localRoster, setLocalRoster] = useState<LocalRosterSlot[]>(() => loadLocalRoster());
   const [localControls, setLocalControls] = useState<LocalControlSettings>(() =>
@@ -734,7 +735,7 @@ export default function App() {
             />
           )}
 
-          {hud.mode === 'paused' && (
+          {hud.mode === 'paused' && !showOptionsModal && !showControlsModal && (
             <PauseModal
               muted={hud.muted}
               musicMuted={hud.musicMuted}
@@ -864,6 +865,8 @@ export default function App() {
       {showOptionsModal && !showControlsModal && (
         <OptionsModal
           hud={hud}
+          activeTab={optionsTab}
+          onTabChange={setOptionsTab}
           onToggleSfx={() => engineRef.current?.toggleMute()}
           onToggleMusic={() => engineRef.current?.toggleMusicMute()}
           onChangeSfxVolume={(vol, preview) => engineRef.current?.setSfxVolume(vol, preview)}
@@ -882,6 +885,7 @@ export default function App() {
           onClose={() => {
             engineRef.current?.playMenuClick();
             setShowOptionsModal(false);
+            setOptionsTab('audio');
           }}
         />
       )}

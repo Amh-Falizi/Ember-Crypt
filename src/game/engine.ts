@@ -3358,7 +3358,7 @@ export class EmberCryptEngine {
   }
 
   private spawnFloatText(text: string, x: number, y: number, color: string): void {
-    if (!this.damageNumbers && /^\d+!?$/.test(text.trim())) {
+    if (!this.damageNumbers && /^-?\d+!?$/.test(text.trim())) {
       return;
     }
     for (let i = 0; i < this.floatTexts.length; i++) {
@@ -6210,6 +6210,43 @@ export class EmberCryptEngine {
           ctx.beginPath();
           ctx.arc(Math.round(e.x), Math.round(e.y + 2), 18 + Math.sin(this.elapsedTime * 22) * 3, 0, Math.PI * 2);
           ctx.stroke();
+        } else if (bk === 'frost_warden') {
+          ctx.strokeStyle =
+            Math.floor(this.elapsedTime * 18) % 2 === 0
+              ? 'rgba(56, 182, 214, 0.88)'
+              : 'rgba(244, 238, 220, 0.82)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          if (e.bossAction === 'slam') {
+            ctx.arc(Math.round(e.x), Math.round(e.y + 4), 20 + Math.max(0, 0.72 - e.stateTimer) * 44, 0, Math.PI * 2);
+          } else {
+            ctx.arc(Math.round(e.x), Math.round(e.y + 2), 18 + Math.sin(this.elapsedTime * 22) * 3, 0, Math.PI * 2);
+          }
+          ctx.stroke();
+        } else if (bk === 'briar_sovereign') {
+          if (e.bossAction === 'summon') {
+            ctx.strokeStyle =
+              Math.floor(this.elapsedTime * 18) % 2 === 0
+                ? 'rgba(94, 199, 94, 0.85)'
+                : 'rgba(247, 207, 79, 0.82)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(Math.round(e.x), Math.round(e.y + 2), 18 + Math.sin(this.elapsedTime * 22) * 3, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            const base = Math.atan2(e.aimY, e.aimX);
+            ctx.strokeStyle = 'rgba(94, 199, 94, 0.65)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2, 3]);
+            for (const off of [-0.55, 0, 0.55]) {
+              const a = base + off;
+              ctx.beginPath();
+              ctx.moveTo(Math.round(e.x), Math.round(e.y));
+              ctx.lineTo(Math.round(e.x + Math.cos(a) * 44), Math.round(e.y + Math.sin(a) * 44));
+              ctx.stroke();
+            }
+            ctx.setLineDash([]);
+          }
         } else if (e.aimX === 0 && e.aimY === 0) {
           ctx.strokeStyle =
             Math.floor(this.elapsedTime * 18) % 2 === 0
@@ -7267,7 +7304,10 @@ export class EmberCryptEngine {
       variant = this.getHeroIdleSprite(this.facing);
     }
 
-    const img = this.pFlashTimer > 0 && this.heroDeathTimer <= 0 ? variant.flash : variant.canvas;
+    const img =
+      this.hitFlashes && this.pFlashTimer > 0 && this.heroDeathTimer <= 0
+        ? variant.flash
+        : variant.canvas;
     const pad = variant.height > 16 ? (variant.height - 16) / 2 : 0;
     const dw = Math.round(variant.width * this.squashX);
     const dh = Math.round(variant.height * this.squashY);
@@ -7528,7 +7568,8 @@ export class EmberCryptEngine {
             ? this.sprites.volatileLunge
             : this.sprites.volatile[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
       ctx.drawImage(
-        flash || ((e.fuseTimer ?? 0) > 0 && Math.floor(this.elapsedTime * 18) % 2 === 0)
+        flash ||
+          (this.hitFlashes && (e.fuseTimer ?? 0) > 0 && Math.floor(this.elapsedTime * 18) % 2 === 0)
           ? v.flash
           : v.canvas,
         Math.round(e.x - 8),
@@ -8349,7 +8390,8 @@ export class EmberCryptEngine {
                   ? this.sprites.volatileLunge
                   : this.sprites.volatile[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
             ctx.drawImage(
-              flash || ((e.fuseTimer ?? 0) > 0 && Math.floor(this.elapsedTime * 18) % 2 === 0)
+              flash ||
+                (this.hitFlashes && (e.fuseTimer ?? 0) > 0 && Math.floor(this.elapsedTime * 18) % 2 === 0)
                 ? v.flash
                 : v.canvas,
               Math.round(interp.x - 8),
@@ -8438,7 +8480,7 @@ export class EmberCryptEngine {
           const pad = variant.height > 16 ? (variant.height - 16) / 2 : 0;
           const downedBob = p.downed ? Math.round(Math.sin(this.elapsedTime * 4) * 0.6) : 0;
           ctx.drawImage(
-            p.flash && !p.downed ? variant.flash : variant.canvas,
+            this.hitFlashes && p.flash && !p.downed ? variant.flash : variant.canvas,
             Math.round(interp.x - variant.width / 2),
             Math.round(interp.y + 5 - variant.height + pad + downedBob)
           );
