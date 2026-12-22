@@ -1243,8 +1243,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   }, [hud.qualifiesForHighScore, hud.lastRunId]);
 
   const activeModScores = hud.highScoresByModifier?.[hud.activeModifier] ?? hud.highScores;
-  const activeModBest = activeModScores[0]?.score ?? 0;
-  const isNewBest = hud.score > 0 && hud.score >= activeModBest;
+  const dailyScores = hud.progression?.dailyHighScores ?? [];
+  const activeBoardBest = hud.activeDailyDateKey
+    ? (dailyScores[0]?.score ?? 0)
+    : (activeModScores[0]?.score ?? 0);
+  const isNewBest = hud.score > 0 && hud.score >= activeBoardBest;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1291,7 +1294,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </span>
           <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
           <span className="text-[#f7cf4f]">
-            BEST {Math.max(activeModBest, hud.score)}
+            BEST {Math.max(activeBoardBest, hud.score)}
           </span>
           {hud.activeDailyDateKey && (
             <>

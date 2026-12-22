@@ -443,6 +443,7 @@ export class EmberCryptEngine {
   private selectedClass: ClassId = 'knight';
   private savedSelectedClass: ClassId = 'knight';
   private selectedModifier: RunModifierId = 'standard';
+  private savedSelectedModifier: RunModifierId = 'standard';
   private stats: PlayerStats = createInitialStats('knight');
   private highScore = 0;
   private bestWave = 0;
@@ -1611,6 +1612,10 @@ export class EmberCryptEngine {
       return;
     }
 
+    if (this.victoryModalOpen) {
+      return;
+    }
+
     if (this.mode === 'title') {
       return;
     }
@@ -2112,6 +2117,7 @@ export class EmberCryptEngine {
   public clearActiveDailyContext(): void {
     if (this.activeDailyDateKey) {
       this.selectedClass = this.savedSelectedClass;
+      this.selectedModifier = this.savedSelectedModifier;
     }
     this.activeDailyDateKey = null;
     this.runRng = Math.random;
@@ -2350,7 +2356,7 @@ export class EmberCryptEngine {
   }
 
   public togglePause(): void {
-    if (this.defeatActive) return;
+    if (this.defeatActive || this.victoryModalOpen) return;
     if (this.mode === 'playing') {
       this.mode = 'paused';
       this.saveCurrentSoloCheckpoint();
@@ -2380,6 +2386,7 @@ export class EmberCryptEngine {
   }
 
   public returnToTitle(): void {
+    this.saveCurrentSoloCheckpoint();
     this.closeSocket();
     this.cancelDefeatSequence();
     this.isCoop = false;
@@ -2405,7 +2412,6 @@ export class EmberCryptEngine {
     this.merchantBuysInVisit = 0;
     this.pedestalDeniedCooldown.clear();
     this.comboGuardCharges = 0;
-    this.saveCurrentSoloCheckpoint();
     this.setChamberState('crypt', 'hall', 'south');
     this.resetTitleLayout();
     this.savedRunId = null;
@@ -2413,6 +2419,7 @@ export class EmberCryptEngine {
     this.victoryModalOpen = false;
     if (this.activeDailyDateKey) {
       this.selectedClass = this.savedSelectedClass;
+      this.selectedModifier = this.savedSelectedModifier;
     }
     this.activeDailyDateKey = null;
     this.runRng = Math.random;
@@ -2641,7 +2648,9 @@ export class EmberCryptEngine {
   }
 
   public setRunModifier(mod: RunModifierId): void {
-    this.selectedModifier = sanitizeRunModifier(mod);
+    const next = sanitizeRunModifier(mod);
+    this.selectedModifier = next;
+    this.savedSelectedModifier = next;
     this.emitHud();
   }
 
@@ -2702,12 +2711,27 @@ export class EmberCryptEngine {
     this.persistRecords();
   }
 
+  private checkHighScoreQualification(snap: {
+    score: number;
+    modifier: RunModifierId;
+  }): { qualifiesMod: boolean; qualifiesDaily: boolean } {
+    const mod = sanitizeRunModifier(snap.modifier);
+    const modList = this.highScoresByModifier[mod] ?? [];
+    const qualifiesMod = qualifiesForHighScores(snap.score, modList);
+    const qualifiesDaily = Boolean(
+      this.activeDailyDateKey &&
+      !this.isCoop &&
+      qualifiesForHighScores(snap.score, this.progression.dailyHighScores)
+    );
+    return { qualifiesMod, qualifiesDaily };
+  }
+
   public saveLocalHighScore(rawInitials: string): LocalScoreEntry | null {
     const snap = this.lastRunSnapshot;
     if (!snap || this.savedRunId === snap.runId) return null;
     const mod = sanitizeRunModifier(snap.modifier);
-    const modList = this.highScoresByModifier[mod] ?? [];
-    if (!qualifiesForHighScores(snap.score, modList)) return null;
+    const { qualifiesMod, qualifiesDaily } = this.checkHighScoreQualification(snap);
+    if (!qualifiesMod && !qualifiesDaily) return null;
 
     const initials = sanitizeInitials(rawInitials) || 'HERO';
     const entry: LocalScoreEntry = {
@@ -2723,33 +2747,35 @@ export class EmberCryptEngine {
       createdAt: Date.now(),
     };
 
-    const updated = insertModifierHighScore(
-      {
-        highScore: this.highScore,
-        bestWave: this.bestWave,
-        muted: this.audio.isMuted(),
-        musicMuted: this.audio.isMusicMuted(),
-        sfxVolume: this.audio.getSfxVolume(),
-        musicVolume: this.audio.getMusicVolume(),
-        crt: this.crt,
-        screenShake: this.screenShake,
-        hitFlashes: this.hitFlashes,
-        damageNumbers: this.damageNumbers,
-        directionalPointers: this.directionalPointers,
-        touchControlsMode: this.touchControlsMode,
-        selectedClass: this.selectedClass,
-        lastInitials: initials,
-        highScores: this.highScores,
-        highScoresByModifier: this.highScoresByModifier,
-      },
-      mod,
-      entry
-    );
-    this.highScoresByModifier = {
-      ...createEmptyModifierScores(),
-      ...(updated.highScoresByModifier ?? {}),
-    };
-    this.highScores = this.highScoresByModifier.standard;
+    if (qualifiesMod) {
+      const updated = insertModifierHighScore(
+        {
+          highScore: this.highScore,
+          bestWave: this.bestWave,
+          muted: this.audio.isMuted(),
+          musicMuted: this.audio.isMusicMuted(),
+          sfxVolume: this.audio.getSfxVolume(),
+          musicVolume: this.audio.getMusicVolume(),
+          crt: this.crt,
+          screenShake: this.screenShake,
+          hitFlashes: this.hitFlashes,
+          damageNumbers: this.damageNumbers,
+          directionalPointers: this.directionalPointers,
+          touchControlsMode: this.touchControlsMode,
+          selectedClass: this.selectedClass,
+          lastInitials: initials,
+          highScores: this.highScores,
+          highScoresByModifier: this.highScoresByModifier,
+        },
+        mod,
+        entry
+      );
+      this.highScoresByModifier = {
+        ...createEmptyModifierScores(),
+        ...(updated.highScoresByModifier ?? {}),
+      };
+      this.highScores = this.highScoresByModifier.standard;
+    }
     this.lastInitials = initials;
     this.savedRunId = snap.runId;
     if (snap.score > this.highScore) {
@@ -2758,7 +2784,7 @@ export class EmberCryptEngine {
     if (snap.wave > this.bestWave) {
       this.bestWave = snap.wave;
     }
-    if (this.activeDailyDateKey) {
+    if (this.activeDailyDateKey && qualifiesDaily) {
       this.progression = insertDailyHighScore(this.progression, entry, this.activeDailyDateKey);
       saveProgression(this.progression);
     }
@@ -3896,7 +3922,8 @@ export class EmberCryptEngine {
       this.stats.upgrades,
       this.selectedClass,
       this.activePowerUp?.id ?? null,
-      this.activeCurses
+      this.activeCurses,
+      this.selectedModifier
     );
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -7273,7 +7300,9 @@ export class EmberCryptEngine {
     const derived = computeDerivedCombat(
       this.netSnapshot.activeUpgrades,
       classId,
-      self.activePowerUp?.id ?? null
+      self.activePowerUp?.id ?? null,
+      this.netSnapshot.activeCurses ?? [],
+      this.getActiveRunModifier()
     );
     const interp = this.interpPlayers.get(self.id) ?? { x: self.x, y: self.y, walkDist: 0 };
 
@@ -8338,10 +8367,10 @@ export class EmberCryptEngine {
         this.mode === 'gameover' &&
         this.lastRunSnapshot &&
         this.savedRunId !== this.lastRunSnapshot.runId &&
-        qualifiesForHighScores(
-          this.lastRunSnapshot.score,
-          this.highScoresByModifier[sanitizeRunModifier(this.lastRunSnapshot.modifier)] ?? []
-        )
+        (() => {
+          const q = this.checkHighScoreQualification(this.lastRunSnapshot);
+          return q.qualifiesMod || q.qualifiesDaily;
+        })()
       ),
       muted: this.audio.isMuted(),
       musicMuted: this.audio.isMusicMuted(),

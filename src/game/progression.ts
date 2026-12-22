@@ -1,5 +1,6 @@
 import {
   BiomeId,
+  BIOME_ORDER,
   BossKind,
   BOSS_KINDS,
   ClassId,
@@ -15,8 +16,10 @@ import {
   RUN_MODIFIER_DEFS,
   RUN_MODIFIER_ORDER,
   TILE,
+  compareHighScores,
   sanitizeClassId,
   sanitizeInitials,
+  sanitizeRoomShapeId,
   sanitizeRunModifier,
   UPGRADE_POOL,
   UpgradeId,
@@ -338,7 +341,7 @@ export function loadProgression(): ProgressionData {
         });
       }
     }
-    dailyScores.sort((a, b) => b.score - a.score || b.wave - a.wave || b.createdAt - a.createdAt);
+    dailyScores.sort(compareHighScores);
     return {
       discoveredEnemies: uniqueStrings<Exclude<EnemyKind, 'boss'>>(p.discoveredEnemies, VALID_ENEMY_SET),
       discoveredBosses: uniqueStrings<BossKind>(p.discoveredBosses, VALID_BOSS_SET),
@@ -421,7 +424,7 @@ export function insertDailyHighScore(
   }
   const existing = data.dailyHighScores.filter((e) => e.id !== entry.id);
   existing.push({ ...entry, score: cleanScore });
-  existing.sort((a, b) => b.score - a.score || b.wave - a.wave || b.createdAt - a.createdAt);
+  existing.sort(compareHighScores);
   return {
     ...data,
     dailyBestScore: nextDailyBest,
@@ -461,17 +464,7 @@ export interface SavedSoloRun {
   endlessActive: boolean;
 }
 
-const VALID_BIOME_SET = new Set<string>(['crypt', 'magma', 'moss', 'frost']);
-const VALID_SHAPE_SET = new Set<string>([
-  'hall',
-  'cross',
-  'pillars',
-  'bridge',
-  'hourglass',
-  'citadel',
-  'labyrinth',
-  'colosseum',
-]);
+const VALID_BIOME_SET = new Set<string>(BIOME_ORDER);
 const VALID_SIDE_SET = new Set<string>(['north', 'south', 'east', 'west']);
 
 export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
@@ -495,10 +488,7 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
       ? (r.modifier as RunModifierId)
       : 'standard';
   const biome = typeof r.biome === 'string' && VALID_BIOME_SET.has(r.biome) ? (r.biome as BiomeId) : 'crypt';
-  const roomShape =
-    typeof r.roomShape === 'string' && VALID_SHAPE_SET.has(r.roomShape)
-      ? (r.roomShape as RoomShapeId)
-      : 'hall';
+  const roomShape = sanitizeRoomShapeId(r.roomShape);
   const entrySide =
     typeof r.entrySide === 'string' && VALID_SIDE_SET.has(r.entrySide)
       ? (r.entrySide as DoorSide)

@@ -128,7 +128,25 @@ test('progression discovery, boss feats, and daily high score insertion', () => 
     },
     '2026-12-22'
   );
-  assert.equal(prog.dailyHighScores[0]?.id, 'd2');
+  // Same score & wave: higher kills breaks tie before createdAt (matches compareHighScores)
+  prog = insertDailyHighScore(
+    prog,
+    {
+      id: 'd3',
+      initials: 'CCC',
+      score: 2500,
+      wave: 12,
+      kills: 95,
+      gold: 210,
+      classId: 'rogue',
+      mode: 'solo',
+      modifier: 'standard',
+      createdAt: 3000,
+    },
+    '2026-12-22'
+  );
+  assert.equal(prog.dailyHighScores[0]?.id, 'd3');
+  assert.equal(prog.dailyHighScores[1]?.id, 'd2');
   assert.equal(prog.dailyBestScore['2026-12-22'], 2500);
 });
 
@@ -156,7 +174,7 @@ test('sanitizeSavedSoloRun validates fields and rejects invalid versions', () =>
     upgrades: { frostbite: 2, fake_upgrade: 99, wrath: 999 },
     curses: ['blood_pact', 'blood_pact', 'bad_curse'],
     biome: 'frost',
-    roomShape: 'pillars',
+    roomShape: 'octagon',
     entrySide: 'west',
     victoryShown: false,
     endlessActive: false,
@@ -171,6 +189,24 @@ test('sanitizeSavedSoloRun validates fields and rejects invalid versions', () =>
   assert.deepEqual(clean.upgrades, { frostbite: 2, wrath: 20 });
   assert.deepEqual(clean.curses, ['blood_pact']);
   assert.equal(clean.biome, 'frost');
-  assert.equal(clean.roomShape, 'pillars');
+  assert.equal(clean.roomShape, 'octagon');
   assert.equal(clean.entrySide, 'west');
+
+  const wingShape = sanitizeSavedSoloRun({
+    ...clean,
+    roomShape: 'l_wing',
+  });
+  assert.equal(wingShape?.roomShape, 'l_wing');
+
+  const legacyAlias = sanitizeSavedSoloRun({
+    ...clean,
+    roomShape: 'corners',
+  });
+  assert.equal(legacyAlias?.roomShape, 'octagon');
+
+  const invalidShape = sanitizeSavedSoloRun({
+    ...clean,
+    roomShape: 'nonexistent_room',
+  });
+  assert.equal(invalidShape?.roomShape, 'hall');
 });

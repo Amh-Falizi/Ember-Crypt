@@ -518,7 +518,9 @@ export default function App() {
                 <div className="relative flex flex-col items-end">
                 <div
                   className={`flex items-center gap-1.5 ${
-                    hud.defeating ? 'pointer-events-none' : 'pointer-events-auto'
+                    hud.defeating || hud.victoryModalOpen
+                      ? 'pointer-events-none'
+                      : 'pointer-events-auto'
                   }`}
                 >
                   <button
@@ -1038,8 +1040,12 @@ export default function App() {
       <OfflineIndicator />
 
       {/* Mobile-only on-screen touch controls (respects Options touch mode) */}
-      {hud.mode === 'playing' && !hud.defeating && !hud.isLocalCoop && hud.touchControlsMode !== 'off' && (
-        <TouchControls
+      {hud.mode === 'playing' &&
+        !hud.defeating &&
+        !hud.victoryModalOpen &&
+        !hud.isLocalCoop &&
+        hud.touchControlsMode !== 'off' && (
+          <TouchControls
           mode={hud.touchControlsMode}
           onMove={(dx, dy) => engineRef.current?.setVirtualMove(dx, dy)}
           onAttack={() => engineRef.current?.triggerVirtualAttack()}
