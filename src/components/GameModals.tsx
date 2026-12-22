@@ -10,6 +10,7 @@ import {
   CurseId,
   LocalScoreEntry,
   MAX_INITIALS_LEN,
+  qualifiesForHighScores,
   RUN_MODIFIER_DEFS,
   RUN_MODIFIER_ORDER,
   RunModifierId,
@@ -192,7 +193,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
         <span>
           HIGH SCORES · <span style={{ color: headerAccent }}>{headerName}</span>
         </span>
-        {justSaved && savedRunId && (
+        {justSaved && savedRunId && list.some((entry) => entry.id === savedRunId) && (
           <span className="text-[#f7cf4f]">SAVED</span>
         )}
       </div>
@@ -1255,6 +1256,12 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
     const clean = sanitizeInitials(initials) || 'HERO';
     onSaveScore(clean);
     setJustSaved(true);
+    if (
+      hud.activeDailyDateKey &&
+      !qualifiesForHighScores(hud.score, dailyScores)
+    ) {
+      setScoreTab(hud.activeModifier);
+    }
   };
 
   return (

@@ -2417,10 +2417,8 @@ export class EmberCryptEngine {
     this.savedRunId = null;
     this.lastRunSnapshot = null;
     this.victoryModalOpen = false;
-    if (this.activeDailyDateKey) {
-      this.selectedClass = this.savedSelectedClass;
-      this.selectedModifier = this.savedSelectedModifier;
-    }
+    this.selectedClass = this.savedSelectedClass;
+    this.selectedModifier = this.savedSelectedModifier;
     this.activeDailyDateKey = null;
     this.runRng = Math.random;
     this.titleView = 'main';

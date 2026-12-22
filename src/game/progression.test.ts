@@ -148,6 +148,25 @@ test('progression discovery, boss feats, and daily high score insertion', () => 
   assert.equal(prog.dailyHighScores[0]?.id, 'd3');
   assert.equal(prog.dailyHighScores[1]?.id, 'd2');
   assert.equal(prog.dailyBestScore['2026-12-22'], 2500);
+
+  const beforeZero = prog.dailyHighScores.length;
+  prog = insertDailyHighScore(
+    prog,
+    {
+      id: 'd0',
+      initials: 'ZZZ',
+      score: 0,
+      wave: 1,
+      kills: 0,
+      gold: 0,
+      classId: 'knight',
+      mode: 'solo',
+      modifier: 'standard',
+      createdAt: 4000,
+    },
+    '2026-12-22'
+  );
+  assert.equal(prog.dailyHighScores.length, beforeZero);
 });
 
 test('sanitizeSavedSoloRun validates fields and rejects invalid versions', () => {

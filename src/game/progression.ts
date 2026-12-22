@@ -418,6 +418,7 @@ export function insertDailyHighScore(
   limit = MAX_HIGH_SCORES
 ): ProgressionData {
   const cleanScore = Math.max(0, Math.floor(entry.score));
+  if (cleanScore <= 0) return data;
   const nextDailyBest = { ...data.dailyBestScore };
   if (cleanScore > (nextDailyBest[dateKey] ?? 0)) {
     nextDailyBest[dateKey] = cleanScore;
