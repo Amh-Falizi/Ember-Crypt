@@ -158,6 +158,35 @@
     0 1px 0 0 #0d0814;
 }
 
+.pixel-btn-crimson {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #9e2a3b;
+  color: #fff5f7;
+  box-shadow:
+    0 0 0 2px #0d0814,
+    inset 0 2px 0 0 #e06377,
+    inset 0 -3px 0 0 #5e1522,
+    0 3px 0 0 #0d0814;
+  transition: transform 80ms ease, background-color 80ms ease;
+  cursor: pointer;
+}
+
+.pixel-btn-crimson:hover {
+  background-color: #b83246;
+}
+
+.pixel-btn-crimson:active {
+  transform: translateY(2px);
+  box-shadow:
+    0 0 0 2px #0d0814,
+    inset 0 2px 0 0 #e06377,
+    inset 0 -2px 0 0 #5e1522,
+    0 1px 0 0 #0d0814;
+}
+
 .pixel-btn-icon {
   display: inline-flex;
   align-items: center;

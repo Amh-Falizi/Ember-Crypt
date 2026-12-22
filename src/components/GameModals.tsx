@@ -424,7 +424,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             type="button"
             data-start="true"
             onClick={onPlay}
-            className={`${savedRun ? 'pixel-btn-secondary' : 'pixel-btn'} px-5 sm:px-7 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]`}
+            className={`${savedRun ? 'pixel-btn-crimson focus-visible:outline-[#e06377]' : 'pixel-btn focus-visible:outline-[#f7cf4f]'} px-5 sm:px-7 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4`}
           >
             {savedRun ? 'New Run' : 'Play'}
           </button>
