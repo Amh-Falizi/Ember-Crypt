@@ -619,6 +619,13 @@ export class RetroAudio {
 
   public unlock(): void {
     try {
+      const ua =
+        typeof navigator !== 'undefined'
+          ? (navigator as unknown as { userActivation?: { hasBeenActive?: boolean } }).userActivation
+          : undefined;
+      if (ua && !ua.hasBeenActive) {
+        return;
+      }
       if (!this.ctx) {
         const AudioCtx =
           window.AudioContext ||

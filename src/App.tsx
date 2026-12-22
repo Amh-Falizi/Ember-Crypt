@@ -105,9 +105,6 @@ const INITIAL_HUD: HudSnapshot = {
   activeUpgrades: {},
   endReason: null,
   isCoop: false,
-  coopStatus: 'idle',
-  coopError: '',
-  coopRoomCode: '',
   coopPlayerId: '',
   coopSlot: 0,
   coopIsHost: false,
@@ -250,11 +247,6 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [hud.mode, hud.selectedClass, showCodexModal, showCoopLobby, showControlsModal, showOptionsModal, showScoresModal, titleStep]);
-
-  const coopAvailable =
-    typeof window !== 'undefined' &&
-    window.location.protocol !== 'file:' &&
-    Boolean(window.location.host);
 
   const prevComboRef = useRef(0);
   const prevModeRef = useRef(hud.mode);
@@ -414,33 +406,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Online Co-op teammate status */}
-                  {hud.isCoop && !hud.isLocalCoop && hud.coopPlayers.length > 1 && (
-                    <div className="flex items-center gap-2 pt-0.5 text-[7px] tabular-nums">
-                      {hud.coopPlayers.map((pl) => (
-                        <div key={pl.id} className="flex items-center gap-1">
-                          <span
-                            className="inline-block w-2 h-2"
-                            style={{ backgroundColor: pl.downed ? '#463959' : pl.color }}
-                          />
-                          <span
-                            style={{ color: pl.downed ? '#9ea2b8' : pl.color }}
-                          >
-                            {pl.name.slice(0, 4)}
-                          </span>
-                          <span className="text-[#f4eedc]">
-                            {pl.downed ? 'DOWN' : `${pl.hp}/${pl.maxHp}`}
-                          </span>
-                          {!pl.downed && pl.activePowerUp && (
-                            <PixelPowerUpIcon
-                              id={pl.activePowerUp.id}
-                              className="w-2.5 h-2.5 shrink-0"
-                            />
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
                   {/* Active Curses Compact Strip */}
                   {(hud.activeCurses?.length ?? 0) > 0 && (
                     <div
@@ -498,19 +463,6 @@ export default function App() {
                         {hud.score}
                       </span>
                     </div>
-                    {hud.isCoop && !hud.isLocalCoop && hud.coopRoomCode && (
-                      <div
-                        className="flex flex-col items-center pl-2 border-l border-[#2e223d]"
-                        data-testid="hud-room"
-                      >
-                        <span className="text-[6px] sm:text-[7px] text-[#38b6d6]">
-                          ROOM {hud.coopPlayers.length}/4
-                        </span>
-                        <span className="text-[10px] sm:text-xs text-[#f7cf4f] tracking-wider pixel-text-shadow">
-                          {hud.coopRoomCode}
-                        </span>
-                      </div>
-                    )}
                   </div>
                 </div>
 
@@ -784,7 +736,6 @@ export default function App() {
           {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'main' && !showCodexModal && !showScoresModal && (
             <TitleOverlay
               hud={hud}
-              coopAvailable={coopAvailable}
               onPlay={() => {
                 engineRef.current?.playMenuClick();
                 setShowScoresModal(false);
@@ -883,9 +834,7 @@ export default function App() {
             <PauseModal
               muted={hud.muted}
               musicMuted={hud.musicMuted}
-              isCoop={hud.isCoop}
               isLocalCoop={hud.isLocalCoop}
-              isHost={!hud.isCoop || hud.coopIsHost}
               selectedClass={hud.selectedClass}
               activePowerUp={hud.activePowerUp}
               activeModifier={hud.activeModifier}
@@ -952,7 +901,6 @@ export default function App() {
       {hud.mode === 'title' && !hud.startingRun && showCoopLobby && (
         <CoopLobbyModal
           hud={hud}
-          coopAvailable={coopAvailable}
           localRoster={localRoster}
           controlSettings={localControls}
           connectedPads={hud.localConnectedPads ?? []}
@@ -967,9 +915,6 @@ export default function App() {
             setShowCoopLobby(false);
             engineRef.current?.startLocalCoop();
           }}
-          onCreate={(name) => engineRef.current?.startCoop({ create: true, name })}
-          onJoin={(roomCode, name) => engineRef.current?.startCoop({ roomCode, name })}
-          onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
           onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
           onClose={() => {
             setShowCoopLobby(false);

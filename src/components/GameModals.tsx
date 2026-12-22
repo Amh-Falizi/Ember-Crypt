@@ -18,7 +18,7 @@ import {
   UPGRADE_POOL,
   UpgradeId,
 } from '../game/rules';
-import { FEAT_DEFS, getUpgradeSynergies } from '../game/progression';
+import { FEAT_DEFS, getDailyScoresForDate, getUpgradeSynergies } from '../game/progression';
 import { HeroPreviewCanvas } from './HeroPreviewCanvas';
 import { PWAInstallButton } from './PWAStatus';
 import {
@@ -326,8 +326,11 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
         <ModifierHighScoreBoard
           highScoresByModifier={hud.highScoresByModifier}
           fallbackScores={hud.highScores}
-          dailyScores={hud.progression?.dailyHighScores ?? []}
-          dailyLabel={hud.dailyConfig?.dateKey}
+          dailyScores={getDailyScoresForDate(
+            hud.progression,
+            hud.activeDailyDateKey ?? hud.dailyConfig?.dateKey
+          )}
+          dailyLabel={hud.activeDailyDateKey ?? hud.dailyConfig?.dateKey}
           activeTab={tab}
           onChangeTab={setTab}
           maxHeightClass="max-h-[45vh]"
@@ -339,7 +342,6 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
 
 interface TitleOverlayProps {
   hud: HudSnapshot;
-  coopAvailable?: boolean;
   onPlay: () => void;
   onResumeRun?: () => void;
   onStartDaily?: () => void;
@@ -351,7 +353,6 @@ interface TitleOverlayProps {
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hud,
-  coopAvailable = true,
   onPlay,
   onResumeRun,
   onStartDaily,
@@ -447,7 +448,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <button
             type="button"
             onClick={onOpenCoop}
-            title={coopAvailable ? 'Local & Online Co-op' : 'Local Co-op (Online unavailable)'}
+            title="Local Couch Co-op"
             className="pixel-btn-secondary px-4 sm:px-6 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#38b6d6]"
           >
             Co-op
@@ -475,15 +476,6 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </p>
           )}
         </div>
-
-        {hud.coopStatus === 'error' && hud.coopError && (
-          <p
-            role="alert"
-            className="text-[8px] sm:text-[9px] text-[#ff6b7a] bg-[#0d0814]/88 px-3 py-1.5 shadow-[0_0_0_1px_#c92a3e] pixel-text-shadow text-center"
-          >
-            {hud.coopError}
-          </p>
-        )}
       </div>
 
       {/* Single flat borderless control hint line */}
@@ -620,7 +612,6 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
 
 interface CoopLobbyModalProps {
   hud: HudSnapshot;
-  coopAvailable?: boolean;
   localRoster: LocalRosterSlot[];
   controlSettings: LocalControlSettings;
   connectedPads: ConnectedPadInfo[];
@@ -629,16 +620,12 @@ interface CoopLobbyModalProps {
   onOpenControls: () => void;
   onMenuSound?: () => void;
   onStartLocal: () => void;
-  onCreate: (name: string) => void;
-  onJoin: (code: string, name: string) => void;
-  onSelectClass: (id: ClassId) => void;
   onSelectModifier: (id: RunModifierId) => void;
   onClose: () => void;
 }
 
 export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
   hud,
-  coopAvailable = true,
   localRoster,
   controlSettings,
   connectedPads,
@@ -647,71 +634,32 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
   onOpenControls,
   onMenuSound,
   onStartLocal,
-  onCreate,
-  onJoin,
-  onSelectClass,
   onSelectModifier,
   onClose,
 }) => {
-  const [tab, setTab] = React.useState<'local' | 'online'>('local');
-  const [name, setName] = React.useState('');
-  const [roomCode, setRoomCode] = React.useState('');
-
-  const cleanCode = roomCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-
   return (
     <div
       className="fixed inset-0 flex flex-col justify-between p-4 sm:p-6 lg:p-8 bg-[#0d0814]/90 pointer-events-auto z-40 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="Co-op Lobby"
+      aria-label="Local Co-op Lobby"
     >
-      {/* Top Bar: Title + Local/Online Tabs on left, Controls + Back on right */}
+      {/* Top Bar: Title on left, Controls + Back on right */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#2e223d]">
         <div className="flex items-center gap-3 sm:gap-5">
           <h2 className="text-sm sm:text-lg text-[#f7cf4f] pixel-text-shadow whitespace-nowrap">
-            CO-OP
+            LOCAL CO-OP
           </h2>
-          <div className="flex items-center gap-1.5" role="tablist" aria-label="Co-op mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'local'}
-              onClick={() => setTab('local')}
-              className={`px-3.5 py-2 text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap shrink-0 ${
-                tab === 'local'
-                  ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#f7cf4f]'
-                  : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
-              }`}
-            >
-              Local
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'online'}
-              onClick={() => setTab('online')}
-              className={`px-3.5 py-2 text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap shrink-0 ${
-                tab === 'online'
-                  ? 'bg-[#36254b] text-[#38b6d6] shadow-[0_0_0_2px_#38b6d6]'
-                  : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
-              }`}
-            >
-              Online
-            </button>
-          </div>
         </div>
 
         <div className="flex items-center gap-2.5">
-          {tab === 'local' && (
-            <button
-              type="button"
-              onClick={onOpenControls}
-              className="pixel-btn-secondary px-4 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0"
-            >
-              Controls
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenControls}
+            className="pixel-btn-secondary px-4 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0"
+          >
+            Controls
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -722,7 +670,7 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
         </div>
       </div>
 
-      {/* Host Run Modifier strip shared across Local & Online co-op */}
+      {/* Run Modifier strip for local couch co-op */}
       <div className="pt-3 max-w-2xl w-full mx-auto">
         <RunModifierRow
           selected={hud.activeModifier}
@@ -731,99 +679,17 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
         />
       </div>
 
-      {tab === 'local' ? (
-        <div className="flex-1 flex flex-col pt-5 min-h-0">
-          <LocalCoopLobbyPanel
-            roster={localRoster}
-            controlSettings={controlSettings}
-            connectedPads={connectedPads}
-            controlsOpen={controlsOpen}
-            onChangeRoster={onChangeLocalRoster}
-            onMenuSound={onMenuSound}
-            onStart={onStartLocal}
-          />
-        </div>
-      ) : (
-        <div className="flex-1 flex items-center justify-center py-6">
-          <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col gap-3.5">
-            <label className="flex flex-col gap-1.5 text-[9px] text-[#9ea2b8]">
-              <span>NAME (OPTIONAL)</span>
-              <input
-                type="text"
-                maxLength={10}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={CLASS_DEFS[hud.selectedClass].name}
-                className="w-full bg-[#120c1c] px-3 py-2 text-[11px] text-[#f4eedc] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
-              />
-            </label>
-
-            <div className="flex flex-col gap-1.5 text-[9px] text-[#9ea2b8]">
-              <span>CLASS · {CLASS_DEFS[hud.selectedClass].weapon}</span>
-              <ClassSelectorRow selected={hud.selectedClass} onSelect={onSelectClass} compact />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onCreate(name)}
-              disabled={!coopAvailable || hud.coopStatus === 'connecting'}
-              className="pixel-btn w-full py-3 text-[11px] disabled:opacity-60"
-            >
-              {!coopAvailable
-                ? 'Server Required'
-                : hud.coopStatus === 'connecting'
-                  ? 'Connecting...'
-                  : 'Create Room'}
-            </button>
-
-            <div className="flex items-center gap-2 text-[8px] text-[#6b5d7a]">
-              <div className="h-px flex-1 bg-[#2e223d]" />
-              <span>OR JOIN</span>
-              <div className="h-px flex-1 bg-[#2e223d]" />
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (coopAvailable && cleanCode.length >= 2) onJoin(cleanCode, name);
-              }}
-              className="flex gap-2"
-            >
-              <input
-                type="text"
-                maxLength={6}
-                value={cleanCode}
-                onChange={(e) => setRoomCode(e.target.value)}
-                placeholder="CODE"
-                aria-label="Room Code"
-                disabled={!coopAvailable}
-                className="flex-1 bg-[#120c1c] px-3 py-2.5 text-[11px] uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#38b6d6] disabled:opacity-50"
-              />
-              <button
-                type="submit"
-                disabled={!coopAvailable || cleanCode.length < 2 || hud.coopStatus === 'connecting'}
-                className="pixel-btn-secondary px-5 py-2.5 text-[10px] disabled:opacity-50"
-              >
-                Join
-              </button>
-            </form>
-
-            {!coopAvailable && (
-              <p className="text-[9px] text-[#ff6b81] text-center">
-                CO-OP REQUIRES ONLINE SERVER
-              </p>
-            )}
-
-            {hud.coopError && (
-              <p className="text-[9px] text-[#ff6b81] text-center">{hud.coopError}</p>
-            )}
-
-            <p className="text-[8px] text-[#9ea2b8] text-center leading-relaxed">
-              Share your 4-letter room code so friends join the same crypt map.
-            </p>
-          </div>
-        </div>
-      )}
+      <div className="flex-1 flex flex-col pt-5 min-h-0">
+        <LocalCoopLobbyPanel
+          roster={localRoster}
+          controlSettings={controlSettings}
+          connectedPads={connectedPads}
+          controlsOpen={controlsOpen}
+          onChangeRoster={onChangeLocalRoster}
+          onMenuSound={onMenuSound}
+          onStart={onStartLocal}
+        />
+      </div>
     </div>
   );
 };
@@ -940,9 +806,7 @@ interface PauseModalProps {
 export const PauseModal: React.FC<PauseModalProps> = ({
   muted,
   musicMuted,
-  isCoop = false,
   isLocalCoop = false,
-  isHost = true,
   selectedClass = 'knight',
   activePowerUp = null,
   activeModifier = 'standard',
@@ -957,7 +821,6 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onRestart,
   onTitle,
 }) => {
-  const isOnlineLive = isCoop && !isLocalCoop;
   const [heroIdx, setHeroIdx] = React.useState(0);
   const showHeroSwitcher = isLocalCoop && coopPlayers.length > 0;
   const safeHeroIdx = showHeroSwitcher ? Math.min(heroIdx, coopPlayers.length - 1) : 0;
@@ -993,11 +856,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       <div className="pixel-panel w-full max-w-md max-h-[94%] overflow-y-auto p-4 sm:p-5 flex flex-col items-center gap-3">
         <div className="flex flex-col items-center gap-1 text-center w-full">
           <h2 className="text-base sm:text-lg text-[#f7cf4f] pixel-text-shadow">
-            {isOnlineLive ? 'MENU (LIVE)' : 'PAUSED'}
+            PAUSED
           </h2>
-          {isOnlineLive && (
-            <p className="text-[7px] text-[#38b6d6]">CO-OP STAYS LIVE</p>
-          )}
           {activeModifier !== 'standard' && (
             <p className="text-[7px]" style={{ color: modDef.accent }}>
               {modDef.name} · {modDef.scoreMult.toFixed(2).replace(/\.?0+$/, '')}× SCORE
@@ -1179,17 +1039,16 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onRestart}
-            disabled={isOnlineLive && !isHost}
-            className="pixel-btn-secondary w-full py-3 text-[11px] disabled:opacity-50"
+            className="pixel-btn-secondary w-full py-3 text-[11px]"
           >
-            {isOnlineLive && !isHost ? 'Restart (Host Only)' : 'Restart Run'}
+            Restart Run
           </button>
           <button
             type="button"
             onClick={onTitle}
             className="pixel-btn-secondary w-full py-3 text-[11px]"
           >
-            {isOnlineLive ? 'Leave Room' : 'Title Screen'}
+            Title Screen
           </button>
         </div>
 
@@ -1244,7 +1103,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   }, [hud.qualifiesForHighScore, hud.lastRunId]);
 
   const activeModScores = hud.highScoresByModifier?.[hud.activeModifier] ?? hud.highScores;
-  const dailyScores = hud.progression?.dailyHighScores ?? [];
+  const dailyDateKey = hud.activeDailyDateKey ?? hud.dailyConfig?.dateKey;
+  const dailyScores = getDailyScoresForDate(hud.progression, dailyDateKey);
   const activeBoardBest = hud.activeDailyDateKey
     ? (dailyScores[0]?.score ?? 0)
     : (activeModScores[0]?.score ?? 0);
@@ -1369,8 +1229,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         <ModifierHighScoreBoard
           highScoresByModifier={hud.highScoresByModifier}
           fallbackScores={hud.highScores}
-          dailyScores={hud.progression?.dailyHighScores ?? []}
-          dailyLabel={hud.dailyConfig?.dateKey}
+          dailyScores={dailyScores}
+          dailyLabel={dailyDateKey}
           activeTab={scoreTab}
           onChangeTab={setScoreTab}
           savedRunId={hud.savedRunId}

@@ -18,6 +18,23 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   const milestoneWave = hud.victoryMilestoneWave ?? STANDARD_VICTORY_WAVE;
   const modDef = RUN_MODIFIER_DEFS[hud.activeModifier];
   const featCount = hud.progression?.unlockedFeats.length ?? 0;
+  const continueBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const finishBtnRef = React.useRef<HTMLButtonElement | null>(null);
+
+  React.useEffect(() => {
+    continueBtnRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 's' || e.key === 'w') {
+      e.preventDefault();
+      if (document.activeElement === continueBtnRef.current) {
+        finishBtnRef.current?.focus({ preventScroll: true });
+      } else {
+        continueBtnRef.current?.focus({ preventScroll: true });
+      }
+    }
+  };
 
   return (
     <div
@@ -25,6 +42,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Crypt Victory"
+      onKeyDown={handleKeyDown}
     >
       <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col items-center gap-4 text-center">
         <div className="flex flex-col items-center gap-1.5">
@@ -73,20 +91,26 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
 
         <div className="flex flex-col gap-2.5 w-full">
           <button
+            ref={continueBtnRef}
             type="button"
             onClick={onContinueEndless}
-            className="pixel-btn w-full py-3 text-[10px] sm:text-[11px]"
+            className="pixel-btn w-full py-3 text-[10px] sm:text-[11px] focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
           >
             Continue Endless
           </button>
           <button
+            ref={finishBtnRef}
             type="button"
             onClick={onFinishRun}
-            className="pixel-btn-secondary w-full py-3 text-[10px] sm:text-[11px]"
+            className="pixel-btn-secondary w-full py-3 text-[10px] sm:text-[11px] focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
           >
             Finish &amp; Save Score
           </button>
         </div>
+
+        <p className="text-[6px] sm:text-[7px] text-[#9ea2b8]">
+          ↑/↓ SELECT · ENTER CONFIRM · M SFX · N MUSIC
+        </p>
       </div>
     </div>
   );

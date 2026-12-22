@@ -426,7 +426,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                     CLEAR HIGH SCORES
                   </span>
                   <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">
-                    Empties every modifier board & best wave
+                    Empties modifier, daily boards &amp; best wave
                   </span>
                 </div>
 

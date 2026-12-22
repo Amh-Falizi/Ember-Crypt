@@ -6,12 +6,14 @@ import {
   createEmptyProgression,
   createSeededRng,
   getDailyRunConfig,
+  getDailyScoresForDate,
   getUpgradeSynergies,
   getUtcDateKey,
   getVictoryWaveForModifier,
   hashStringToSeed,
   insertDailyHighScore,
   isVictoryMilestoneWave,
+  loadProgression,
   recordProgressionBossDefeated,
   recordProgressionEnemySeen,
   sanitizeSavedSoloRun,
@@ -167,6 +169,74 @@ test('progression discovery, boss feats, and daily high score insertion', () => 
     '2026-12-22'
   );
   assert.equal(prog.dailyHighScores.length, beforeZero);
+
+  // Per-date isolation: a newer date has its own empty/independent board
+  prog = insertDailyHighScore(
+    prog,
+    {
+      id: 'd_next',
+      initials: 'NEW',
+      score: 400,
+      wave: 3,
+      kills: 15,
+      gold: 20,
+      classId: 'archer',
+      mode: 'solo',
+      modifier: 'fast_waves',
+      createdAt: 5000,
+    },
+    '2026-12-23'
+  );
+  assert.equal(getDailyScoresForDate(prog, '2026-12-22').length, 3);
+  assert.equal(getDailyScoresForDate(prog, '2026-12-23').length, 1);
+  assert.equal(getDailyScoresForDate(prog, '2026-12-23')[0]?.id, 'd_next');
+  assert.equal(getDailyScoresForDate(prog, '2026-12-24').length, 0);
+});
+
+test('loadProgression deduplicates daily scores by id and keeps highest-ranked entry', () => {
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  const mockData: Record<string, string> = {
+    ember_crypt_progression_v1: JSON.stringify({
+      dailyHighScores: [
+        { id: 'dup1', initials: 'LOW', score: 300, wave: 2, kills: 5, gold: 10, classId: 'knight', mode: 'solo', modifier: 'standard', createdAt: 100 },
+        { id: 'dup1', initials: 'TOP', score: 900, wave: 5, kills: 20, gold: 30, classId: 'mage', mode: 'solo', modifier: 'standard', createdAt: 200 },
+      ],
+      dailyHighScoresByDate: {
+        '2026-12-22': [
+          { id: 'dup2', initials: 'AAA', score: 500, wave: 4, kills: 10, gold: 10, classId: 'knight', mode: 'solo', modifier: 'standard', createdAt: 100 },
+          { id: 'dup2', initials: 'BBB', score: 500, wave: 4, kills: 10, gold: 10, classId: 'knight', mode: 'solo', modifier: 'standard', createdAt: 200 },
+        ],
+      },
+    }),
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => mockData[k] ?? null,
+      setItem: (k: string, v: string) => {
+        mockData[k] = v;
+      },
+      removeItem: (k: string) => {
+        delete mockData[k];
+      },
+    },
+  });
+  try {
+    const loaded = loadProgression();
+    assert.equal(loaded.dailyHighScores.length, 1);
+    assert.equal(loaded.dailyHighScores[0]?.initials, 'TOP');
+    assert.equal(loaded.dailyHighScoresByDate['2026-12-22']?.length, 1);
+    assert.equal(loaded.dailyHighScoresByDate['2026-12-22']?.[0]?.initials, 'AAA');
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: Storage }).localStorage;
+    } else {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: prevStorage,
+      });
+    }
+  }
 });
 
 test('sanitizeSavedSoloRun validates fields and rejects invalid versions', () => {
@@ -228,4 +298,12 @@ test('sanitizeSavedSoloRun validates fields and rejects invalid versions', () =>
     roomShape: 'nonexistent_room',
   });
   assert.equal(invalidShape?.roomShape, 'hall');
+
+  const merchantAndUpgrades = sanitizeSavedSoloRun({
+    ...clean,
+    inMerchantRoom: true,
+    pendingUpgradeIds: ['frostbite', 'invalid_card', 'frostbite', 'wrath', 'iron_edge', 'quick_dash'],
+  });
+  assert.equal(merchantAndUpgrades?.inMerchantRoom, true);
+  assert.deepEqual(merchantAndUpgrades?.pendingUpgradeIds, ['frostbite', 'wrath', 'iron_edge']);
 });

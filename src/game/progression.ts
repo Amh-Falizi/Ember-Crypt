@@ -267,6 +267,7 @@ export interface ProgressionData {
   merchantBuys: number;
   dailyBestScore: Record<string, number>;
   dailyHighScores: LocalScoreEntry[];
+  dailyHighScoresByDate: Record<string, LocalScoreEntry[]>;
 }
 
 export function createEmptyProgression(): ProgressionData {
@@ -284,6 +285,7 @@ export function createEmptyProgression(): ProgressionData {
     merchantBuys: 0,
     dailyBestScore: {},
     dailyHighScores: [],
+    dailyHighScoresByDate: {},
   };
 }
 
@@ -306,6 +308,49 @@ function uniqueStrings<T extends string>(raw: unknown, allowed: Set<string>): T[
   return out;
 }
 
+function sanitizeDailyScoreList(raw: unknown): LocalScoreEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: LocalScoreEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const score = Number.isFinite(item.score) ? Math.max(0, Math.floor(item.score)) : 0;
+    if (score <= 0) continue;
+    parsed.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.slice(0, 64) : `daily_${parsed.length}`,
+      initials: sanitizeInitials(item.initials) || 'HERO',
+      score,
+      wave: Number.isFinite(item.wave) ? Math.max(1, Math.floor(item.wave)) : 1,
+      kills: Number.isFinite(item.kills) ? Math.max(0, Math.floor(item.kills)) : 0,
+      gold: Number.isFinite(item.gold) ? Math.max(0, Math.floor(item.gold)) : 0,
+      classId: sanitizeClassId(item.classId),
+      mode: item.mode === 'coop' ? 'coop' : 'solo',
+      modifier: sanitizeRunModifier(item.modifier),
+      createdAt: Number.isFinite(item.createdAt) ? item.createdAt : 0,
+    });
+  }
+  parsed.sort(compareHighScores);
+  const deduped: LocalScoreEntry[] = [];
+  const seenIds = new Set<string>();
+  for (const entry of parsed) {
+    if (seenIds.has(entry.id)) continue;
+    seenIds.add(entry.id);
+    deduped.push(entry);
+    if (deduped.length >= MAX_HIGH_SCORES) break;
+  }
+  return deduped;
+}
+
+export function getDailyScoresForDate(
+  data: ProgressionData | undefined,
+  dateKey?: string | null
+): LocalScoreEntry[] {
+  if (!data) return [];
+  if (dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    return data.dailyHighScoresByDate?.[dateKey] ?? [];
+  }
+  return data.dailyHighScores ?? [];
+}
+
 export function loadProgression(): ProgressionData {
   const empty = createEmptyProgression();
   try {
@@ -321,27 +366,17 @@ export function loadProgression(): ProgressionData {
         }
       }
     }
-    const dailyScores: LocalScoreEntry[] = [];
-    if (Array.isArray(p.dailyHighScores)) {
-      for (const item of p.dailyHighScores) {
-        if (!item || typeof item !== 'object') continue;
-        const score = Number.isFinite(item.score) ? Math.max(0, Math.floor(item.score)) : 0;
-        if (score <= 0) continue;
-        dailyScores.push({
-          id: typeof item.id === 'string' ? item.id.slice(0, 64) : `daily_${dailyScores.length}`,
-          initials: sanitizeInitials(item.initials) || 'HERO',
-          score,
-          wave: Number.isFinite(item.wave) ? Math.max(1, Math.floor(item.wave)) : 1,
-          kills: Number.isFinite(item.kills) ? Math.max(0, Math.floor(item.kills)) : 0,
-          gold: Number.isFinite(item.gold) ? Math.max(0, Math.floor(item.gold)) : 0,
-          classId: sanitizeClassId(item.classId),
-          mode: item.mode === 'coop' ? 'coop' : 'solo',
-          modifier: sanitizeRunModifier(item.modifier),
-          createdAt: Number.isFinite(item.createdAt) ? item.createdAt : 0,
-        });
+    const dailyScores = sanitizeDailyScoreList(p.dailyHighScores);
+    const dailyByDate: Record<string, LocalScoreEntry[]> = {};
+    if (p.dailyHighScoresByDate && typeof p.dailyHighScoresByDate === 'object') {
+      for (const [k, v] of Object.entries(p.dailyHighScoresByDate)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+        const cleanList = sanitizeDailyScoreList(v);
+        if (cleanList.length > 0) {
+          dailyByDate[k] = cleanList;
+        }
       }
     }
-    dailyScores.sort(compareHighScores);
     return {
       discoveredEnemies: uniqueStrings<Exclude<EnemyKind, 'boss'>>(p.discoveredEnemies, VALID_ENEMY_SET),
       discoveredBosses: uniqueStrings<BossKind>(p.discoveredBosses, VALID_BOSS_SET),
@@ -355,7 +390,8 @@ export function loadProgression(): ProgressionData {
       bestCombo: Number.isFinite(p.bestCombo) ? Math.max(0, Math.floor(p.bestCombo!)) : 0,
       merchantBuys: Number.isFinite(p.merchantBuys) ? Math.max(0, Math.floor(p.merchantBuys!)) : 0,
       dailyBestScore: dailyBest,
-      dailyHighScores: dailyScores.slice(0, MAX_HIGH_SCORES),
+      dailyHighScores: dailyScores,
+      dailyHighScoresByDate: dailyByDate,
     };
   } catch {
     return empty;
@@ -419,17 +455,27 @@ export function insertDailyHighScore(
 ): ProgressionData {
   const cleanScore = Math.max(0, Math.floor(entry.score));
   if (cleanScore <= 0) return data;
+  const maxEntries = Math.max(0, limit);
+  const cleanEntry: LocalScoreEntry = { ...entry, score: cleanScore };
   const nextDailyBest = { ...data.dailyBestScore };
   if (cleanScore > (nextDailyBest[dateKey] ?? 0)) {
     nextDailyBest[dateKey] = cleanScore;
   }
-  const existing = data.dailyHighScores.filter((e) => e.id !== entry.id);
-  existing.push({ ...entry, score: cleanScore });
-  existing.sort(compareHighScores);
+  const existingGlobal = data.dailyHighScores.filter((e) => e.id !== entry.id);
+  existingGlobal.push(cleanEntry);
+  existingGlobal.sort(compareHighScores);
+
+  const nextByDate = { ...(data.dailyHighScoresByDate ?? {}) };
+  const dateList = (nextByDate[dateKey] ?? []).filter((e) => e.id !== entry.id);
+  dateList.push(cleanEntry);
+  dateList.sort(compareHighScores);
+  nextByDate[dateKey] = dateList.slice(0, maxEntries);
+
   return {
     ...data,
     dailyBestScore: nextDailyBest,
-    dailyHighScores: existing.slice(0, Math.max(0, limit)),
+    dailyHighScores: existingGlobal.slice(0, maxEntries),
+    dailyHighScoresByDate: nextByDate,
   };
 }
 
@@ -463,6 +509,8 @@ export interface SavedSoloRun {
   entrySide: DoorSide;
   victoryShown: boolean;
   endlessActive: boolean;
+  inMerchantRoom?: boolean;
+  pendingUpgradeIds?: UpgradeId[];
 }
 
 const VALID_BIOME_SET = new Set<string>(BIOME_ORDER);
@@ -499,6 +547,7 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
       ? r.dailyDateKey
       : null;
 
+  const pendingUpgradeIds = uniqueStrings<UpgradeId>(r.pendingUpgradeIds, VALID_UPGRADE_SET).slice(0, 3);
   return {
     version: 1,
     savedAt: typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : Date.now(),
@@ -527,6 +576,8 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
     entrySide,
     victoryShown: Boolean(r.victoryShown),
     endlessActive: Boolean(r.endlessActive),
+    inMerchantRoom: Boolean(r.inMerchantRoom),
+    ...(pendingUpgradeIds.length > 0 ? { pendingUpgradeIds } : {}),
   };
 }
 

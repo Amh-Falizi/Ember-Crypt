@@ -95,9 +95,6 @@ export interface HudSnapshot {
   defeatSkipReady?: boolean;
   // Co-op multiplayer metadata
   isCoop: boolean;
-  coopStatus: 'idle' | 'connecting' | 'connected' | 'error';
-  coopError: string;
-  coopRoomCode: string;
   coopPlayerId: string;
   coopSlot: number;
   coopIsHost: boolean;
