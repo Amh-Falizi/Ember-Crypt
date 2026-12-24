@@ -1,0 +1,74 @@
+# Ember Crypt
+
+A retro 16-bit pixel-art, top-down action roguelike set in a torch-lit dungeon.
+
+## About
+
+Fight through waves of enemies in procedurally arranged chambers, defeat elite
+enemies and bosses, and stack upgrades with synergies to survive deeper runs.
+Progress, unlocks, and high scores are saved locally, and a new seeded daily
+run is available every day.
+
+## Features
+
+- **Action rogue-like combat** — melee attacks, dashes, finishers, and combo
+  tiers, with lava pools, spike traps, shifting blocks, and environmental
+  hazards.
+- **Builds and progression** — character classes, upgrade synergies, curses,
+  merchant pedestals, boss encounters, and unlockable feats.
+- **Daily runs and leaderboards** — seeded daily runs with daily and
+  modifier-based high-score boards, plus saved solo-run progress.
+- **Local couch co-op** — play with multiple local players on remappable
+  keyboards and gamepads.
+- **Play anywhere** — keyboard, gamepad, and on-screen touch controls;
+  installable as a PWA; retro chiptune-style sound effects and music.
+- **Offline and desktop builds** — play from a single standalone HTML file or
+  build a Windows desktop app. See [PACKAGING.md](./PACKAGING.md).
+
+## Controls
+
+| Action | Keys |
+| --- | --- |
+| Move | WASD / Arrow keys |
+| Attack | Space / Z / J |
+| Dash | Shift / X / K |
+| Aim (hold) | C / L |
+| Pause | Esc / P |
+| Toggle sound effects | M |
+| Toggle music | N |
+
+Controls can be remapped for couch co-op keyboards and gamepads from the
+in-game options.
+
+## Tech Stack
+
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS 4
+- **Game engine:** Custom canvas engine (`src/game/`) with seeded RNG,
+  progression saving, and per-mode high-score boards
+- **Server:** Node.js + Express (`server.ts`)
+- **Desktop:** Electron + electron-builder
+
+## Run Locally
+
+```bash
+npm install
+npm run dev
+```
+
+Then open <http://localhost:3000> (set the `PORT` environment variable to use
+a different port).
+
+## Build
+
+```bash
+npm run build          # production web build
+npm run preview        # preview the production build
+npm run build:standalone  # single-file offline build (see PACKAGING.md)
+npm run dist:win       # Windows desktop builds (see PACKAGING.md)
+npm run lint           # type-check with tsc --noEmit
+```
+
+## License
+
+No license has been granted for this code; all rights reserved.
+Copyright (c) 2026 Amir Hossein Falizi.
