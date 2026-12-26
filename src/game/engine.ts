@@ -11,6 +11,7 @@ import {
   drawChamberWipe as drawChamberWipeImpl,
   drawFinisherPrimedGlint as drawFinisherPrimedGlintImpl,
   drawLavaPools as drawLavaPoolsImpl,
+  drawMerchantKeeper as drawMerchantKeeperImpl,
   drawMiniText as drawMiniTextImpl,
   drawPedestals as drawPedestalsImpl,
   drawShieldPlate as drawShieldPlateImpl,
@@ -40,6 +41,28 @@ import {
   saveSoloRun,
   unlockFeat,
 } from './progression';
+import {
+  BIOME_BANNERS,
+  BOSS_INTRO_PAUSE_SECONDS,
+  BOSS_STORY,
+  BossIntroSnapshot,
+  CLASS_STORY,
+  DialogueVoice,
+  MERCHANT_ACCENT,
+  MERCHANT_BROKE_QUIPS,
+  MERCHANT_NPC_X,
+  MERCHANT_NPC_Y,
+  MERCHANT_PURCHASE_QUIPS,
+  MERCHANT_RESTOCK_QUIPS,
+  MerchantBubbleSnapshot,
+  nextRotatingQuip,
+  pickMerchantGreeting,
+  SHRINE_STORY,
+  SHRINE_WHISPER_RADIUS,
+  StoryAnchorTarget,
+  StoryBannerKind,
+  StoryBannerSnapshot,
+} from './story';
 export type { HudSnapshot, NearbyPedestalInfo };
 import {
   ActivePowerUp,
@@ -480,9 +503,21 @@ export class EmberCryptEngine {
   private hitFlashes = DEFAULT_USER_SETTINGS.hitFlashes;
   private damageNumbers = DEFAULT_USER_SETTINGS.damageNumbers;
   private directionalPointers = DEFAULT_USER_SETTINGS.directionalPointers;
+  private storyText = DEFAULT_USER_SETTINGS.storyText;
   private touchControlsMode: TouchControlsMode = DEFAULT_USER_SETTINGS.touchControlsMode;
   private optionsModalOpen = false;
   private wasPausedBeforeOptions = false;
+  private storySeq = 1;
+  private storyBanner: StoryBannerSnapshot | null = null;
+  private bossIntro: BossIntroSnapshot | null = null;
+  private merchantBubble: MerchantBubbleSnapshot | null = null;
+  private merchantBuyQuipIdx = -1;
+  private merchantBrokeQuipIdx = -1;
+  private merchantRestockQuipIdx = -1;
+  private lastBiomeBannerShown: BiomeId | null = null;
+  private whisperedShrineIds = new Set<number>();
+  private bossHalfSpokenIds = new Set<number>();
+  private coopDownedPlayerIds = new Set<string>();
 
   private wave = 1;
   private waveBannerTimer = 0;
@@ -672,6 +707,7 @@ export class EmberCryptEngine {
     this.damageNumbers = records.damageNumbers ?? DEFAULT_USER_SETTINGS.damageNumbers;
     this.directionalPointers =
       records.directionalPointers ?? DEFAULT_USER_SETTINGS.directionalPointers;
+    this.storyText = records.storyText ?? DEFAULT_USER_SETTINGS.storyText;
     this.touchControlsMode = sanitizeTouchControlsMode(records.touchControlsMode);
     this.selectedClass = records.selectedClass;
     this.savedSelectedClass = records.selectedClass;
@@ -887,11 +923,21 @@ export class EmberCryptEngine {
     this.localInput.clear();
 
     this.netSnapshot = room.getSnapshot(true);
+    this.clearStoryState();
+    this.lastBiomeBannerShown = this.netSnapshot.biome;
     this.ensureRoomBackground(this.netSnapshot.biome, this.netSnapshot.roomShape);
     this.mode = 'playing';
     this.audio.unlock();
     this.audio.sfxMenuClick();
     this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
+    this.showStoryBanner(
+      'biome',
+      'biome',
+      BIOME_DEFS[this.netSnapshot.biome].name,
+      BIOME_BANNERS[this.netSnapshot.biome],
+      BIOME_DEFS[this.netSnapshot.biome].accent,
+      2.6
+    );
     this.syncBodyState();
     this.emitHud();
   }
@@ -991,6 +1037,19 @@ export class EmberCryptEngine {
                   : PALETTE_HEX.ember;
           this.spawnBurst(ev.x, ev.y, ev.kind === 'boss' ? 28 : 14, c, 70);
           this.audio.sfxEnemyPop();
+          if (ev.kind === 'boss') {
+            const bKind = this.activeBossKind ?? 'crypt_knight';
+            const bDef = getBossDef(bKind);
+            this.showStoryBanner(
+              'boss_defeat',
+              'boss',
+              bDef.name,
+              BOSS_STORY[bKind].defeat,
+              bDef.accent,
+              2.8,
+              { kind: 'boss', fallbackX: ev.x, fallbackY: ev.y, headOffsetY: 18 }
+            );
+          }
           break;
         }
         case 'crate':
@@ -1142,6 +1201,7 @@ export class EmberCryptEngine {
           this.spawnBurst(160, 48, 22, getBossDef(ev.bossKind).accent, 65);
           this.audio.sfxBossSlam();
           this.syncMusicState(this.bossKindToMusicTrack(ev.bossKind));
+          this.triggerBossIntro(ev.bossKind, undefined, 160, 48);
           break;
         case 'wave':
           if (ev.wave > 1) this.audio.sfxWaveStart();
@@ -1210,6 +1270,25 @@ export class EmberCryptEngine {
           this.audio.sfxChamberWipe();
           if (ev.isMerchantRoom) {
             this.spawnFloatText('MERCHANT', 160, 62, PALETTE_HEX.gold);
+            this.whisperedShrineIds.clear();
+            this.openMerchantBubbleGreeting(
+              this.netSnapshot?.wave ?? this.wave,
+              this.netSnapshot?.players.length ?? 2
+            );
+          } else {
+            this.merchantBubble = null;
+            this.whisperedShrineIds.clear();
+            if (this.lastBiomeBannerShown !== ev.biome) {
+              this.lastBiomeBannerShown = ev.biome;
+              this.showStoryBanner(
+                'biome',
+                'biome',
+                BIOME_DEFS[ev.biome].name,
+                BIOME_BANNERS[ev.biome],
+                BIOME_DEFS[ev.biome].accent,
+                2.6
+              );
+            }
           }
           break;
         case 'shatter':
@@ -1277,6 +1356,9 @@ export class EmberCryptEngine {
           this.spawnBurst(ev.x, ev.y, 14, ev.accent, 52, 2);
           this.spawnFloatText(ev.label, ev.x, ev.y - 14, ev.accent);
           this.audio.sfxPurchase();
+          if (this.netSnapshot?.inMerchantRoom) {
+            this.setMerchantBubbleQuip(ev.label === 'RESTOCKED' ? 'restock' : 'purchase');
+          }
           break;
         case 'shrine_accept':
           this.burstRings.push({
@@ -1292,10 +1374,24 @@ export class EmberCryptEngine {
           this.spawnFloatText(ev.label, ev.x, ev.y - 16, ev.accent);
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
           this.audio.sfxShrineAccept();
+          if (ev.curseId && SHRINE_STORY[ev.curseId]) {
+            this.showStoryBanner(
+              'shrine_accept',
+              'shrine',
+              CURSE_DEFS[ev.curseId].name,
+              SHRINE_STORY[ev.curseId].accept,
+              CURSE_DEFS[ev.curseId].accent,
+              2.6,
+              { kind: 'shrine', fallbackX: ev.x, fallbackY: ev.y, headOffsetY: 16 }
+            );
+          }
           break;
         case 'pedestal_denied':
           this.spawnFloatText('LOW GOLD', ev.x, ev.y - 14, PALETTE_HEX.crimson);
           this.audio.sfxDenied();
+          if (this.netSnapshot?.inMerchantRoom) {
+            this.setMerchantBubbleQuip('broke');
+          }
           break;
         case 'shield_block':
           this.spawnBurst(ev.x, ev.y, 6, PALETTE_HEX.steel, 44, 1);
@@ -1416,6 +1512,14 @@ export class EmberCryptEngine {
     }
 
     if (this.mode === 'title') {
+      return;
+    }
+
+    if (this.bossIntro) {
+      if (code === 'Space' || code === 'Enter' || code === 'Escape') {
+        e.preventDefault();
+        this.dismissBossIntro();
+      }
       return;
     }
 
@@ -1626,6 +1730,34 @@ export class EmberCryptEngine {
       this.spawnBurst(this.px, this.py, 18, PALETTE_HEX.crimson, 72, 2);
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.65);
     }
+    const heroCls =
+      !isSolo && this.netSnapshot
+        ? (this.netSnapshot.players.find((p) => p.id === this.coopPlayerId)?.classId ??
+          this.netSnapshot.players[0]?.classId ??
+          this.selectedClass)
+        : this.selectedClass;
+    const heroDef = CLASS_DEFS[heroCls];
+    const heroPos =
+      !isSolo && this.netSnapshot
+        ? (this.netSnapshot.players.find((p) => p.id === this.coopPlayerId) ??
+          this.netSnapshot.players[0] ?? { x: this.px, y: this.py })
+        : { x: this.px, y: this.py };
+    this.bossIntro = null;
+    this.showStoryBanner(
+      'hero_defeat',
+      'hero',
+      heroDef.name,
+      CLASS_STORY[heroCls].defeat,
+      heroDef.accent,
+      Math.max(2.6, this.defeatDuration + 0.2),
+      {
+        kind: 'hero',
+        playerId: !isSolo ? this.coopPlayerId : undefined,
+        fallbackX: heroPos.x,
+        fallbackY: heroPos.y,
+        headOffsetY: 13,
+      }
+    );
     if (!this.defeatSfxPlayed) {
       this.defeatSfxPlayed = true;
       this.audio.sfxGameOver();
@@ -1691,6 +1823,180 @@ export class EmberCryptEngine {
   public playMenuClick(): void {
     this.audio.unlock();
     this.audio.sfxMenuClick();
+  }
+
+  public playTypeBlip(voice: DialogueVoice = 'narrator'): void {
+    this.audio.sfxTypeBlip(voice);
+  }
+
+  public dismissBossIntro(): void {
+    if (!this.bossIntro) return;
+    this.bossIntro = null;
+    this.emitHud();
+  }
+
+  private clearStoryState(): void {
+    this.storyBanner = null;
+    this.bossIntro = null;
+    this.merchantBubble = null;
+    this.lastBiomeBannerShown = null;
+    this.whisperedShrineIds.clear();
+    this.bossHalfSpokenIds.clear();
+    this.coopDownedPlayerIds.clear();
+  }
+
+  public getStoryAnchor(target?: StoryAnchorTarget | null): { x: number; y: number } | null {
+    if (!target) return null;
+    const headOffset = target.headOffsetY ?? 12;
+    if (target.kind === 'merchant') {
+      return { x: MERCHANT_NPC_X, y: MERCHANT_NPC_Y - headOffset };
+    }
+    if (target.kind === 'hero') {
+      if (this.isCoop && this.netSnapshot) {
+        const preferred = target.playerId
+          ? this.netSnapshot.players.find((p) => p.id === target.playerId)
+          : undefined;
+        const me =
+          preferred ??
+          this.netSnapshot.players.find((p) => p.id === this.coopPlayerId) ??
+          this.netSnapshot.players[0];
+        if (me) return { x: me.x, y: me.y - headOffset };
+      }
+      return { x: this.px, y: this.py - headOffset };
+    }
+    if (target.kind === 'boss') {
+      if (this.isCoop && this.netSnapshot) {
+        const boss =
+          (target.entityId !== undefined
+            ? this.netSnapshot.enemies.find((e) => e.id === target.entityId)
+            : undefined) ?? this.netSnapshot.enemies.find((e) => e.kind === 'boss');
+        if (boss) return { x: boss.x, y: boss.y - headOffset };
+      } else {
+        const boss =
+          (target.entityId !== undefined
+            ? this.enemies.find((e) => e.id === target.entityId)
+            : undefined) ?? this.enemies.find((e) => e.kind === 'boss');
+        if (boss) return { x: boss.x, y: boss.y - headOffset };
+      }
+      return { x: target.fallbackX, y: target.fallbackY - headOffset };
+    }
+    if (target.kind === 'shrine') {
+      if (this.isCoop && this.netSnapshot?.pedestals && target.entityId !== undefined) {
+        const pk = this.netSnapshot.pedestals.find((p) => p.id === target.entityId);
+        if (pk) return { x: pk.x, y: pk.y - headOffset };
+      } else if (target.entityId !== undefined) {
+        const pk = this.pedestals.find((p) => p.id === target.entityId);
+        if (pk) return { x: pk.x, y: pk.y - headOffset };
+      }
+      return { x: target.fallbackX, y: target.fallbackY - headOffset };
+    }
+    return { x: target.fallbackX, y: target.fallbackY };
+  }
+
+  private showStoryBanner(
+    kind: StoryBannerKind,
+    voice: DialogueVoice,
+    speaker: string,
+    text: string,
+    accent: string,
+    durationSec = 2.8,
+    anchor?: StoryAnchorTarget
+  ): void {
+    if (!this.storyText) return;
+    this.storyBanner = {
+      id: this.storySeq++,
+      kind,
+      voice,
+      speaker,
+      text,
+      accent,
+      remainingSec: durationSec,
+      durationSec,
+      anchor,
+    };
+    this.emitHud();
+  }
+
+  private triggerBossIntro(
+    bossKind: BossKind,
+    entityId?: number,
+    fallbackX = GAME_W / 2,
+    fallbackY = 74
+  ): void {
+    if (!this.storyText) return;
+    const def = getBossDef(bossKind);
+    this.bossIntro = {
+      id: this.storySeq++,
+      bossKind,
+      name: def.name,
+      text: BOSS_STORY[bossKind].intro,
+      accent: def.accent,
+      remainingSec: BOSS_INTRO_PAUSE_SECONDS,
+      durationSec: BOSS_INTRO_PAUSE_SECONDS,
+      anchor: {
+        kind: 'boss',
+        entityId,
+        fallbackX,
+        fallbackY,
+        headOffsetY: 18,
+      },
+    };
+    this.emitHud();
+  }
+
+  private openMerchantBubbleGreeting(currentWave: number, playerCount: number): void {
+    if (!this.storyText) return;
+    const nextWave = currentWave + 1;
+    const nextWaveIsBoss = this.selectedModifier === 'boss_rush' || (nextWave >= 5 && nextWave % 5 === 0);
+    const hasMetMerchant = Boolean(this.progression.hasMetMerchant) || this.progression.merchantBuys > 0;
+    const text = pickMerchantGreeting({
+      nextWaveIsBoss,
+      playerCount,
+      defeatedBossCount: new Set(this.progression.defeatedBosses).size,
+      victories: this.progression.victories,
+      totalKills: this.progression.totalKills,
+      hasMetMerchant,
+    });
+    if (!this.progression.hasMetMerchant) {
+      this.progression.hasMetMerchant = true;
+      saveProgression(this.progression);
+    }
+    this.merchantBubble = {
+      seq: this.storySeq++,
+      text,
+      accent: MERCHANT_ACCENT,
+      anchor: {
+        kind: 'merchant',
+        fallbackX: MERCHANT_NPC_X,
+        fallbackY: MERCHANT_NPC_Y,
+        headOffsetY: 15,
+      },
+    };
+    this.emitHud();
+  }
+
+  private setMerchantBubbleQuip(kind: 'purchase' | 'broke' | 'restock'): void {
+    if (!this.storyText) return;
+    const anchor: StoryAnchorTarget = {
+      kind: 'merchant',
+      fallbackX: MERCHANT_NPC_X,
+      fallbackY: MERCHANT_NPC_Y,
+      headOffsetY: 15,
+    };
+    if (kind === 'purchase') {
+      const res = nextRotatingQuip(MERCHANT_PURCHASE_QUIPS, this.merchantBuyQuipIdx);
+      this.merchantBuyQuipIdx = res.index;
+      this.merchantBubble = { seq: this.storySeq++, text: res.text, accent: MERCHANT_ACCENT, anchor };
+    } else if (kind === 'broke') {
+      const res = nextRotatingQuip(MERCHANT_BROKE_QUIPS, this.merchantBrokeQuipIdx);
+      this.merchantBrokeQuipIdx = res.index;
+      this.merchantBubble = { seq: this.storySeq++, text: res.text, accent: '#ff7b8a', anchor };
+    } else {
+      const res = nextRotatingQuip(MERCHANT_RESTOCK_QUIPS, this.merchantRestockQuipIdx);
+      this.merchantRestockQuipIdx = res.index;
+      this.merchantBubble = { seq: this.storySeq++, text: res.text, accent: '#38b6d6', anchor };
+    }
+    this.emitHud();
   }
 
   private prefersReducedMotion(): boolean {
@@ -1852,11 +2158,23 @@ export class EmberCryptEngine {
       this.runRng = Math.random;
     }
     this.clearCurrentSoloCheckpoint();
+    this.clearStoryState();
     this.progression.totalRuns += 1;
     saveProgression(this.progression);
     this.mode = 'playing';
     this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
     this.beginWave(1);
+    const clsDef = CLASS_DEFS[this.selectedClass];
+    this.showStoryBanner(
+      'class',
+      'hero',
+      clsDef.name,
+      CLASS_STORY[this.selectedClass].opening,
+      clsDef.accent,
+      3.1,
+      { kind: 'hero', fallbackX: this.px, fallbackY: this.py, headOffsetY: 13 }
+    );
+    this.lastBiomeBannerShown = this.biome;
     this.syncBodyState();
     this.emitHud();
   }
@@ -2208,6 +2526,7 @@ export class EmberCryptEngine {
     this.selectedModifier = this.savedSelectedModifier;
     this.activeDailyDateKey = null;
     this.runRng = Math.random;
+    this.clearStoryState();
     this.titleView = 'main';
     this.mode = 'title';
     this.syncMusicState();
@@ -2291,6 +2610,19 @@ export class EmberCryptEngine {
     this.emitHud();
   }
 
+  public setStoryText(enabled: boolean): void {
+    this.storyText = Boolean(enabled);
+    if (!this.storyText) {
+      this.storyBanner = null;
+      this.bossIntro = null;
+      this.merchantBubble = null;
+    }
+    this.persistRecords();
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
   public setTouchControlsMode(mode: TouchControlsMode): void {
     this.touchControlsMode = sanitizeTouchControlsMode(mode);
     this.persistRecords();
@@ -2310,6 +2642,7 @@ export class EmberCryptEngine {
     this.hitFlashes = DEFAULT_USER_SETTINGS.hitFlashes;
     this.damageNumbers = DEFAULT_USER_SETTINGS.damageNumbers;
     this.directionalPointers = DEFAULT_USER_SETTINGS.directionalPointers;
+    this.storyText = DEFAULT_USER_SETTINGS.storyText;
     this.touchControlsMode = DEFAULT_USER_SETTINGS.touchControlsMode;
     this.persistRecords();
     this.audio.sfxMenuClick();
@@ -2578,6 +2911,7 @@ export class EmberCryptEngine {
       hitFlashes: this.hitFlashes,
       damageNumbers: this.damageNumbers,
       directionalPointers: this.directionalPointers,
+      storyText: this.storyText,
       touchControlsMode: this.touchControlsMode,
       selectedClass: this.savedSelectedClass,
       lastInitials: this.lastInitials,
@@ -2900,8 +3234,9 @@ export class EmberCryptEngine {
 
     const spawnObstacles = kind === 'bat' ? this.getFlyingObstacles() : this.getSolidObstacles();
     const pos = resolveWorldObstacles(sx, sy, stats.radius, spawnObstacles);
+    const enemyId = this.nextId++;
     this.enemies.push({
-      id: this.nextId++,
+      id: enemyId,
       kind,
       bossKind,
       x: pos.x,
@@ -2949,6 +3284,7 @@ export class EmberCryptEngine {
       this.waveBannerTimer = 2.0;
       this.audio.sfxBossSlam();
       this.syncMusicState(this.bossKindToMusicTrack(bossKind));
+      this.triggerBossIntro(bossKind, enemyId, pos.x, pos.y);
     } else if (isChampion) {
       this.spawnFloatText('CHAMPION!', pos.x, pos.y - 14, PALETTE_HEX.gold);
       this.audio.sfxWaveStart();
@@ -3189,6 +3525,29 @@ export class EmberCryptEngine {
       return;
     }
 
+    if (this.bossIntro) {
+      this.bossIntro = {
+        ...this.bossIntro,
+        remainingSec: this.bossIntro.remainingSec - dt,
+      };
+      if (this.bossIntro.remainingSec <= 0) {
+        this.bossIntro = null;
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (this.storyBanner) {
+      this.storyBanner = {
+        ...this.storyBanner,
+        remainingSec: this.storyBanner.remainingSec - dt,
+      };
+      if (this.storyBanner.remainingSec <= 0) {
+        this.storyBanner = null;
+        this.emitHud();
+      }
+    }
+
     if (this.waveBannerTimer > 0) {
       this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
     }
@@ -3413,7 +3772,9 @@ export class EmberCryptEngine {
         this.merchantBuysInVisit,
         false
       );
+      this.whisperedShrineIds.clear();
       this.openSoloDoors(false);
+      this.openMerchantBubbleGreeting(this.wave, 1);
       this.saveCurrentSoloCheckpoint();
       this.emitHud();
       return;
@@ -3421,7 +3782,20 @@ export class EmberCryptEngine {
 
     this.inMerchantRoom = false;
     this.merchantBuysInVisit = 0;
+    this.merchantBubble = null;
+    this.whisperedShrineIds.clear();
     this.pedestals = [];
+    if (this.lastBiomeBannerShown !== door.targetBiome) {
+      this.lastBiomeBannerShown = door.targetBiome;
+      this.showStoryBanner(
+        'biome',
+        'biome',
+        BIOME_DEFS[door.targetBiome].name,
+        BIOME_BANNERS[door.targetBiome],
+        BIOME_DEFS[door.targetBiome].accent,
+        2.6
+      );
+    }
     this.beginWave(this.wave + 1);
   }
 
@@ -3461,6 +3835,24 @@ export class EmberCryptEngine {
         nearestDist = d;
         nearestId = pk.id;
       }
+      if (
+        pk.kind === 'shrine' &&
+        pk.curseId &&
+        d <= SHRINE_WHISPER_RADIUS &&
+        !this.whisperedShrineIds.has(pk.id)
+      ) {
+        this.whisperedShrineIds.add(pk.id);
+        const def = CURSE_DEFS[pk.curseId];
+        this.showStoryBanner(
+          'shrine_whisper',
+          'shrine',
+          def.name,
+          SHRINE_STORY[pk.curseId].whisper,
+          def.accent,
+          3.0,
+          { kind: 'shrine', entityId: pk.id, fallbackX: pk.x, fallbackY: pk.y, headOffsetY: 16 }
+        );
+      }
     }
     if (nearestId !== this.lastNearbyPedestalId) {
       this.lastNearbyPedestalId = nearestId;
@@ -3475,6 +3867,9 @@ export class EmberCryptEngine {
         this.pedestalDeniedCooldown.set(pk.id, 0.9);
         this.audio.sfxDenied();
         this.spawnFloatText('LOW GOLD', pk.x, pk.y - 14, PALETTE_HEX.crimson);
+        if (this.inMerchantRoom) {
+          this.setMerchantBubbleQuip('broke');
+        }
       }
       return false;
     }
@@ -3500,6 +3895,9 @@ export class EmberCryptEngine {
       this.audio.sfxPurchase();
       this.spawnBurst(pk.x, pk.y, 14, pk.accent, 52, 2);
       this.spawnFloatText('RESTOCKED', pk.x, pk.y - 14, pk.accent);
+      if (this.inMerchantRoom) {
+        this.setMerchantBubbleQuip('restock');
+      }
       this.emitHud();
       return true;
     }
@@ -3534,6 +3932,15 @@ export class EmberCryptEngine {
       this.spawnFloatText(def.name, pk.x, pk.y - 16, def.accent);
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.3);
       this.audio.sfxShrineAccept();
+      this.showStoryBanner(
+        'shrine_accept',
+        'shrine',
+        def.name,
+        SHRINE_STORY[pk.curseId].accept,
+        def.accent,
+        2.6,
+        { kind: 'shrine', entityId: pk.id, fallbackX: pk.x, fallbackY: pk.y, headOffsetY: 16 }
+      );
       this.emitHud();
       return false;
     }
@@ -3597,6 +4004,9 @@ export class EmberCryptEngine {
 
     this.spawnBurst(pk.x, pk.y, 14, pk.accent, 52, 2);
     this.audio.sfxPurchase();
+    if (this.inMerchantRoom) {
+      this.setMerchantBubbleQuip('purchase');
+    }
     this.saveCurrentSoloCheckpoint();
     this.emitHud();
     return false;
@@ -4322,6 +4732,26 @@ export class EmberCryptEngine {
 
     if (
       e.kind === 'boss' &&
+      e.hp > 0 &&
+      e.hp <= e.maxHp * 0.5 &&
+      !this.bossHalfSpokenIds.has(e.id)
+    ) {
+      this.bossHalfSpokenIds.add(e.id);
+      const bKind = e.bossKind ?? 'crypt_knight';
+      const bDef = getBossDef(bKind);
+      this.showStoryBanner(
+        'boss_mid',
+        'boss',
+        bDef.name,
+        BOSS_STORY[bKind].halfHp,
+        bDef.accent,
+        2.8,
+        { kind: 'boss', entityId: e.id, fallbackX: e.x, fallbackY: e.y, headOffsetY: 18 }
+      );
+    }
+
+    if (
+      e.kind === 'boss' &&
       !e.bossMidDropDone &&
       e.hp > 0 &&
       e.hp <= e.maxHp * 0.55
@@ -4361,6 +4791,17 @@ export class EmberCryptEngine {
       this.announceFeat('slayer_100');
     }
     if (e.kind === 'boss') {
+      const bKind = e.bossKind ?? 'crypt_knight';
+      const bDef = getBossDef(bKind);
+      this.showStoryBanner(
+        'boss_defeat',
+        'boss',
+        bDef.name,
+        BOSS_STORY[bKind].defeat,
+        bDef.accent,
+        2.8,
+        { kind: 'boss', fallbackX: e.x, fallbackY: e.y, headOffsetY: 18 }
+      );
       const unlocked = recordProgressionBossDefeated(this.progression, e.bossKind);
       if (unlocked.length > 0) {
         this.recentFeat = unlocked[unlocked.length - 1];
@@ -5395,14 +5836,7 @@ export class EmberCryptEngine {
         continue;
       }
 
-      if (
-        arrowLanded ||
-        pr.life <= 0 ||
-        pr.x < ROOM_LEFT ||
-        pr.x > ROOM_RIGHT ||
-        pr.y < ROOM_TOP ||
-        pr.y > ROOM_BOTTOM
-      ) {
+      if (arrowLanded || pr.life <= 0) {
         this.spawnBurst(
           pr.x,
           pr.y + (pr.drop ?? 0),
@@ -5414,48 +5848,104 @@ export class EmberCryptEngine {
         continue;
       }
 
-      // Check solid cavern rock walls (projectiles fly freely over open chasms!)
-      if (isPointInSolidRock(this.roomShape, pr.x, pr.y)) {
-        this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.steel, 30);
-        this.projectiles.splice(i, 1);
-        continue;
-      }
-
-      // Check pillars & props
-      let blocked = false;
-      for (const pillar of this.pillars) {
-        if (
-          pr.x >= pillar.x &&
-          pr.x <= pillar.x + pillar.w &&
-          pr.y >= pillar.y &&
-          pr.y <= pillar.y + pillar.h
-        ) {
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) {
-        this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.steel, 30);
-        this.projectiles.splice(i, 1);
-        continue;
-      }
-
-      for (let j = this.props.length - 1; j >= 0; j--) {
-        const prop = this.props[j];
-        if (
-          pr.x >= prop.x &&
-          pr.x <= prop.x + prop.w &&
-          pr.y >= prop.y &&
-          pr.y <= prop.y + prop.h
-        ) {
-          prop.hp -= 1;
-          if (prop.hp <= 0) this.breakProp(prop, j);
+      const outOfBounds =
+        pr.x < ROOM_LEFT ||
+        pr.x > ROOM_RIGHT ||
+        pr.y < ROOM_TOP ||
+        pr.y > ROOM_BOTTOM;
+      if (outOfBounds) {
+        if (pr.style === 'bone' && pr.boomerangPhase) {
+          pr.x = Math.max(ROOM_LEFT, Math.min(ROOM_RIGHT, pr.x));
+          pr.y = Math.max(ROOM_TOP, Math.min(ROOM_BOTTOM, pr.y));
+          if (pr.boomerangPhase === 'out') {
+            pr.boomerangPhase = 'return';
+            pr.hitPlayerThisPass = false;
+            this.spawnBurst(pr.x, pr.y, 3, PALETTE_HEX.bone, 22);
+          }
+        } else {
+          this.spawnBurst(
+            pr.x,
+            pr.y + (pr.drop ?? 0),
+            4,
+            pr.style === 'bolt' ? PALETTE_HEX.cyan : PALETTE_HEX.bone,
+            28
+          );
           this.projectiles.splice(i, 1);
-          blocked = true;
-          break;
+          continue;
         }
       }
-      if (blocked) continue;
+
+      const reboundBone = () => {
+        pr.x = Math.max(ROOM_LEFT, Math.min(ROOM_RIGHT, pr.x - pr.vx * dt));
+        pr.y = Math.max(ROOM_TOP, Math.min(ROOM_BOTTOM, pr.y - pr.vy * dt));
+        pr.boomerangPhase = 'return';
+        pr.hitPlayerThisPass = false;
+      };
+
+      // Returning boomerang bones arc cleanly back to their thrower instead of vanishing on walls/props
+      const checkSolidObstacles = !(pr.style === 'bone' && pr.boomerangPhase === 'return');
+      if (checkSolidObstacles) {
+        // Check solid cavern rock walls (projectiles fly freely over open chasms!)
+        if (isPointInSolidRock(this.roomShape, pr.x, pr.y)) {
+          this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.steel, 30);
+          if (pr.style === 'bone' && pr.boomerangPhase === 'out') {
+            reboundBone();
+          } else {
+            this.projectiles.splice(i, 1);
+            continue;
+          }
+        }
+
+        // Check pillars & props
+        if (!(pr.style === 'bone' && pr.boomerangPhase === 'return')) {
+          let blocked = false;
+          for (const pillar of this.pillars) {
+            if (
+              pr.x >= pillar.x &&
+              pr.x <= pillar.x + pillar.w &&
+              pr.y >= pillar.y &&
+              pr.y <= pillar.y + pillar.h
+            ) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) {
+            this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.steel, 30);
+            if (pr.style === 'bone' && pr.boomerangPhase === 'out') {
+              reboundBone();
+            } else {
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+          }
+        }
+
+        if (!(pr.style === 'bone' && pr.boomerangPhase === 'return')) {
+          let propHit = false;
+          for (let j = this.props.length - 1; j >= 0; j--) {
+            const prop = this.props[j];
+            if (
+              pr.x >= prop.x &&
+              pr.x <= prop.x + prop.w &&
+              pr.y >= prop.y &&
+              pr.y <= prop.y + prop.h
+            ) {
+              prop.hp -= 1;
+              if (prop.hp <= 0) this.breakProp(prop, j);
+              if (pr.style === 'bone' && pr.boomerangPhase === 'out') {
+                this.spawnBurst(pr.x, pr.y, 3, PALETTE_HEX.bone, 22);
+                reboundBone();
+              } else {
+                this.projectiles.splice(i, 1);
+                propHit = true;
+              }
+              break;
+            }
+          }
+          if (propHit) continue;
+        }
+      }
 
       if (pr.owner === 'player') {
         const derived = computeDerivedCombat(
@@ -5875,12 +6365,13 @@ export class EmberCryptEngine {
     // 2d. Unlocked glowing archway doors between dungeon chambers
     this.drawChamberDoors(ctx, this.doors, this.doorsOpen, null, 0);
 
-    // 2e. Merchant sanctuary overlay + pedestals / cursed shrines
+    // 2e. Merchant sanctuary overlay + keeper NPC + pedestals / cursed shrines
     if (this.inMerchantRoom) {
       ctx.save();
       ctx.fillStyle = 'rgba(247, 207, 79, 0.06)';
       ctx.fillRect(ROOM_LEFT, ROOM_TOP, ROOM_RIGHT - ROOM_LEFT, ROOM_BOTTOM - ROOM_TOP);
       ctx.restore();
+      drawMerchantKeeperImpl(ctx, MERCHANT_NPC_X, MERCHANT_NPC_Y, this.elapsedTime);
     }
     this.drawPedestals(ctx, this.pedestals, this.stats.coins, [{ x: this.px, y: this.py }]);
 
@@ -7212,6 +7703,26 @@ export class EmberCryptEngine {
           interp.walkDist += moveDist + dt * 12;
         }
       }
+      if (p.downed) {
+        if (!this.coopDownedPlayerIds.has(p.id)) {
+          this.coopDownedPlayerIds.add(p.id);
+          const allDown = snap.players.length > 0 && snap.players.every((pl) => pl.downed);
+          if (!allDown && !this.defeatActive) {
+            const clsDef = CLASS_DEFS[p.classId];
+            this.showStoryBanner(
+              'hero_downed',
+              'hero',
+              clsDef.name,
+              CLASS_STORY[p.classId].downed,
+              clsDef.accent,
+              2.4,
+              { kind: 'hero', playerId: p.id, fallbackX: p.x, fallbackY: p.y, headOffsetY: 13 }
+            );
+          }
+        }
+      } else {
+        this.coopDownedPlayerIds.delete(p.id);
+      }
     }
     for (const id of this.interpPlayers.keys()) {
       if (!seenPlayers.has(id)) this.interpPlayers.delete(id);
@@ -7234,6 +7745,48 @@ export class EmberCryptEngine {
         this.coopEnemyDeathTimers.set(e.id, (this.coopEnemyDeathTimers.get(e.id) ?? 0) + dt);
       } else {
         this.coopEnemyDeathTimers.delete(e.id);
+        if (
+          e.kind === 'boss' &&
+          e.hp > 0 &&
+          e.hp <= e.maxHp * 0.5 &&
+          !this.bossHalfSpokenIds.has(e.id)
+        ) {
+          this.bossHalfSpokenIds.add(e.id);
+          const bKind = e.bossKind ?? this.activeBossKind ?? 'crypt_knight';
+          const bDef = getBossDef(bKind);
+          this.showStoryBanner(
+            'boss_mid',
+            'boss',
+            bDef.name,
+            BOSS_STORY[bKind].halfHp,
+            bDef.accent,
+            2.8,
+            { kind: 'boss', entityId: e.id, fallbackX: e.x, fallbackY: e.y, headOffsetY: 18 }
+          );
+        }
+      }
+    }
+    if (snap.inMerchantRoom && snap.pedestals) {
+      for (const pk of snap.pedestals) {
+        if (pk.purchased || pk.kind !== 'shrine' || !pk.curseId) continue;
+        if (this.whisperedShrineIds.has(pk.id)) continue;
+        const near = snap.players.some(
+          (pl) => !pl.downed && Math.hypot(pl.x - pk.x, pl.y - pk.y) <= SHRINE_WHISPER_RADIUS
+        );
+        if (near) {
+          this.whisperedShrineIds.add(pk.id);
+          const def = CURSE_DEFS[pk.curseId];
+          this.showStoryBanner(
+            'shrine_whisper',
+            'shrine',
+            def.name,
+            SHRINE_STORY[pk.curseId].whisper,
+            def.accent,
+            3.0,
+            { kind: 'shrine', entityId: pk.id, fallbackX: pk.x, fallbackY: pk.y, headOffsetY: 16 }
+          );
+          break;
+        }
       }
     }
     for (const id of this.interpEnemies.keys()) {
@@ -7348,6 +7901,7 @@ export class EmberCryptEngine {
       ctx.fillStyle = 'rgba(247, 207, 79, 0.06)';
       ctx.fillRect(ROOM_LEFT, ROOM_TOP, ROOM_RIGHT - ROOM_LEFT, ROOM_BOTTOM - ROOM_TOP);
       ctx.restore();
+      drawMerchantKeeperImpl(ctx, MERCHANT_NPC_X, MERCHANT_NPC_Y, this.elapsedTime);
     }
     this.drawPedestals(
       ctx,
@@ -7822,6 +8376,10 @@ export class EmberCryptEngine {
         this.hitFlashes ? 1 : 0,
         this.damageNumbers ? 1 : 0,
         this.directionalPointers ? 1 : 0,
+        this.storyText ? 1 : 0,
+        this.storyBanner?.id ?? 0,
+        this.bossIntro?.id ?? 0,
+        this.merchantBubble?.seq ?? 0,
         this.touchControlsMode,
         this.defeatActive ? 1 : 0,
         this.upgradeChoices.length,
@@ -7890,7 +8448,11 @@ export class EmberCryptEngine {
         hitFlashes: this.hitFlashes,
         damageNumbers: this.damageNumbers,
         directionalPointers: this.directionalPointers,
+        storyText: this.storyText,
         touchControlsMode: this.touchControlsMode,
+        storyBanner: this.storyBanner,
+        bossIntro: this.bossIntro,
+        merchantBubble: this.merchantBubble,
         isBossWave: snap.isBossWave,
         bossKind: bossDef.id,
         bossName: bossDef.name,
@@ -8005,7 +8567,11 @@ export class EmberCryptEngine {
       hitFlashes: this.hitFlashes,
       damageNumbers: this.damageNumbers,
       directionalPointers: this.directionalPointers,
+      storyText: this.storyText,
       touchControlsMode: this.touchControlsMode,
+      storyBanner: this.storyBanner,
+      bossIntro: this.bossIntro,
+      merchantBubble: this.merchantBubble,
       isBossWave: this.isBossWave,
       bossKind: bossDef.id,
       bossName: bossDef.name,

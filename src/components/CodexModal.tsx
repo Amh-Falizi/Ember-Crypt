@@ -9,16 +9,18 @@ import {
   createEmptyProgression,
 } from '../game/progression';
 import { UPGRADE_POOL } from '../game/rules';
+import { BOSS_STORY, ENEMY_LORE, SHRINE_STORY } from '../game/story';
 import { PixelSkull, PixelUpgradeIcon } from './PixelIcons';
 
 type CodexTab = 'feats' | 'bestiary' | 'upgrades' | 'curses';
 
 interface CodexModalProps {
   progression?: ProgressionData;
+  onReplayIntro?: () => void;
   onClose: () => void;
 }
 
-export const CodexModal: React.FC<CodexModalProps> = ({ progression, onClose }) => {
+export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayIntro, onClose }) => {
   const data = progression ?? createEmptyProgression();
   const [tab, setTab] = React.useState<CodexTab>('feats');
 
@@ -57,13 +59,24 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onClose }) 
               RUNS {data.totalRuns} · KILLS {data.totalKills} · WINS {data.victories} · BEST COMBO {data.bestCombo}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="pixel-btn-secondary px-3 py-1.5 text-[8px] sm:text-[9px] shrink-0"
-          >
-            Close
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onReplayIntro && (
+              <button
+                type="button"
+                onClick={onReplayIntro}
+                className="pixel-btn-secondary px-2.5 py-1.5 text-[7px] sm:text-[8px] text-[#f7cf4f] whitespace-nowrap"
+              >
+                Replay Intro
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="pixel-btn-secondary px-3 py-1.5 text-[8px] sm:text-[9px] whitespace-nowrap"
+            >
+              Close
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="Codex sections">
@@ -168,6 +181,11 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onClose }) 
                         <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
                           {seen ? enemy.trait : 'Encounter this creature inside the crypt.'}
                         </p>
+                        {seen && (
+                          <p className="text-[6px] text-[#b8adc9]/85 italic leading-relaxed border-t border-[#2e223d]/70 pt-1">
+                            {ENEMY_LORE[enemy.kind]}
+                          </p>
+                        )}
                       </div>
                     );
                   })}
@@ -211,6 +229,11 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onClose }) 
                         <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
                           {seen ? boss.trait : 'Face this warden on a boss wave.'}
                         </p>
+                        {seen && (
+                          <p className="text-[6px] text-[#b8adc9]/85 italic leading-relaxed border-t border-[#2e223d]/70 pt-1">
+                            {BOSS_STORY[boss.kind].lore}
+                          </p>
+                        )}
                       </div>
                     );
                   })}
@@ -282,10 +305,15 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onClose }) 
                       </span>
                     </div>
                     {seen ? (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[7px]">
-                        <span className="text-[#6de058]">GIFT: {c.gift}</span>
-                        <span className="text-[#ff6b7a]">COST: {c.curse}</span>
-                      </div>
+                      <>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[7px]">
+                          <span className="text-[#6de058]">GIFT: {c.gift}</span>
+                          <span className="text-[#ff6b7a]">COST: {c.curse}</span>
+                        </div>
+                        <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 italic leading-relaxed border-t border-[#463959]/70 pt-1.5">
+                          {SHRINE_STORY[id].lore}
+                        </p>
+                      </>
                     ) : (
                       <p className="text-[6px] sm:text-[7px] text-[#9ea2b8]">
                         Accept this pact at a merchant shrine to reveal its power.

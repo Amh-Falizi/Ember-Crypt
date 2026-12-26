@@ -556,44 +556,6 @@ const SKELETON_1 = [
   '................',
 ];
 
-const SKELETON_DRAW = [
-  '.....kkkkkk.....',
-  '....kwwwwwwk....',
-  '...kwwaaaawwk...',
-  '...kwwkwwkwwk...',
-  '...kwwkwwkwwk...',
-  '....kwawwawk.kb.',
-  '..kvkkwwwwkkbwnk',
-  '.kvvkawkkwawwwnk',
-  '.kvvkkakkaakbwnk',
-  '..k..kwwwwkkb.k.',
-  '.....kawwak..k..',
-  '.....kw..wk.....',
-  '.....ka..ak.....',
-  '.....kw..wk.....',
-  '.....kk..kk.....',
-  '................',
-];
-
-const SKELETON_RELEASE = [
-  '................',
-  '....kkkkkk......',
-  '...kwwwwwwk.....',
-  '..kwwaaaawwk....',
-  '..kwwkwwkwwk....',
-  '..kwwkwwkwwk.kb.',
-  '...kwawwawk.kbnk',
-  '..kvkwwwwkk.kwnk',
-  '.kvvkakkaak.kbnk',
-  '.kvvkwwwwkk.kbnk',
-  '..k..kawwak..kb.',
-  '....kw...wk.....',
-  '...ka.....ak....',
-  '...kw.....wk....',
-  '...kk.....kk....',
-  '................',
-];
-
 const SKELETON_DEATH_0 = [
   '................',
   '................',

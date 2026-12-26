@@ -19,6 +19,7 @@ import {
   UpgradeId,
 } from '../game/rules';
 import { FEAT_DEFS, getDailyScoresForDate, getUpgradeSynergies } from '../game/progression';
+import { CLASS_STORY } from '../game/story';
 import { HeroPreviewCanvas } from './HeroPreviewCanvas';
 import { PWAInstallButton } from './PWAStatus';
 import {
@@ -1126,7 +1127,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
   return (
     <div
-      className="absolute inset-0 flex flex-col items-center justify-between py-4 px-3 sm:py-6 sm:px-6 pointer-events-auto"
+      className="absolute inset-0 flex flex-col items-center justify-between gap-3 sm:gap-2 py-4 px-3 sm:py-6 sm:px-6 pointer-events-auto"
       role="dialog"
       aria-modal="true"
       aria-label={isVictory ? 'Victory' : 'Game Over'}
@@ -1186,6 +1187,18 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             </>
           )}
         </div>
+
+        {!isVictory && hud.storyText && (
+          <p
+            className="max-w-md text-center text-[7px] sm:text-[8.5px] leading-relaxed text-[#f3e6c5] pixel-text-shadow mt-0.5 px-2"
+            data-testid="gameover-hero-quote"
+          >
+            <span style={{ color: CLASS_DEFS[hud.selectedClass].accent }}>
+              {CLASS_DEFS[hud.selectedClass].name}:
+            </span>{' '}
+            &ldquo;{CLASS_STORY[hud.selectedClass].defeat}&rdquo;
+          </p>
+        )}
       </div>
 
       {/* Center floating initials prompt & Top 10 high score table */}

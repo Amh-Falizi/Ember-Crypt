@@ -2794,6 +2794,7 @@ export interface UserSettings {
   hitFlashes: boolean;
   damageNumbers: boolean;
   directionalPointers: boolean;
+  storyText: boolean;
   touchControlsMode: TouchControlsMode;
 }
 
@@ -2807,6 +2808,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   hitFlashes: true,
   damageNumbers: true,
   directionalPointers: true,
+  storyText: true,
   touchControlsMode: 'auto',
 };
 
@@ -2843,6 +2845,7 @@ export interface PersistedRecords {
   hitFlashes?: boolean;
   damageNumbers?: boolean;
   directionalPointers?: boolean;
+  storyText?: boolean;
   touchControlsMode?: TouchControlsMode;
   selectedClass: ClassId;
   lastInitials: string;
@@ -3010,6 +3013,7 @@ export function loadRecords(): PersistedRecords {
       damageNumbers: parsed.damageNumbers === undefined ? true : Boolean(parsed.damageNumbers),
       directionalPointers:
         parsed.directionalPointers === undefined ? true : Boolean(parsed.directionalPointers),
+      storyText: parsed.storyText === undefined ? true : Boolean(parsed.storyText),
       touchControlsMode: sanitizeTouchControlsMode(parsed.touchControlsMode),
       selectedClass: sanitizeClassId(parsed.selectedClass),
       lastInitials: sanitizeInitials(parsed.lastInitials),

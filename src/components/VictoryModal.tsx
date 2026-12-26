@@ -1,7 +1,14 @@
 import React from 'react';
 import { HudSnapshot } from '../game/hudTypes';
 import { FEAT_DEFS, STANDARD_VICTORY_WAVE } from '../game/progression';
-import { RUN_MODIFIER_DEFS } from '../game/rules';
+import { CLASS_DEFS, RUN_MODIFIER_DEFS } from '../game/rules';
+import {
+  CLASS_STORY,
+  isTrueEndingUnlocked,
+  MERCHANT_TRUE_ENDING_NOD,
+  STANDARD_VICTORY_LINE,
+  TRUE_ENDING_LINES,
+} from '../game/story';
 import { PixelCoin, PixelSkull } from './PixelIcons';
 
 interface VictoryModalProps {
@@ -18,6 +25,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   const milestoneWave = hud.victoryMilestoneWave ?? STANDARD_VICTORY_WAVE;
   const modDef = RUN_MODIFIER_DEFS[hud.activeModifier];
   const featCount = hud.progression?.unlockedFeats.length ?? 0;
+  const trueEnding = isTrueEndingUnlocked(hud.progression?.defeatedBosses);
+  const classDef = CLASS_DEFS[hud.selectedClass];
   const continueBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const finishBtnRef = React.useRef<HTMLButtonElement | null>(null);
 
@@ -45,16 +54,35 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       onKeyDown={handleKeyDown}
     >
       <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col items-center gap-4 text-center">
-        <div className="flex flex-col items-center gap-1.5">
+        <div className="flex flex-col items-center gap-2">
           <span className="text-[7px] sm:text-[8px] text-[#38b6d6] tracking-widest">
-            WAVE {milestoneWave} CLEARED
+            {trueEnding ? `ALL 5 WARDENS SLAIN · WAVE ${milestoneWave}` : `WAVE ${milestoneWave} CLEARED`}
           </span>
           <h2 className="text-lg sm:text-2xl text-[#f7cf4f] pixel-text-shadow">
-            VICTORY!
+            {trueEnding ? 'TRUE ENDING' : 'VICTORY!'}
           </h2>
-          <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
-            The crypt falls silent before you. Claim your glory or descend into Endless waves.
-          </p>
+          {trueEnding ? (
+            <div className="flex flex-col gap-2 w-full bg-[#120c1c]/80 p-3 shadow-[inset_0_0_0_1px_#463959]">
+              <p className="text-[7px] sm:text-[8px] text-[#f4eedc] leading-[1.85] whitespace-pre-line">
+                {TRUE_ENDING_LINES.join('\n')}
+              </p>
+              <p className="text-[6px] sm:text-[7px] text-[#f7cf4f]/90 italic leading-relaxed border-t border-[#2e223d] pt-1.5">
+                &ldquo;{MERCHANT_TRUE_ENDING_NOD}&rdquo;
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
+                {STANDARD_VICTORY_LINE}
+              </p>
+              <p
+                className="text-[6px] sm:text-[7px] italic leading-relaxed"
+                style={{ color: classDef.accent }}
+              >
+                &ldquo;{CLASS_STORY[hud.selectedClass].victory}&rdquo;
+              </p>
+            </div>
+          )}
           {hud.activeModifier !== 'standard' && (
             <span className="text-[7px]" style={{ color: modDef.accent }}>
               {modDef.name}

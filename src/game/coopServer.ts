@@ -3115,56 +3115,95 @@ export class CoopRoom {
         continue;
       }
 
-      if (
-        arrowLanded ||
-        pr.life <= 0 ||
+      if (arrowLanded || pr.life <= 0) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      const outOfBounds =
         pr.x < ROOM_LEFT ||
         pr.x > ROOM_RIGHT ||
         pr.y < ROOM_TOP ||
-        pr.y > ROOM_BOTTOM
-      ) {
-        this.projectiles.splice(i, 1);
-        continue;
-      }
-
-      if (isPointInSolidRock(this.roomShape, pr.x, pr.y)) {
-        this.projectiles.splice(i, 1);
-        continue;
-      }
-
-      let blocked = false;
-      for (const pillar of this.pillars) {
-        if (
-          pr.x >= pillar.x &&
-          pr.x <= pillar.x + pillar.w &&
-          pr.y >= pillar.y &&
-          pr.y <= pillar.y + pillar.h
-        ) {
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) {
-        this.projectiles.splice(i, 1);
-        continue;
-      }
-
-      for (let j = this.props.length - 1; j >= 0; j--) {
-        const prop = this.props[j];
-        if (
-          pr.x >= prop.x &&
-          pr.x <= prop.x + prop.w &&
-          pr.y >= prop.y &&
-          pr.y <= prop.y + prop.h
-        ) {
-          prop.hp -= 1;
-          if (prop.hp <= 0) this.breakProp(prop, j);
+        pr.y > ROOM_BOTTOM;
+      if (outOfBounds) {
+        if (pr.style === 'bone' && pr.boomerangPhase) {
+          pr.x = Math.max(ROOM_LEFT, Math.min(ROOM_RIGHT, pr.x));
+          pr.y = Math.max(ROOM_TOP, Math.min(ROOM_BOTTOM, pr.y));
+          if (pr.boomerangPhase === 'out') {
+            pr.boomerangPhase = 'return';
+            pr.hitPlayerIds?.clear();
+          }
+        } else {
           this.projectiles.splice(i, 1);
-          blocked = true;
-          break;
+          continue;
         }
       }
-      if (blocked) continue;
+
+      const reboundBone = () => {
+        pr.x = Math.max(ROOM_LEFT, Math.min(ROOM_RIGHT, pr.x - pr.vx * dt));
+        pr.y = Math.max(ROOM_TOP, Math.min(ROOM_BOTTOM, pr.y - pr.vy * dt));
+        pr.boomerangPhase = 'return';
+        pr.hitPlayerIds?.clear();
+      };
+
+      const checkSolidObstacles = !(pr.style === 'bone' && pr.boomerangPhase === 'return');
+      if (checkSolidObstacles) {
+        if (isPointInSolidRock(this.roomShape, pr.x, pr.y)) {
+          if (pr.style === 'bone' && pr.boomerangPhase === 'out') {
+            reboundBone();
+          } else {
+            this.projectiles.splice(i, 1);
+            continue;
+          }
+        }
+
+        if (!(pr.style === 'bone' && pr.boomerangPhase === 'return')) {
+          let blocked = false;
+          for (const pillar of this.pillars) {
+            if (
+              pr.x >= pillar.x &&
+              pr.x <= pillar.x + pillar.w &&
+              pr.y >= pillar.y &&
+              pr.y <= pillar.y + pillar.h
+            ) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) {
+            if (pr.style === 'bone' && pr.boomerangPhase === 'out') {
+              reboundBone();
+            } else {
+              this.projectiles.splice(i, 1);
+              continue;
+            }
+          }
+        }
+
+        if (!(pr.style === 'bone' && pr.boomerangPhase === 'return')) {
+          let propHit = false;
+          for (let j = this.props.length - 1; j >= 0; j--) {
+            const prop = this.props[j];
+            if (
+              pr.x >= prop.x &&
+              pr.x <= prop.x + prop.w &&
+              pr.y >= prop.y &&
+              pr.y <= prop.y + prop.h
+            ) {
+              prop.hp -= 1;
+              if (prop.hp <= 0) this.breakProp(prop, j);
+              if (pr.style === 'bone' && pr.boomerangPhase === 'out') {
+                reboundBone();
+              } else {
+                this.projectiles.splice(i, 1);
+                propHit = true;
+              }
+              break;
+            }
+          }
+          if (propHit) continue;
+        }
+      }
 
       if (pr.owner === 'player') {
         const attacker = pr.attackerId ? this.players.get(pr.attackerId) : undefined;

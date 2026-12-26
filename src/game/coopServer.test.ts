@@ -1578,5 +1578,79 @@ test('CoopRoom skeletons throw returning boomerang bones that damage once per pa
   assert.equal(sawCatch, true, 'Expected skeleton to catch returning boomerang bone');
 });
 
+test('CoopRoom outbound boomerang bone rebounds off a pillar and still returns to be caught', () => {
+  const room = new CoopRoom('BNCE');
+  const p = room.addPlayer('p1', 'Knight', 'knight')!;
+  p.x = 110;
+  p.y = 90;
+
+  const roomAny = room as unknown as {
+    pillars: Array<{ x: number; y: number; w: number; h: number }>;
+    props: unknown[];
+    enemies: Array<Record<string, unknown>>;
+    projectiles: Array<Record<string, unknown>>;
+    updateEnemies: (dt: number) => void;
+    updateProjectiles: (dt: number) => void;
+  };
+  roomAny.pillars = [{ x: 156, y: 82, w: 16, h: 16 }];
+  roomAny.props = [];
+  roomAny.projectiles = [];
+  roomAny.enemies = [
+    {
+      id: 951,
+      kind: 'skeleton',
+      x: 196,
+      y: 90,
+      radius: 6,
+      hp: 40,
+      maxHp: 40,
+      dyingTimer: 0,
+      slowTimer: 0,
+      slowFactor: 1,
+      burnTimer: 0,
+      burnTickTimer: 0,
+      burnTickDamage: 0,
+      flashTimer: 0,
+      knockX: 0,
+      knockY: 0,
+      score: 50,
+      xp: 15,
+      coins: 2,
+      damage: 1,
+      speed: 0,
+      state: 'telegraph',
+      stateTimer: 0.01,
+      cooldown: 0,
+      hopPhase: 0,
+      aimX: p.x,
+      aimY: p.y,
+      facingLeft: true,
+      slashHitIds: 0,
+      lavaBurnTimer: 0,
+    },
+  ];
+
+  room.drainEvents();
+  roomAny.updateEnemies(1 / 30);
+  const boneProj = room.getSnapshot().projectiles.find((pr) => pr.style === 'bone');
+  assert.ok(boneProj, 'Expected bone projectile');
+
+  let sawReturn = false;
+  let sawCatch = false;
+  for (let i = 0; i < 120; i++) {
+    roomAny.updateProjectiles(1 / 30);
+    const snapProj = room.getSnapshot().projectiles.find((pr) => pr.id === boneProj.id);
+    if (snapProj?.boomerangPhase === 'return') {
+      sawReturn = true;
+    }
+    if (room.drainEvents().some((e) => e.type === 'bone_catch')) {
+      sawCatch = true;
+      break;
+    }
+  }
+  assert.equal(sawReturn, true, 'Expected outbound bone hitting pillar to rebound into return phase');
+  assert.equal(sawCatch, true, 'Expected rebounding bone to return and be caught by the skeleton');
+});
+
 
 

@@ -18,6 +18,7 @@ import {
 import { CodexModal } from './components/CodexModal';
 import { VictoryModal } from './components/VictoryModal';
 import { OptionsModal, OptionsTab } from './components/OptionsModal';
+import { IntroModal, StoryOverlay } from './components/StoryOverlay';
 import { OfflineIndicator } from './components/PWAStatus';
 import { TouchControls } from './components/TouchControls';
 import { ControlsRemapModal, LocalUpgradeModal } from './components/LocalCoopPanel';
@@ -90,6 +91,7 @@ const INITIAL_HUD: HudSnapshot = {
   damageNumbers: INITIAL_RECORDS.damageNumbers ?? DEFAULT_USER_SETTINGS.damageNumbers,
   directionalPointers:
     INITIAL_RECORDS.directionalPointers ?? DEFAULT_USER_SETTINGS.directionalPointers,
+  storyText: INITIAL_RECORDS.storyText ?? DEFAULT_USER_SETTINGS.storyText,
   touchControlsMode: INITIAL_RECORDS.touchControlsMode ?? DEFAULT_USER_SETTINGS.touchControlsMode,
   isBossWave: false,
   bossKind: 'crypt_knight',
@@ -122,10 +124,38 @@ export default function App() {
   const [showOptionsModal, setShowOptionsModal] = useState(false);
   const [optionsTab, setOptionsTab] = useState<OptionsTab>('audio');
   const [showControlsModal, setShowControlsModal] = useState(false);
+  const [introMode, setIntroMode] = useState<'none' | 'replay' | 'solo' | 'daily' | 'coop'>('none');
   const [localRoster, setLocalRoster] = useState<LocalRosterSlot[]>(() => loadLocalRoster());
   const [localControls, setLocalControls] = useState<LocalControlSettings>(() =>
     loadLocalControlSettings()
   );
+
+  const launchPendingRun = (kind: 'solo' | 'daily' | 'coop') => {
+    setIntroMode('none');
+    if (kind === 'daily') {
+      engineRef.current?.startDailyRun();
+    } else if (kind === 'coop') {
+      setShowCoopLobby(false);
+      engineRef.current?.startLocalCoop();
+    } else {
+      engineRef.current?.clearActiveDailyContext();
+      engineRef.current?.beginSoloRunWithWipe();
+    }
+  };
+
+  const requestNewRunWithIntro = (kind: 'solo' | 'daily' | 'coop') => {
+    setShowScoresModal(false);
+    setShowCodexModal(false);
+    if (hud.storyText) {
+      engineRef.current?.playMenuClick();
+      if (kind === 'coop') {
+        setShowCoopLobby(false);
+      }
+      setIntroMode(kind);
+    } else {
+      launchPendingRun(kind);
+    }
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -181,7 +211,7 @@ export default function App() {
       const key = e.key.toLowerCase();
       const code = e.code;
 
-      if (showControlsModal || showOptionsModal) {
+      if (showControlsModal || showOptionsModal || introMode !== 'none') {
         return;
       }
 
@@ -239,14 +269,13 @@ export default function App() {
         engineRef.current?.setSelectedClass(next);
       } else if ((code === 'Enter' || code === 'Space') && !(target instanceof HTMLButtonElement)) {
         e.preventDefault();
-        engineRef.current?.clearActiveDailyContext();
-        engineRef.current?.beginSoloRunWithWipe();
+        requestNewRunWithIntro('solo');
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.mode, hud.selectedClass, showCodexModal, showCoopLobby, showControlsModal, showOptionsModal, showScoresModal, titleStep]);
+  }, [hud.mode, hud.selectedClass, hud.storyText, introMode, showCodexModal, showCoopLobby, showControlsModal, showOptionsModal, showScoresModal, titleStep]);
 
   const prevComboRef = useRef(0);
   const prevModeRef = useRef(hud.mode);
@@ -748,9 +777,7 @@ export default function App() {
                 engineRef.current?.resumeSavedSoloRun();
               }}
               onStartDaily={() => {
-                setShowScoresModal(false);
-                setShowCodexModal(false);
-                engineRef.current?.startDailyRun();
+                requestNewRunWithIntro('daily');
               }}
               onOpenCodex={() => {
                 engineRef.current?.playMenuClick();
@@ -775,9 +802,13 @@ export default function App() {
             />
           )}
 
-          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && showCodexModal && (
+          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && showCodexModal && introMode === 'none' && (
             <CodexModal
               progression={hud.progression}
+              onReplayIntro={() => {
+                engineRef.current?.playMenuClick();
+                setIntroMode('replay');
+              }}
               onClose={() => {
                 engineRef.current?.playMenuClick();
                 setShowCodexModal(false);
@@ -795,15 +826,14 @@ export default function App() {
             />
           )}
 
-          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'class_select' && (
+          {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'class_select' && introMode === 'none' && (
             <ClassSelectModal
               selectedClass={hud.selectedClass}
               activeModifier={hud.activeModifier}
               onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
               onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
               onStartRun={() => {
-                engineRef.current?.clearActiveDailyContext();
-                engineRef.current?.beginSoloRunWithWipe();
+                requestNewRunWithIntro('solo');
               }}
               onBack={() => {
                 engineRef.current?.playMenuClick();
@@ -894,6 +924,20 @@ export default function App() {
               </button>
             </div>
           )}
+          {/* In-run world-anchored cream speech bubbles and biome caption plaques */}
+          {hud.mode === 'playing' && !hud.victoryModalOpen && introMode === 'none' && (
+            <StoryOverlay
+              storyText={hud.storyText}
+              defeating={Boolean(hud.defeating)}
+              bossIntro={hud.bossIntro}
+              storyBanner={hud.storyBanner}
+              merchantBubble={hud.merchantBubble}
+              inMerchantRoom={hud.inMerchantRoom}
+              getAnchor={(target) => engineRef.current?.getStoryAnchor(target) ?? null}
+              onDismissBossIntro={() => engineRef.current?.dismissBossIntro()}
+              onBlip={(voice) => engineRef.current?.playTypeBlip(voice)}
+            />
+          )}
         </div>
       </div>
 
@@ -912,8 +956,7 @@ export default function App() {
           onOpenControls={() => setShowControlsModal(true)}
           onMenuSound={() => engineRef.current?.playMenuClick()}
           onStartLocal={() => {
-            setShowCoopLobby(false);
-            engineRef.current?.startLocalCoop();
+            requestNewRunWithIntro('coop');
           }}
           onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
           onClose={() => {
@@ -969,6 +1012,7 @@ export default function App() {
           onToggleDirectionalPointers={() =>
             engineRef.current?.setDirectionalPointers(!hud.directionalPointers)
           }
+          onToggleStoryText={() => engineRef.current?.setStoryText(!hud.storyText)}
           onChangeTouchControlsMode={(mode) => engineRef.current?.setTouchControlsMode(mode)}
           onOpenControlsRemap={() => setShowControlsModal(true)}
           onResetSettings={() => engineRef.current?.resetSettings()}
@@ -977,6 +1021,30 @@ export default function App() {
             engineRef.current?.playMenuClick();
             setShowOptionsModal(false);
             setOptionsTab('audio');
+          }}
+        />
+      )}
+
+      {/* 3-Panel Rhyming Intro (every new run when Story Text is ON, or Codex replay) */}
+      {introMode !== 'none' && (
+        <IntroModal
+          replayOnly={introMode === 'replay'}
+          onBlip={(voice) => engineRef.current?.playTypeBlip(voice)}
+          onComplete={() => {
+            engineRef.current?.playMenuClick();
+            if (introMode === 'replay') {
+              setIntroMode('none');
+            } else {
+              launchPendingRun(introMode);
+            }
+          }}
+          onSkip={() => {
+            engineRef.current?.playMenuClick();
+            if (introMode === 'replay') {
+              setIntroMode('none');
+            } else {
+              launchPendingRun(introMode);
+            }
           }}
         />
       )}

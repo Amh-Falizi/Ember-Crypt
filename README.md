@@ -11,7 +11,7 @@ run is available every day.
 
 ## Features
 
-- **Action rogue-like combat** — melee attacks, dashes, finishers, and combo
+- **Action roguelike combat** — melee attacks, dashes, finishers, and combo
   tiers, with lava pools, spike traps, shifting blocks, and environmental
   hazards.
 - **Builds and progression** — character classes, upgrade synergies, curses,
@@ -46,7 +46,7 @@ in-game options.
 - **Game engine:** Custom canvas engine (`src/game/`) with seeded RNG,
   progression saving, and per-mode high-score boards
 - **Server:** Node.js + Express (`server.ts`)
-- **Desktop:** Electron + electron-builder
+- **Desktop:** Electron + electron-builder (optional, installed separately)
 
 ## Run Locally
 
@@ -55,8 +55,8 @@ npm install
 npm run dev
 ```
 
-Then open <http://localhost:3000> (set the `PORT` environment variable to use
-a different port).
+Then open <http://localhost:3000> (set `PORT` to use a different port, or
+`DISABLE_HMR=false npm run dev` to enable Vite hot reload locally).
 
 ## Build
 
@@ -64,8 +64,9 @@ a different port).
 npm run build          # production web build
 npm run preview        # preview the production build
 npm run build:standalone  # single-file offline build (see PACKAGING.md)
-npm run dist:win       # Windows desktop builds (see PACKAGING.md)
+npm run dist:win       # Windows desktop builds (install electron + electron-builder first; see PACKAGING.md)
 npm run lint           # type-check with tsc --noEmit
+npx tsx --test src/game/*.test.ts  # run unit tests
 ```
 
 ## License

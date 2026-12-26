@@ -1326,5 +1326,31 @@ export class RetroAudio {
     this.playTone(523.25, 'triangle', 0.09, 0.065, 783.99);
     this.playTone(1046.5, 'sine', 0.16, 0.05, 1318.51, 0.035);
   }
+
+  public sfxTypeBlip(
+    voice: 'narrator' | 'hero' | 'boss' | 'merchant' | 'shrine' | 'biome' = 'narrator'
+  ): void {
+    const jitter = 0.94 + Math.random() * 0.12;
+    switch (voice) {
+      case 'boss':
+        this.playTone(155 * jitter, 'sawtooth', 0.042, 0.032, 118 * jitter);
+        break;
+      case 'merchant':
+        this.playTone(390 * jitter, 'square', 0.028, 0.024, 440 * jitter);
+        break;
+      case 'hero':
+        this.playTone(520 * jitter, 'triangle', 0.026, 0.028, 560 * jitter);
+        break;
+      case 'shrine':
+        this.playTone(215 * jitter, 'triangle', 0.045, 0.024, 175 * jitter);
+        break;
+      case 'biome':
+        this.playTone(280 * jitter, 'sine', 0.036, 0.022, 240 * jitter);
+        break;
+      default:
+        this.playTone(330 * jitter, 'triangle', 0.03, 0.024, 305 * jitter);
+        break;
+    }
+  }
 }
 

@@ -17,12 +17,14 @@ async function startServer() {
   const server = http.createServer(app);
 
   if (!IS_PROD) {
-    // HMR is disabled in this environment; serve a no-WebSocket /@vite/client
-    // shim so CSS/module imports (updateStyle, removeStyle, createHotContext)
-    // keep working without triggering broken WebSocket connections through
-    // HTTP-only preview proxies.
-    const noWsViteClient = `
+    // Keep WebSockets/HMR disabled by default so HTTP-only preview proxies
+    // never hit broken WebSocket connections; set DISABLE_HMR=false locally
+    // to opt into full Vite HMR.
+    const disableHmr = process.env.DISABLE_HMR !== 'false';
+    if (disableHmr) {
+      const noWsViteClient = `
 const sheetsMap = new Map();
+let lastInsertedStyle;
 export class ErrorOverlay extends HTMLElement {
   constructor() { super(); }
   close() { this.parentNode?.removeChild(this); }
@@ -34,7 +36,15 @@ export function updateStyle(id, content) {
     style.setAttribute('type', 'text/css');
     style.setAttribute('data-vite-dev-id', id);
     style.textContent = content;
-    document.head.appendChild(style);
+    if (!lastInsertedStyle) {
+      document.head.appendChild(style);
+      setTimeout(() => {
+        lastInsertedStyle = undefined;
+      }, 0);
+    } else {
+      lastInsertedStyle.insertAdjacentElement('afterend', style);
+    }
+    lastInsertedStyle = style;
     sheetsMap.set(id, style);
   } else if (style.textContent !== content) {
     style.textContent = content;
@@ -69,18 +79,19 @@ export function injectQuery(url, queryToInject) {
 }
 `.trimStart();
 
-    app.get('/@vite/client', (_req, res) => {
-      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-store');
-      res.send(noWsViteClient);
-    });
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(noWsViteClient);
+      });
+    }
 
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: false,
-        ws: false,
+        hmr: !disableHmr,
+        ws: disableHmr ? false : { server },
       },
       appType: 'spa',
     });

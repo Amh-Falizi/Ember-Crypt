@@ -14,6 +14,11 @@ import {
 } from './rules';
 import { ConnectedPadInfo, LocalDeviceId } from './localInput';
 import { DailyRunConfig, FeatId, ProgressionData, SavedSoloRun } from './progression';
+import type {
+  BossIntroSnapshot,
+  MerchantBubbleSnapshot,
+  StoryBannerSnapshot,
+} from './story';
 
 export interface NearbyPedestalInfo {
   label: string;
@@ -63,7 +68,11 @@ export interface HudSnapshot {
   hitFlashes: boolean;
   damageNumbers: boolean;
   directionalPointers: boolean;
+  storyText: boolean;
   touchControlsMode: TouchControlsMode;
+  storyBanner?: StoryBannerSnapshot | null;
+  bossIntro?: BossIntroSnapshot | null;
+  merchantBubble?: MerchantBubbleSnapshot | null;
   isBossWave: boolean;
   bossKind?: BossKind;
   bossName: string;

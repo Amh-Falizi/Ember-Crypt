@@ -36,9 +36,26 @@ const wrapped = await esbuild({
   target: ['es2020'],
 });
 
-const jsContent = wrapped.outputFiles[0].text
+let jsContent = wrapped.outputFiles[0].text
   // Prevent premature closing of the inline <script> tag
   .replaceAll('</script>', '<\\/script>');
+
+// Inline bundled raster assets so the offline HTML runs standalone from file://
+const mimeByExt = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+};
+for (const file of assetFiles) {
+  const ext = path.extname(file).toLowerCase();
+  const mime = mimeByExt[ext];
+  if (!mime) continue;
+  const ref = `/assets/${file}`;
+  if (!jsContent.includes(ref)) continue;
+  const b64 = fs.readFileSync(path.join(assetsDir, file)).toString('base64');
+  jsContent = jsContent.replaceAll(ref, `data:${mime};base64,${b64}`);
+}
 
 const html = `<!doctype html>
 <html lang="en">

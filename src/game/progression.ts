@@ -265,6 +265,7 @@ export interface ProgressionData {
   victories: number;
   bestCombo: number;
   merchantBuys: number;
+  hasMetMerchant?: boolean;
   dailyBestScore: Record<string, number>;
   dailyHighScores: LocalScoreEntry[];
   dailyHighScoresByDate: Record<string, LocalScoreEntry[]>;
@@ -283,6 +284,7 @@ export function createEmptyProgression(): ProgressionData {
     victories: 0,
     bestCombo: 0,
     merchantBuys: 0,
+    hasMetMerchant: false,
     dailyBestScore: {},
     dailyHighScores: [],
     dailyHighScoresByDate: {},
@@ -389,6 +391,7 @@ export function loadProgression(): ProgressionData {
       victories: Number.isFinite(p.victories) ? Math.max(0, Math.floor(p.victories!)) : 0,
       bestCombo: Number.isFinite(p.bestCombo) ? Math.max(0, Math.floor(p.bestCombo!)) : 0,
       merchantBuys: Number.isFinite(p.merchantBuys) ? Math.max(0, Math.floor(p.merchantBuys!)) : 0,
+      hasMetMerchant: Boolean(p.hasMetMerchant),
       dailyBestScore: dailyBest,
       dailyHighScores: dailyScores,
       dailyHighScoresByDate: dailyByDate,

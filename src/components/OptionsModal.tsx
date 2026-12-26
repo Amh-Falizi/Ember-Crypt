@@ -18,6 +18,7 @@ interface OptionsModalProps {
   onToggleHitFlashes: () => void;
   onToggleDamageNumbers: () => void;
   onToggleDirectionalPointers: () => void;
+  onToggleStoryText: () => void;
   onChangeTouchControlsMode: (mode: TouchControlsMode) => void;
   onOpenControlsRemap: () => void;
   onResetSettings: () => void;
@@ -119,6 +120,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
   onToggleHitFlashes,
   onToggleDamageNumbers,
   onToggleDirectionalPointers,
+  onToggleStoryText,
   onChangeTouchControlsMode,
   onOpenControlsRemap,
   onResetSettings,
@@ -348,6 +350,13 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                 checked={hud.directionalPointers}
                 onToggle={onToggleDirectionalPointers}
                 dataAttr="directionalPointers"
+              />
+              <ToggleButton
+                label="STORY TEXT"
+                desc="Intros, boss taunts & merchant quips"
+                checked={hud.storyText}
+                onToggle={onToggleStoryText}
+                dataAttr="storyText"
               />
               <SegmentedRow<TouchControlsMode>
                 label="TOUCH UI"
