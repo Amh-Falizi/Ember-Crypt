@@ -458,7 +458,8 @@ button:focus-visible {
   animation:
     awakening-fade-in 1s ease-out both,
     awakening-slow-zoom 14s ease-out both;
-  transform-origin: center center;
+  /* Short windows crop the picture: keep the crown at the top in view */
+  transform-origin: center top;
 }
 
 @media (prefers-reduced-motion: reduce) {

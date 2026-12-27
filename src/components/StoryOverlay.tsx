@@ -294,7 +294,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
               referrerPolicy="no-referrer"
               onError={() => setImgFailed((prev) => ({ ...prev, [panel.id]: true }))}
               className={`w-full h-full object-cover pixel-canvas block${
-                panel.id === 'awakening' ? ' animate-awakening-art' : ''
+                panel.id === 'awakening' ? ' object-top animate-awakening-art' : ''
               }`}
             />
           ) : (
