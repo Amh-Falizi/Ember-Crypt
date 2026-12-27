@@ -412,7 +412,13 @@ export type UpgradeId =
   | 'frost_nova'
   | 'combo_guard'
   | 'echo_dash'
-  | 'gilded_greed';
+  | 'gilded_greed'
+  | 'ember_ward'
+  | 'thornmail'
+  | 'patient_blade'
+  | 'executioner'
+  | 'battle_mend'
+  | 'falling_embers';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -533,6 +539,48 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
     name: 'GILDED GREED',
     desc: '+35% coin value & wider pickup range',
     accent: '#f7cf4f',
+    maxLevel: 3,
+  },
+  {
+    id: 'ember_ward',
+    name: 'EMBER WARD',
+    desc: 'Embers circle you, burn foes & block shots',
+    accent: '#ff9a3d',
+    maxLevel: 3,
+  },
+  {
+    id: 'thornmail',
+    name: 'THORNMAIL',
+    desc: 'Getting hurt strikes back at foes around you',
+    accent: '#6de058',
+    maxLevel: 3,
+  },
+  {
+    id: 'patient_blade',
+    name: 'PATIENT BLADE',
+    desc: 'Rest 1 sec: next attack hits far harder',
+    accent: '#f7cf4f',
+    maxLevel: 3,
+  },
+  {
+    id: 'executioner',
+    name: 'EXECUTIONER',
+    desc: '+40% damage to foes low on health',
+    accent: '#c92a3e',
+    maxLevel: 3,
+  },
+  {
+    id: 'battle_mend',
+    name: 'BATTLE MEND',
+    desc: 'Heal half a heart after each wave (+/lv)',
+    accent: '#ff6b81',
+    maxLevel: 2,
+  },
+  {
+    id: 'falling_embers',
+    name: 'FALLING EMBERS',
+    desc: 'Embers fall on a random foe in fights',
+    accent: '#e86a24',
     maxLevel: 3,
   },
 ];

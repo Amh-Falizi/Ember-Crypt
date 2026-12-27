@@ -218,8 +218,8 @@ export function spikeStabDamage(wave: number): number {
   return getLavaEnemyBurnDamage(wave) * 2;
 }
 
-/** Eating lava needs a wound to heal, and does nothing in a run without healing. */
-export function canEatLava(hero: { hp: number; maxHp: number }, modifier: RunModifierId): boolean {
+/** Whether healing would do anything: there is a wound, and the run allows it. */
+export function canHeal(hero: { hp: number; maxHp: number }, modifier: RunModifierId): boolean {
   return hero.hp < hero.maxHp && modifier !== 'no_hearts';
 }
 

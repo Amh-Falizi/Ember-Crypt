@@ -23,6 +23,7 @@ import {
   UpgradeId,
   Vec2,
 } from './rules';
+import type { SkillFx } from './skills';
 import type { Decoy, RelicId } from './relics';
 
 export const PLAYER_SLOT_COLORS = [
@@ -71,6 +72,8 @@ export interface NetPlayerState {
   attackStep?: number;
   aimLock?: boolean;
   comboGuardCharges?: number;
+  /** Patient Blade is charged. */
+  heavyReady?: boolean;
 }
 
 export interface NetEnemyState {
@@ -265,6 +268,7 @@ export type NetEvent =
   | { type: 'volatile_blast'; x: number; y: number; radius: number }
   | { type: 'foe_fx'; fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[] }
   | { type: 'relic_fx'; relicId: RelicId; x: number; y: number; radius?: number }
+  | { type: 'skill_fx'; fx: SkillFx; x: number; y: number; radius?: number }
   | { type: 'gameover' }
   | { type: 'restart' };
 

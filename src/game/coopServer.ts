@@ -146,13 +146,25 @@ import {
   relicDamageMult,
   RelicId,
   rollRelicPedestals,
-  canEatLava,
+  canHeal,
   isStabbed,
   spendHourglass,
   spikeStabDamage,
   SPIKE_STAB_SECONDS,
   winterCrownFactor,
 } from './relics';
+import {
+  applyExecute,
+  chargeAttack,
+  FALL_RADIUS,
+  getSkills,
+  getWardOrbs,
+  HEAVY_REST_SECONDS,
+  skillDamage,
+  THORNS_RADIUS,
+  WARD_HIT_SECONDS,
+  WARD_ORB_RADIUS,
+} from './skills';
 import { stepEmberTyrant } from './tyrant';
 
 interface ServerPlayer {
@@ -193,6 +205,9 @@ interface ServerPlayer {
   bonusMaxHp: number;
   vampKillCounter: number;
   comboGuardCharges: number;
+  /** Seconds since the last attack, for Patient Blade. */
+  restTimer: number;
+  fallTimer: number;
   attackStep: number;
   attackStepTimer: number;
 }
@@ -204,6 +219,7 @@ interface ServerEnemy {
   bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon' | 'blink' | 'spore';
   tyrantPhase?: number;
   spikeTimer?: number;
+  wardTimer?: number;
   x: number;
   y: number;
   radius: number;
@@ -486,6 +502,8 @@ export class CoopRoom {
       bonusMaxHp: 0,
       vampKillCounter: 0,
       comboGuardCharges: 0,
+      restTimer: 0,
+      fallTimer: 0,
       attackStep: 0,
       attackStepTimer: 0,
     };
@@ -1514,6 +1532,12 @@ export class CoopRoom {
       this.waveClearDelay += dt;
       const clearWait = this.modifier === 'fast_waves' ? 0.72 : 1.15;
       if (this.waveClearDelay >= clearWait) {
+        for (const p of this.getLivingPlayers()) {
+          const mend = this.getPlayerUpgrades(p).battle_mend ?? 0;
+          if (mend <= 0 || !canHeal(p, this.modifier)) continue;
+          p.hp = Math.min(p.maxHp, p.hp + mend);
+          this.pendingEvents.push({ type: 'skill_fx', fx: 'mend', x: p.x, y: p.y });
+        }
         if (isChamberClearWave(this.wave, this.modifier)) {
           this.openChamberDoors();
         } else {
@@ -1758,10 +1782,18 @@ export class CoopRoom {
         }
       }
 
+      this.updateSkills(p, derived, dt);
+
       if (p.slashBuffer > 0 && p.slashCooldown <= 0) {
         p.slashBuffer = 0;
         p.slashCooldown = derived.slashCooldown;
-        this.performAttack(p, derived);
+        const { heavyMult } = getSkills(this.getPlayerUpgrades(p));
+        const heavy = heavyMult > 1 && p.restTimer >= HEAVY_REST_SECONDS;
+        p.restTimer = 0;
+        if (heavy) {
+          this.pendingEvents.push({ type: 'skill_fx', fx: 'heavy', x: p.x, y: p.y, radius: 26 });
+        }
+        this.performAttack(p, heavy ? chargeAttack(derived, heavyMult) : derived);
       }
 
       let vx = 0;
@@ -1800,6 +1832,73 @@ export class CoopRoom {
 
     for (const prop of this.props) {
       if (prop.flashTimer > 0) prop.flashTimer = Math.max(0, prop.flashTimer - dt);
+    }
+  }
+
+  /** Upgrades that act on their own: Ember Ward and Falling Embers. */
+  private updateSkills(p: ServerPlayer, derived: ReturnType<typeof computeDerivedCombat>, dt: number): void {
+    p.restTimer += dt;
+    const skills = getSkills(this.getPlayerUpgrades(p), this.activeCurses);
+    const foes = this.enemies.filter((e) => e.dyingTimer <= 0);
+
+    for (const orb of getWardOrbs(p, skills.wardOrbs, this.elapsedTime)) {
+      for (const e of foes) {
+        if (e.dyingTimer > 0 || (e.wardTimer ?? 0) > 0) continue;
+        if (Math.hypot(e.x - orb.x, e.y - orb.y) > e.radius + WARD_ORB_RADIUS) continue;
+        e.wardTimer = WARD_HIT_SECONDS;
+        if (skills.wardIgnites) {
+          e.burnTimer = Math.max(e.burnTimer, 2);
+          e.burnTickDamage = Math.max(e.burnTickDamage, skillDamage(derived, 0.2));
+        }
+        const away = normalizeVector(e.x - orb.x, e.y - orb.y);
+        const push = e.kind === 'boss' ? 0 : 50;
+        this.damageEnemy(e, skillDamage(derived, 0.35), away.x * push, away.y * push, p, '#ff9a3d');
+      }
+      this.projectiles = this.projectiles.filter((pr) => {
+        if (pr.owner !== 'enemy') return true;
+        if (Math.hypot(pr.x - orb.x, pr.y - orb.y) > WARD_ORB_RADIUS + 3) return true;
+        this.pendingEvents.push({ type: 'skill_fx', fx: 'block', x: pr.x, y: pr.y });
+        return false;
+      });
+    }
+
+    if (skills.fallSeconds > 0 && foes.length > 0) {
+      p.fallTimer += dt;
+      if (p.fallTimer >= skills.fallSeconds) {
+        p.fallTimer = 0;
+        const { x, y } = foes[Math.floor(Math.random() * foes.length)];
+        this.pendingEvents.push({ type: 'skill_fx', fx: 'fall', x: x, y: y, radius: FALL_RADIUS });
+        for (const e of foes) {
+          if (Math.hypot(e.x - x, e.y - y) > FALL_RADIUS + e.radius) continue;
+          this.damageEnemy(e, skillDamage(derived, skills.fallMult), 0, 0, p, '#e86a24');
+        }
+      }
+    }
+  }
+
+  /** Thornmail: being hurt strikes back at everything close. */
+  private triggerThorns(p: ServerPlayer): void {
+    const skills = getSkills(this.getPlayerUpgrades(p), this.activeCurses);
+    if (skills.thornsMult <= 0) return;
+    const derived = computeDerivedCombat(
+      this.getPlayerUpgrades(p),
+      p.classId,
+      p.activePowerUp?.id ?? null,
+      this.activeCurses,
+      this.modifier,
+      relicDamageMult(this.relics, p, this.stats.coins)
+    );
+    const at: Vec2 = p;
+    this.pendingEvents.push({ type: 'skill_fx', fx: 'thorns', x: at.x, y: at.y, radius: THORNS_RADIUS });
+    for (const e of [...this.enemies]) {
+      if (e.dyingTimer > 0 || Math.hypot(e.x - at.x, e.y - at.y) > THORNS_RADIUS + e.radius) continue;
+      if (skills.thornsChill) {
+        e.slowTimer = Math.max(e.slowTimer, 2);
+        e.slowFactor = Math.min(e.slowFactor, 0.55);
+      }
+      const away = normalizeVector(e.x - at.x, e.y - at.y);
+      const push = e.kind === 'boss' ? 0 : 90;
+      this.damageEnemy(e, skillDamage(derived, skills.thornsMult), away.x * push, away.y * push, p, '#6de058');
     }
   }
 
@@ -2183,6 +2282,7 @@ export class CoopRoom {
     // A single attack can land several hits (e.g. Thermal Shock, then the strike
     // itself), so never credit a kill for an enemy that is already dead.
     if (e.hp <= 0 || e.dyingTimer > 0) return false;
+    if (attacker) amount = applyExecute(amount, e, this.getPlayerUpgrades(attacker));
     e.hp -= amount;
     e.flashTimer = 0.08;
     e.knockX += kx;
@@ -2401,6 +2501,7 @@ export class CoopRoom {
       this.resetTeamCombo(p.x, p.y);
     }
     this.pendingEvents.push({ type: 'hurt', playerId: p.id, x: p.x, y: p.y, amount });
+    this.triggerThorns(p);
 
     if (p.hp <= 0) {
       p.downed = true;
@@ -2527,7 +2628,7 @@ export class CoopRoom {
             this.pendingEvents.push({ type: 'lava_dash', x: p.x, y: p.y + 3 });
           }
         } else if (this.relics.includes('toad_gullet')) {
-          if (canEatLava(p, this.modifier) && !this.doorsOpen) {
+          if (canHeal(p, this.modifier) && !this.doorsOpen) {
             p.hp += 1;
             this.lava = this.lava.filter((l) => l !== pool);
             this.pendingEvents.push({ type: 'relic_fx', relicId: 'toad_gullet', x: p.x, y: p.y });
@@ -2705,6 +2806,7 @@ export class CoopRoom {
       e.facingLeft = target.x < e.x;
       e.cooldown = Math.max(0, e.cooldown - dt);
       e.spikeTimer = Math.max(0, (e.spikeTimer ?? 0) - dt);
+      e.wardTimer = Math.max(0, (e.wardTimer ?? 0) - dt);
 
       let moveX = 0;
       let moveY = 0;
@@ -3758,6 +3860,9 @@ export class CoopRoom {
         ...(p.attackStepTimer > 0 && p.attackStep === 2 ? { attackStep: 2 } : {}),
         ...(!p.downed && p.aimLock ? { aimLock: true } : {}),
         ...(p.comboGuardCharges > 0 ? { comboGuardCharges: p.comboGuardCharges } : {}),
+        ...(p.restTimer >= HEAVY_REST_SECONDS && this.getPlayerUpgrades(p).patient_blade
+          ? { heavyReady: true }
+          : {}),
       });
     }
     players.sort((a, b) => a.slot - b.slot);
