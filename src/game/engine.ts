@@ -686,6 +686,8 @@ export class EmberCryptEngine {
   /** Stones dropped by wardens beaten for the first time. */
   private wonStones: { x: number; y: number; color: string; timer: number }[] = [];
   private awakeningOpen = false;
+  /** Waiting for the fifth warden to finish its last words. */
+  private awakeningPending = false;
   private wispBeams: { x: number; y: number; to: Vec2; timer: number }[] = [];
   private emberStreaks: { x: number; y: number; timer: number }[] = [];
   private combo = 0;
@@ -1466,6 +1468,7 @@ export class EmberCryptEngine {
           this.audio.sfxComboGuard();
           break;
         case 'purchase':
+          if (ev.relicId) this.discoverRelics([ev.relicId]);
           this.spawnBurst(ev.x, ev.y, 14, ev.accent, 52, 2);
           this.spawnFloatText(ev.label, ev.x, ev.y - 14, ev.accent);
           this.audio.sfxPurchase();
@@ -1974,6 +1977,7 @@ export class EmberCryptEngine {
   }
 
   private clearStoryState(): void {
+    this.awakeningPending = false;
     this.storyBanner = null;
     this.bossIntro = null;
     this.merchantBubble = null;
@@ -2382,6 +2386,7 @@ export class EmberCryptEngine {
     this.comboTierIndex = 0;
     this.activeCurses = [...saved.curses];
     this.relics = [...(saved.relics ?? [])];
+    this.discoverRelics(this.relics);
     this.victoryShown = saved.victoryShown;
     this.tyrantSlain = saved.tyrantSlain ?? false;
     this.victoryModalOpen = false;
@@ -2569,6 +2574,17 @@ export class EmberCryptEngine {
     this.syncBodyState();
     this.maybeOpenAwakening();
     this.emitHud();
+  }
+
+  /** Adds relics to the codex. A spent hourglass counts as the cracked one it was. */
+  private discoverRelics(ids: readonly RelicId[]): void {
+    const found = this.progression.discoveredRelics;
+    const before = found.length;
+    for (const id of ids) {
+      const relic = id === 'spent_hourglass' ? 'cracked_hourglass' : id;
+      if (!found.includes(relic)) found.push(relic);
+    }
+    if (found.length > before) saveProgression(this.progression);
   }
 
   /** Daily runs skip this so that everyone plays the same run. */
@@ -3378,8 +3394,14 @@ export class EmberCryptEngine {
 
   /** Once per save: the story panel for the fifth stone, as soon as the room is quiet. */
   private maybeOpenAwakening(): void {
-    if (this.progression.awakeningSeen || !this.storyText) return;
+    if (this.progression.awakeningSeen || !this.storyText) {
+      this.awakeningPending = false;
+      return;
+    }
     if (!isTrueEndingUnlocked(this.progression.defeatedBosses)) return;
+    const speaking = this.storyBanner?.kind === 'boss_defeat' || this.wipeActive;
+    this.awakeningPending = speaking && this.mode !== 'gameover';
+    if (this.awakeningPending) return;
     this.awakeningOpen = true;
     this.keysHeld.clear();
     this.localInput.clear();
@@ -3933,6 +3955,11 @@ export class EmberCryptEngine {
       }
     }
 
+    if (this.awakeningPending) {
+      this.maybeOpenAwakening();
+      if (this.awakeningOpen) return;
+    }
+
     if (this.waveBannerTimer > 0) {
       this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
     }
@@ -4226,6 +4253,8 @@ export class EmberCryptEngine {
         pk.kind === 'shrine' &&
         pk.curseId &&
         d <= SHRINE_WHISPER_RADIUS &&
+        // A beaten boss finishes its last words first
+        this.storyBanner?.kind !== 'boss_defeat' &&
         !this.whisperedShrineIds.has(pk.id)
       ) {
         this.whisperedShrineIds.add(pk.id);
@@ -4251,6 +4280,7 @@ export class EmberCryptEngine {
     if (pk.kind === 'relic' && pk.relicId) {
       const def = RELIC_DEFS[pk.relicId];
       this.relics.push(pk.relicId);
+      this.discoverRelics([pk.relicId]);
       // Taking one gives up the other
       this.pedestals = this.pedestals.filter((p) => p.kind !== 'relic');
       this.spawnBurst(pk.x, pk.y, 22, def.accent, 70, 2);
