@@ -3,6 +3,9 @@ import {
   BIOME_ORDER,
   BossKind,
   BOSS_KINDS,
+  BOSS_RUSH_VICTORY_WAVE,
+  getVictoryWaveForModifier,
+  STANDARD_VICTORY_WAVE,
   ChamberDoorDef,
   CLASS_DEFS,
   CLASS_ORDER,
@@ -99,12 +102,7 @@ export function getDailyRunConfig(date: Date = new Date()): DailyRunConfig {
 // VICTORY MILESTONE
 // ============================================================
 
-export const STANDARD_VICTORY_WAVE = 20;
-export const BOSS_RUSH_VICTORY_WAVE = 5;
-
-export function getVictoryWaveForModifier(modifier: RunModifierId): number {
-  return modifier === 'boss_rush' ? BOSS_RUSH_VICTORY_WAVE : STANDARD_VICTORY_WAVE;
-}
+export { BOSS_RUSH_VICTORY_WAVE, getVictoryWaveForModifier, STANDARD_VICTORY_WAVE };
 
 export function isVictoryMilestoneWave(wave: number, modifier: RunModifierId): boolean {
   return wave >= getVictoryWaveForModifier(modifier);
@@ -197,7 +195,8 @@ export type FeatId =
   | 'merchant_patron'
   | 'overgeared'
   | 'daily_runner'
-  | 'synergy_master';
+  | 'synergy_master'
+  | 'tyrant_slain';
 
 export type FeatReward =
   | { kind: 'class'; classId: ClassId }
@@ -224,6 +223,7 @@ export const FEAT_DEFS: readonly FeatDef[] = [
   { id: 'overgeared', name: 'ARSENAL', desc: 'Hold 6 or more upgrade levels.', accent: '#38b6d6', reward: { kind: 'upgrade', upgradeId: 'iron_edge' } },
   { id: 'daily_runner', name: 'DAILY DELVER', desc: 'Finish a Daily Seed run.', accent: '#38b6d6', reward: { kind: 'upgrade', upgradeId: 'swift_boots' } },
   { id: 'synergy_master', name: 'ALCHEMIST', desc: 'Activate an upgrade synergy.', accent: '#9cecff', reward: { kind: 'upgrade', upgradeId: 'chain_lightning' } },
+  { id: 'tyrant_slain', name: 'KINGBREAKER', desc: 'Defeat the Ember Tyrant.', accent: '#ff7b3b', reward: { kind: 'upgrade', upgradeId: 'searing_brand' } },
 ];
 
 export interface CodexEnemyDef {
@@ -260,6 +260,7 @@ export const CODEX_BOSSES: readonly CodexBossDef[] = [
   { kind: 'bone_lich', name: 'BONE LICH', biome: 'crypt', trait: 'Summons skeletons and launches soul volleys.', accent: '#8d48c4' },
   { kind: 'frost_warden', name: 'FROST WARDEN', biome: 'frost', trait: 'Freezing ring slams & sweeping glacial lanes.', accent: '#38b6d6' },
   { kind: 'briar_sovereign', name: 'BRIAR SOVEREIGN', biome: 'moss', trait: 'Summon circles & 3-ray briar volleys.', accent: '#6de058' },
+  { kind: 'ember_tyrant', name: 'EMBER TYRANT', biome: 'magma', trait: 'Final boss. Three phases, then the lights go out.', accent: '#ff7b3b' },
 ];
 
 // ============================================================
@@ -312,7 +313,7 @@ export function createEmptyProgression(): ProgressionData {
 }
 
 const VALID_ENEMY_SET = new Set<string>(CODEX_ENEMIES.map((e) => e.kind));
-const VALID_BOSS_SET = new Set<string>(BOSS_KINDS);
+const VALID_BOSS_SET = new Set<string>(CODEX_BOSSES.map((b) => b.kind));
 const VALID_UPGRADE_SET = new Set<string>(UPGRADE_POOL.map((u) => u.id));
 const VALID_CURSE_SET = new Set<string>(CURSE_ORDER);
 const VALID_FEAT_SET = new Set<string>(FEAT_DEFS.map((f) => f.id));
@@ -516,6 +517,9 @@ export function recordProgressionBossDefeated(data: ProgressionData, bossKind?: 
   if (unlockFeat(data, 'boss_slayer')) newlyUnlocked.push('boss_slayer');
   if (BOSS_KINDS.every((b) => data.defeatedBosses.includes(b)) && unlockFeat(data, 'all_bosses')) {
     newlyUnlocked.push('all_bosses');
+  }
+  if (bossKind === 'ember_tyrant' && unlockFeat(data, 'tyrant_slain')) {
+    newlyUnlocked.push('tyrant_slain');
   }
   return newlyUnlocked;
 }

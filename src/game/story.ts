@@ -245,6 +245,12 @@ export const BOSS_STORY: Record<BossKind, BossStoryDef> = {
     defeat: 'Let the sun... find the cracks.',
     lore: 'A crowned seed woken by a fallen Ember shard, turning the ruined halls into a living cage.',
   },
+  ember_tyrant: {
+    intro: 'You lit the shards. I only had to wait.',
+    halfHp: 'Every warden you broke was a lock on MY door!',
+    defeat: 'The flame... was never... mine...',
+    lore: 'The first king to touch the Ember. The five wardens were never guarding it from thieves. They were guarding it from him.',
+  },
 };
 
 export const MERCHANT_NAME = 'EMBER MERCHANT';
@@ -315,6 +321,9 @@ export const BIOME_BANNERS: Record<BiomeId, string> = {
 export const STANDARD_VICTORY_LINE =
   'A shard burns again. The crypt shudders, waking deeper vaults below.';
 
+export const TYRANT_VICTORY_LINE =
+  'The throne is ash. For the first time in an age, the Ember burns for no one.';
+
 export const TRUE_ENDING_LINES: readonly [string, string, string, string] = [
   'Five wardens sleep, the flame burns bright,',
   'No shadowed vault can hide its light.',
@@ -376,9 +385,13 @@ export function pickMerchantGreeting(ctx: MerchantGreetingContext): string {
   return MERCHANT_GREETINGS.earlyRuns;
 }
 
+/** Different wardens beaten. The Ember Tyrant is not one of them. */
+export function countWardensSlain(defeatedBosses: readonly BossKind[] | undefined): number {
+  return new Set((defeatedBosses ?? []).filter((b) => b !== 'ember_tyrant')).size;
+}
+
 export function isTrueEndingUnlocked(defeatedBosses: readonly BossKind[] | undefined): boolean {
-  if (!defeatedBosses || defeatedBosses.length < TOTAL_UNIQUE_BOSSES) return false;
-  return new Set(defeatedBosses).size >= TOTAL_UNIQUE_BOSSES;
+  return countWardensSlain(defeatedBosses) >= TOTAL_UNIQUE_BOSSES;
 }
 
 export function nextRotatingQuip(

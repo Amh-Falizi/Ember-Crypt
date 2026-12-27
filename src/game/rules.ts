@@ -31,9 +31,11 @@ export type BossKind =
   | 'magma_golem'
   | 'bone_lich'
   | 'frost_warden'
-  | 'briar_sovereign';
+  | 'briar_sovereign'
+  | 'ember_tyrant';
 
 export const CLASS_ORDER: readonly ClassId[] = ['knight', 'rogue', 'archer', 'mage'];
+/** The five wardens. Any of them can turn up on a boss wave; the Ember Tyrant cannot. */
 export const BOSS_KINDS: readonly BossKind[] = [
   'crypt_knight',
   'magma_golem',
@@ -353,7 +355,34 @@ export const BOSS_DEFS: Record<BossKind, BossDef> = {
     hpMult: 1.04,
     speedMult: 1.02,
   },
+  ember_tyrant: {
+    id: 'ember_tyrant',
+    name: 'EMBER TYRANT',
+    accent: '#ff7b3b',
+    hpMult: 1.7,
+    speedMult: 0.95,
+  },
 };
+
+export const STANDARD_VICTORY_WAVE = 20;
+export const BOSS_RUSH_VICTORY_WAVE = 5;
+
+export function getVictoryWaveForModifier(modifier: RunModifierId): number {
+  return modifier === 'boss_rush' ? BOSS_RUSH_VICTORY_WAVE : STANDARD_VICTORY_WAVE;
+}
+
+/** The wave where the Ember Tyrant waits. Beating it wins the run. */
+export function isFinalBossWave(wave: number, modifier: RunModifierId = 'standard'): boolean {
+  return wave === getVictoryWaveForModifier(modifier);
+}
+
+export function pickBossForWave(
+  wave: number,
+  modifier: RunModifierId,
+  rng: () => number = Math.random
+): BossKind {
+  return isFinalBossWave(wave, modifier) ? 'ember_tyrant' : pickRandomBossKind(rng);
+}
 
 export function getBossDef(kind?: BossKind): BossDef {
   if (kind && BOSS_DEFS[kind]) return BOSS_DEFS[kind];
@@ -1171,6 +1200,10 @@ export function buildWavePlan(
   if (isBossWave) {
     spawns.push('boss');
     spawnModifiers.push({ isElite: false, isChampion: false });
+    // The Ember Tyrant fights alone at first and calls its own guards
+    if (isFinalBossWave(w, modifier)) {
+      return { wave: w, isBossWave, spawns, spawnModifiers, hpScale, speedScale };
+    }
     const escorts =
       modifier === 'boss_rush'
         ? Math.min(2, 1 + Math.floor(w / 4))
@@ -1974,7 +2007,7 @@ export interface BiomeFoeState {
   chargeFrom?: { x: number; y: number; dt: number };
 }
 
-export type FoeFx = 'strike' | 'puff' | 'bounce' | 'crash';
+export type FoeFx = 'strike' | 'puff' | 'bounce' | 'crash' | 'phase';
 
 export interface FoeStep {
   moveX: number;
@@ -2140,6 +2173,19 @@ export const RAM_RANGE = 160;
 /** While winding up, a ram's aim is a point this far along its charge. */
 export const RAM_LANE_LENGTH = 200;
 
+/** Which way a wall stopped a charging foe since last frame, if any. */
+export function blockedAxes(
+  foe: Pick<BiomeFoeState, 'x' | 'y' | 'aimX' | 'aimY' | 'chargeFrom'>,
+  speed: number
+): { x: boolean; y: boolean } {
+  const from = foe.chargeFrom;
+  if (!from) return { x: false, y: false };
+  // An axis is blocked when the foe covered under a quarter of the ground it should have
+  const blocked = (aim: number, moved: number) =>
+    Math.abs(aim) > 0.15 && moved * Math.sign(aim) < Math.abs(aim) * speed * from.dt * 0.25;
+  return { x: blocked(foe.aimX, foe.x - from.x), y: blocked(foe.aimY, foe.y - from.y) };
+}
+
 /** Rime Ram (frost): charges in a straight line, bounces off walls, ends up dizzy. */
 export function stepRimeRam(
   foe: BiomeFoeState,
@@ -2173,12 +2219,7 @@ export function stepRimeRam(
     foe.stateTimer -= dt;
     let fx: FoeFx | undefined;
     if (foe.chargeFrom) {
-      const from = foe.chargeFrom;
-      // An axis is blocked when the ram covered under a quarter of the ground it should have
-      const blocked = (aim: number, moved: number) =>
-        Math.abs(aim) > 0.15 && moved * Math.sign(aim) < Math.abs(aim) * v * from.dt * 0.25;
-      const blockedX = blocked(foe.aimX, foe.x - from.x);
-      const blockedY = blocked(foe.aimY, foe.y - from.y);
+      const { x: blockedX, y: blockedY } = blockedAxes(foe, v);
       if (blockedX || blockedY) {
         if ((foe.chain ?? 0) <= 0) {
           foe.state = 'recover';
@@ -2499,7 +2540,8 @@ export type RoomShapeId =
   | 'l_wing'
   | 't_sanctuary'
   | 'hourglass'
-  | 'twin_court';
+  | 'twin_court'
+  | 'ember_throne';
 
 export const ROOM_SHAPE_ORDER: readonly RoomShapeId[] = [
   'hall',
@@ -2743,6 +2785,25 @@ const RAW_ROOM_SHAPES: Record<
       { x: 240, y: 112, w: 16, h: 16 },
     ],
   },
+  // The Ember Tyrant's arena. Left out of ROOM_SHAPE_ORDER so it is never rolled.
+  ember_throne: {
+    id: 'ember_throne',
+    name: 'EMBER THRONE',
+    isBossArena: true,
+    grid: [
+      '~~~~~........~~~~~',
+      '~~..............~~',
+      '~................~',
+      '..................',
+      '..................',
+      '~................~',
+      '~~..............~~',
+      '~~~~~........~~~~~',
+    ],
+    validDoorSides: ['north', 'south', 'east', 'west'],
+    centerAnchor: { x: 160, y: 96 },
+    shiftSlots: [],
+  },
 };
 
 const SHAPE_ROCK_RECTS: Record<RoomShapeId, Rect[]> = {} as Record<RoomShapeId, Rect[]>;
@@ -2754,7 +2815,7 @@ export const ROOM_SHAPE_DEFS: Record<RoomShapeId, RoomShapeDef> = {} as Record<
   RoomShapeDef
 >;
 
-for (const id of ROOM_SHAPE_ORDER) {
+for (const id of [...ROOM_SHAPE_ORDER, 'ember_throne'] as const) {
   const base = RAW_ROOM_SHAPES[id];
   const rock = parseGridRects(base.grid, '#');
   const chasm = parseGridRects(base.grid, '~');
@@ -2904,6 +2965,7 @@ export function sanitizeRoomShapeId(raw: unknown): RoomShapeId {
   if (raw === 'alcoves') return 't_sanctuary';
   if (
     raw === 'hall' ||
+    raw === 'ember_throne' ||
     raw === 'octagon' ||
     raw === 'diamond' ||
     raw === 'cross' ||
@@ -2955,7 +3017,7 @@ export const COOP_DOOR_COUNTDOWN_SECONDS = 3.0;
 export const DOOR_TRIGGER_RADIUS = 13;
 
 export function biomeForBoss(bossKind: BossKind): BiomeId {
-  if (bossKind === 'magma_golem') return 'magma';
+  if (bossKind === 'magma_golem' || bossKind === 'ember_tyrant') return 'magma';
   if (bossKind === 'frost_warden') return 'frost';
   if (bossKind === 'briar_sovereign') return 'moss';
   return 'crypt';
@@ -3085,7 +3147,7 @@ export function rollChamberDoors(
   const allowedCurrentSides = ROOM_SHAPE_DEFS[currentShape].validDoorSides;
 
   if (isNextWaveBoss(currentWave, modifier)) {
-    const bossKind = forcedBossKind ?? pickRandomBossKind(rng);
+    const bossKind = forcedBossKind ?? pickBossForWave(currentWave + 1, modifier, rng);
     const preferredSides: DoorSide[] = allowedCurrentSides.filter((s) => s !== entrySide);
     const sidePool = preferredSides.length > 0 ? preferredSides : allowedCurrentSides;
     const side: DoorSide = sidePool.includes('north')
@@ -3100,7 +3162,10 @@ export function rollChamberDoors(
         side,
         ...geo,
         targetBiome: biomeForBoss(bossKind),
-        targetShape: pickNextRoomShape(currentShape, true, rng, oppositeDoorSide(side)),
+        targetShape:
+          bossKind === 'ember_tyrant'
+            ? 'ember_throne'
+            : pickNextRoomShape(currentShape, true, rng, oppositeDoorSide(side)),
         isBossDoor: true,
         targetBossKind: bossKind,
       },
