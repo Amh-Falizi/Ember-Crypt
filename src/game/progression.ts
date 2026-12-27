@@ -4,6 +4,8 @@ import {
   BossKind,
   BOSS_KINDS,
   ChamberDoorDef,
+  CLASS_DEFS,
+  CLASS_ORDER,
   ClassId,
   CURSE_DEFS,
   CURSE_ORDER,
@@ -197,26 +199,31 @@ export type FeatId =
   | 'daily_runner'
   | 'synergy_master';
 
+export type FeatReward =
+  | { kind: 'class'; classId: ClassId }
+  | { kind: 'upgrade'; upgradeId: UpgradeId };
+
 export interface FeatDef {
   id: FeatId;
   name: string;
   desc: string;
   accent: string;
+  reward: FeatReward;
 }
 
 export const FEAT_DEFS: readonly FeatDef[] = [
-  { id: 'first_blood', name: 'FIRST BLOOD', desc: 'Defeat your first crypt foe.', accent: '#e86a24' },
-  { id: 'slayer_100', name: 'CENTURION', desc: 'Defeat 100 foes across all runs.', accent: '#f7cf4f' },
-  { id: 'unscathed_wave', name: 'UNSCATHED', desc: 'Clear any wave without taking damage.', accent: '#6de058' },
-  { id: 'boss_slayer', name: 'WARDEN BANE', desc: 'Defeat any crypt boss.', accent: '#c92a3e' },
-  { id: 'all_bosses', name: 'PANTHEON', desc: 'Defeat all 5 unique bosses.', accent: '#f7cf4f' },
-  { id: 'crypt_victor', name: 'EMBER VICTOR', desc: 'Reach the Victory milestone.', accent: '#f7cf4f' },
-  { id: 'combo_legend', name: 'UNSTOPPABLE', desc: 'Reach a 25+ hit combo.', accent: '#ff7b3b' },
-  { id: 'cursed_pact', name: 'DARK PACT', desc: 'Accept a shrine curse.', accent: '#8d48c4' },
-  { id: 'merchant_patron', name: 'PATRON', desc: 'Buy from the Ember Merchant.', accent: '#f7cf4f' },
-  { id: 'overgeared', name: 'ARSENAL', desc: 'Hold 6 or more upgrade levels.', accent: '#38b6d6' },
-  { id: 'daily_runner', name: 'DAILY DELVER', desc: 'Finish a Daily Seed run.', accent: '#38b6d6' },
-  { id: 'synergy_master', name: 'ALCHEMIST', desc: 'Activate an upgrade synergy.', accent: '#9cecff' },
+  { id: 'first_blood', name: 'FIRST BLOOD', desc: 'Defeat your first crypt foe.', accent: '#e86a24', reward: { kind: 'upgrade', upgradeId: 'quick_dash' } },
+  { id: 'slayer_100', name: 'CENTURION', desc: 'Defeat 100 foes across all runs.', accent: '#f7cf4f', reward: { kind: 'class', classId: 'archer' } },
+  { id: 'unscathed_wave', name: 'UNSCATHED', desc: 'Clear any wave without taking damage.', accent: '#6de058', reward: { kind: 'class', classId: 'rogue' } },
+  { id: 'boss_slayer', name: 'WARDEN BANE', desc: 'Defeat any crypt boss.', accent: '#c92a3e', reward: { kind: 'class', classId: 'mage' } },
+  { id: 'all_bosses', name: 'PANTHEON', desc: 'Defeat all 5 unique bosses.', accent: '#f7cf4f', reward: { kind: 'upgrade', upgradeId: 'wrath' } },
+  { id: 'crypt_victor', name: 'EMBER VICTOR', desc: 'Reach the Victory milestone.', accent: '#f7cf4f', reward: { kind: 'upgrade', upgradeId: 'twin_slash' } },
+  { id: 'combo_legend', name: 'UNSTOPPABLE', desc: 'Reach a 25+ hit combo.', accent: '#ff7b3b', reward: { kind: 'upgrade', upgradeId: 'combo_guard' } },
+  { id: 'cursed_pact', name: 'DARK PACT', desc: 'Accept a shrine curse.', accent: '#8d48c4', reward: { kind: 'upgrade', upgradeId: 'vampiric_blade' } },
+  { id: 'merchant_patron', name: 'PATRON', desc: 'Buy from the Ember Merchant.', accent: '#f7cf4f', reward: { kind: 'upgrade', upgradeId: 'gilded_greed' } },
+  { id: 'overgeared', name: 'ARSENAL', desc: 'Hold 6 or more upgrade levels.', accent: '#38b6d6', reward: { kind: 'upgrade', upgradeId: 'iron_edge' } },
+  { id: 'daily_runner', name: 'DAILY DELVER', desc: 'Finish a Daily Seed run.', accent: '#38b6d6', reward: { kind: 'upgrade', upgradeId: 'swift_boots' } },
+  { id: 'synergy_master', name: 'ALCHEMIST', desc: 'Activate an upgrade synergy.', accent: '#9cecff', reward: { kind: 'upgrade', upgradeId: 'chain_lightning' } },
 ];
 
 export interface CodexEnemyDef {
@@ -270,6 +277,9 @@ export interface ProgressionData {
   bestCombo: number;
   merchantBuys: number;
   hasMetMerchant?: boolean;
+  /** Set for players from before classes had to be unlocked, who keep all of them. */
+  allClassesUnlocked: boolean;
+  startingUpgrade: UpgradeId | null;
   dailyBestScore: Record<string, number>;
   dailyHighScores: LocalScoreEntry[];
   dailyHighScoresByDate: Record<string, LocalScoreEntry[]>;
@@ -289,6 +299,8 @@ export function createEmptyProgression(): ProgressionData {
     bestCombo: 0,
     merchantBuys: 0,
     hasMetMerchant: false,
+    allClassesUnlocked: false,
+    startingUpgrade: null,
     dailyBestScore: {},
     dailyHighScores: [],
     dailyHighScoresByDate: {},
@@ -357,8 +369,10 @@ export function getDailyScoresForDate(
   return data.dailyHighScores ?? [];
 }
 
-export function loadProgression(): ProgressionData {
+/** `hasPlayedBefore` covers players with saved scores but no saved progression. */
+export function loadProgression(hasPlayedBefore = false): ProgressionData {
   const empty = createEmptyProgression();
+  empty.allClassesUnlocked = hasPlayedBefore;
   try {
     if (typeof localStorage === 'undefined') return empty;
     const raw = localStorage.getItem(PROGRESSION_STORAGE_KEY);
@@ -383,19 +397,27 @@ export function loadProgression(): ProgressionData {
         }
       }
     }
+    const unlockedFeats = uniqueStrings<FeatId>(p.unlockedFeats, VALID_FEAT_SET);
+    const startingUpgrade = p.startingUpgrade ?? null;
     return {
       discoveredEnemies: uniqueStrings<Exclude<EnemyKind, 'boss'>>(p.discoveredEnemies, VALID_ENEMY_SET),
       discoveredBosses: uniqueStrings<BossKind>(p.discoveredBosses, VALID_BOSS_SET),
       defeatedBosses: uniqueStrings<BossKind>(p.defeatedBosses, VALID_BOSS_SET),
       discoveredUpgrades: uniqueStrings<UpgradeId>(p.discoveredUpgrades, VALID_UPGRADE_SET),
       discoveredCurses: uniqueStrings<CurseId>(p.discoveredCurses, VALID_CURSE_SET),
-      unlockedFeats: uniqueStrings<FeatId>(p.unlockedFeats, VALID_FEAT_SET),
+      unlockedFeats,
       totalKills: Number.isFinite(p.totalKills) ? Math.max(0, Math.floor(p.totalKills!)) : 0,
       totalRuns: Number.isFinite(p.totalRuns) ? Math.max(0, Math.floor(p.totalRuns!)) : 0,
       victories: Number.isFinite(p.victories) ? Math.max(0, Math.floor(p.victories!)) : 0,
       bestCombo: Number.isFinite(p.bestCombo) ? Math.max(0, Math.floor(p.bestCombo!)) : 0,
       merchantBuys: Number.isFinite(p.merchantBuys) ? Math.max(0, Math.floor(p.merchantBuys!)) : 0,
       hasMetMerchant: Boolean(p.hasMetMerchant),
+      // Saves without this field are from before classes had to be unlocked
+      allClassesUnlocked: p.allClassesUnlocked === undefined || Boolean(p.allClassesUnlocked),
+      startingUpgrade:
+        startingUpgrade && getUnlockedStartingUpgrades({ unlockedFeats }).includes(startingUpgrade)
+          ? startingUpgrade
+          : null,
       dailyBestScore: dailyBest,
       dailyHighScores: dailyScores,
       dailyHighScoresByDate: dailyByDate,
@@ -418,6 +440,46 @@ export function unlockFeat(data: ProgressionData, id: FeatId): boolean {
   if (data.unlockedFeats.includes(id)) return false;
   data.unlockedFeats.push(id);
   return true;
+}
+
+/** The feat a class is locked behind, or null for a class that is always open. */
+export function getClassUnlockFeat(classId: ClassId): FeatDef | null {
+  return (
+    FEAT_DEFS.find((f) => f.reward.kind === 'class' && f.reward.classId === classId) ?? null
+  );
+}
+
+export function isClassUnlocked(
+  data: Pick<ProgressionData, 'unlockedFeats' | 'allClassesUnlocked'>,
+  classId: ClassId
+): boolean {
+  const feat = getClassUnlockFeat(classId);
+  return data.allClassesUnlocked || !feat || data.unlockedFeats.includes(feat.id);
+}
+
+/** Next unlocked class in the given direction, for keyboard selection. */
+export function getAdjacentUnlockedClass(
+  data: Pick<ProgressionData, 'unlockedFeats' | 'allClassesUnlocked'>,
+  current: ClassId,
+  step: 1 | -1
+): ClassId {
+  const open = CLASS_ORDER.filter((id) => id === current || isClassUnlocked(data, id));
+  return open[(open.indexOf(current) + step + open.length) % open.length];
+}
+
+export function getUnlockedStartingUpgrades(
+  data: Pick<ProgressionData, 'unlockedFeats'>
+): UpgradeId[] {
+  return FEAT_DEFS.flatMap((f) =>
+    f.reward.kind === 'upgrade' && data.unlockedFeats.includes(f.id) ? [f.reward.upgradeId] : []
+  );
+}
+
+export function getFeatRewardLabel(feat: FeatDef): string {
+  const { reward } = feat;
+  if (reward.kind === 'class') return `${CLASS_DEFS[reward.classId].name} CLASS`;
+  const upgrade = UPGRADE_POOL.find((u) => u.id === reward.upgradeId);
+  return `START WITH ${upgrade?.name ?? reward.upgradeId}`;
 }
 
 export function recordProgressionEnemySeen(

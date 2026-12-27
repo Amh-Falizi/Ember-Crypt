@@ -18,7 +18,15 @@ import {
   UPGRADE_POOL,
   UpgradeId,
 } from '../game/rules';
-import { FEAT_DEFS, getDailyScoresForDate, getUpgradeSynergies } from '../game/progression';
+import {
+  FEAT_DEFS,
+  getClassUnlockFeat,
+  getDailyScoresForDate,
+  getUnlockedStartingUpgrades,
+  getUpgradeSynergies,
+  isClassUnlocked,
+  ProgressionData,
+} from '../game/progression';
 import { CLASS_STORY } from '../game/story';
 import { HeroPreviewCanvas } from './HeroPreviewCanvas';
 import { PWAInstallButton } from './PWAStatus';
@@ -39,9 +47,10 @@ import { LocalCoopLobbyPanel } from './LocalCoopPanel';
 
 const ClassSelectorRow: React.FC<{
   selected: ClassId;
+  progression: ProgressionData;
   onSelect: (id: ClassId) => void;
   compact?: boolean;
-}> = ({ selected, onSelect, compact = false }) => (
+}> = ({ selected, progression, onSelect, compact = false }) => (
   <div
     className={`grid grid-cols-4 w-full ${compact ? 'gap-1.5' : 'gap-2 sm:gap-2.5 max-w-xl'}`}
     role="radiogroup"
@@ -50,6 +59,7 @@ const ClassSelectorRow: React.FC<{
     {CLASS_ORDER.map((id) => {
       const def = CLASS_DEFS[id];
       const active = selected === id;
+      const unlockFeat = isClassUnlocked(progression, id) ? null : getClassUnlockFeat(id);
       const fullSlots = Math.ceil(def.maxHp / 2);
       return (
         <button
@@ -58,25 +68,39 @@ const ClassSelectorRow: React.FC<{
           role="radio"
           aria-checked={active}
           data-class={id}
+          disabled={unlockFeat !== null}
           onClick={() => onSelect(id)}
-          className={`flex flex-col items-center text-center cursor-pointer transition-transform ${
+          className={`flex flex-col items-center text-center transition-transform ${
+            unlockFeat ? 'cursor-not-allowed' : 'cursor-pointer'
+          } ${
             compact ? 'px-1.5 py-2 gap-1' : 'px-2 py-2.5 sm:px-3 sm:py-3 gap-1.5'
           } ${
             active
               ? 'bg-[#36254b] -translate-y-0.5 shadow-[0_0_0_2px_#0d0814,0_0_0_4px_#f7cf4f,inset_0_2px_0_0_#ffe380]'
-              : 'bg-[#1c1428]/92 shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#463959] hover:bg-[#2a1d3b]'
+              : unlockFeat
+                ? 'bg-[#120c1c]/92 shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#2e223d]'
+                : 'bg-[#1c1428]/92 shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#463959] hover:bg-[#2a1d3b]'
           }`}
         >
           <div className="flex items-center justify-center gap-1">
             {active && <span className="text-[7px] text-[#f7cf4f]" aria-hidden="true">▸</span>}
-            <PixelClassIcon id={id} className={compact ? 'w-5 h-5' : 'w-6 h-6 sm:w-7 sm:h-7'} />
+            <PixelClassIcon
+              id={id}
+              className={`${compact ? 'w-5 h-5' : 'w-6 h-6 sm:w-7 sm:h-7'} ${unlockFeat ? 'opacity-35 grayscale' : ''}`}
+            />
           </div>
           <span
             className={`${compact ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'} pixel-text-shadow leading-none`}
-            style={{ color: active ? '#f7cf4f' : def.accent }}
+            style={{ color: active ? '#f7cf4f' : unlockFeat ? '#9ea2b8' : def.accent }}
           >
             {def.name}
           </span>
+          {unlockFeat ? (
+            <span className="text-[6px] sm:text-[7px] text-[#d6cfe3] leading-relaxed">
+              LOCKED · {unlockFeat.desc.replace(/\.$/, '')}
+              {unlockFeat.id === 'slayer_100' && ` (${progression.totalKills}/100)`}
+            </span>
+          ) : (<>
           {!compact && (
             <span className="text-[6px] sm:text-[7px] text-[#d6cfe3] leading-none">
               {def.weapon}
@@ -95,11 +119,60 @@ const ClassSelectorRow: React.FC<{
               );
             })}
           </div>
+          </>)}
         </button>
       );
     })}
   </div>
 );
+
+const StartingUpgradeRow: React.FC<{
+  progression: ProgressionData;
+  onSelect: (id: UpgradeId | null) => void;
+}> = ({ progression, onSelect }) => {
+  const unlocked = getUnlockedStartingUpgrades(progression);
+  const total = FEAT_DEFS.filter((f) => f.reward.kind === 'upgrade').length;
+  const selected = UPGRADE_POOL.find((u) => u.id === progression.startingUpgrade);
+  return (
+    <div className="flex flex-col w-full gap-1">
+      <div className="flex items-center justify-between gap-2 text-[7px] sm:text-[8px] px-0.5">
+        <span className="text-[#9ea2b8] tracking-wide whitespace-nowrap">
+          STARTING UPGRADE · {unlocked.length}/{total}
+        </span>
+        <span className="text-[#d6cfe3] truncate text-right">
+          {unlocked.length === 0 ? 'Earn feats to unlock these' : selected?.desc ?? 'Pick one to begin with'}
+        </span>
+      </div>
+      {unlocked.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 w-full" role="radiogroup" aria-label="Starting upgrade">
+          {[null, ...unlocked].map((id) => {
+            const def = UPGRADE_POOL.find((u) => u.id === id);
+            const active = progression.startingUpgrade === id;
+            return (
+              <button
+                key={id ?? 'none'}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                data-starting-upgrade={id ?? 'none'}
+                title={def?.desc}
+                onClick={() => onSelect(id)}
+                className={`px-2 py-1.5 text-[7px] cursor-pointer transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#36254b] shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#f7cf4f]'
+                    : 'bg-[#1a1226]/92 text-[#9ea2b8] shadow-[0_0_0_1px_#463959] hover:bg-[#2a1d3b] hover:text-[#f4eedc]'
+                }`}
+                style={active ? { color: def?.accent ?? '#f4eedc' } : undefined}
+              >
+                {def?.name ?? 'NONE'}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const RunModifierRow: React.FC<{
   selected: RunModifierId;
@@ -493,7 +566,9 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 interface ClassSelectModalProps {
   selectedClass: ClassId;
   activeModifier: RunModifierId;
+  progression: ProgressionData;
   onSelectClass: (id: ClassId) => void;
+  onSelectStartingUpgrade: (id: UpgradeId | null) => void;
   onSelectModifier: (id: RunModifierId) => void;
   onStartRun: () => void;
   onBack: () => void;
@@ -502,7 +577,9 @@ interface ClassSelectModalProps {
 export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
   selectedClass,
   activeModifier,
+  progression,
   onSelectClass,
+  onSelectStartingUpgrade,
   onSelectModifier,
   onStartRun,
   onBack,
@@ -514,12 +591,12 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
 
   return (
     <div
-      className="absolute inset-0 flex items-center justify-center p-3 sm:p-5 bg-[#0d0814]/56 pointer-events-auto"
+      className="fixed inset-0 z-40 sm:absolute sm:z-auto flex items-center justify-center p-3 sm:p-5 bg-[#0d0814]/56 pointer-events-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Choose Hero Class"
     >
-      <div className="pixel-panel-gold w-full max-w-2xl p-4 sm:p-6 flex flex-col gap-4">
+      <div className="pixel-panel-gold w-full max-w-2xl max-h-full overflow-y-auto p-4 sm:p-5 flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-xs sm:text-base text-[#f7cf4f] pixel-text-shadow">
             CHOOSE HERO
@@ -534,9 +611,9 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
         </div>
 
         {/* Live Animated Hero Spotlight + Unboxed Stat Readout */}
-        <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6 px-2 py-2">
-          <div className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 flex items-center justify-center bg-[#120c1c] shadow-[inset_0_0_0_2px_#463959]">
-            <HeroPreviewCanvas classId={selectedClass} className="w-20 h-20 sm:w-24 sm:h-24" />
+        <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6 px-2 py-1">
+          <div className="w-24 h-24 shrink-0 flex items-center justify-center bg-[#120c1c] shadow-[inset_0_0_0_2px_#463959]">
+            <HeroPreviewCanvas classId={selectedClass} className="w-20 h-20" />
           </div>
 
           <div className="flex-1 flex flex-col items-center sm:items-start gap-2.5 text-center sm:text-left min-w-0">
@@ -587,13 +664,15 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
         </div>
 
         {/* 4-Class Selection Strip */}
-        <ClassSelectorRow selected={selectedClass} onSelect={onSelectClass} />
+        <ClassSelectorRow selected={selectedClass} progression={progression} onSelect={onSelectClass} />
+
+        <StartingUpgradeRow progression={progression} onSelect={onSelectStartingUpgrade} />
 
         {/* Run Modifier Selector */}
         <RunModifierRow selected={activeModifier} onSelect={onSelectModifier} compact />
 
-        {/* Start Action & Quiet Control Hint */}
-        <div className="flex flex-col items-center gap-2.5 pt-1">
+        {/* Start Action & Quiet Control Hint, kept in view when the panel scrolls */}
+        <div className="sticky -bottom-4 sm:-bottom-5 -mb-4 sm:-mb-5 pb-4 pt-2 bg-[#1a1226] flex flex-col items-center gap-2">
           <button
             type="button"
             data-start="true"

@@ -19,7 +19,8 @@ run is available every day.
   tiers, with lava pools, spike traps, shifting blocks, and environmental
   hazards.
 - **Builds and progression** — character classes, upgrade synergies, curses,
-  merchant pedestals, boss encounters, and unlockable feats.
+  merchant pedestals, boss encounters, and feats that unlock classes and
+  starting upgrades.
 - **Daily runs and leaderboards** — seeded daily runs with daily and
   modifier-based high-score boards, plus saved solo-run progress.
 - **Local couch co-op** — play with multiple local players on remappable
