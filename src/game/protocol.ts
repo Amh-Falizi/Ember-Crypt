@@ -279,6 +279,8 @@ export type NetEvent =
   | { type: 'relic_fx'; relicId: RelicId; x: number; y: number; radius?: number }
   | { type: 'skill_fx'; fx: SkillFx; x: number; y: number; radius?: number }
   | { type: 'gameover' }
+  /** The final boss is beaten. Local co-op waits for continueAfterVictory. */
+  | { type: 'victory' }
   | { type: 'restart' };
 
 // Client -> Server messages

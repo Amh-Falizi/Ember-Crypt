@@ -601,3 +601,70 @@ test('solo: deep foes raise the dead, slam, and fire beams', () => {
     e.render?.();
   }
 });
+
+/** A local co-op run whose final boss has just fallen. */
+function coopVictory(): any {
+  const e = newEngine();
+  e.startLocalCoop([
+    { slot: 0, enabled: true, name: 'A', deviceId: 'kb1', classId: 'knight' },
+    { slot: 1, enabled: true, name: 'B', deviceId: 'kb2', classId: 'archer' },
+  ]);
+  const room = e.localCoopRoom;
+  room.beginWave(20);
+  Object.assign(room, { pendingSpawns: [], enemies: [], lava: [], spikes: [] });
+  for (let t = 0; t < 2 && !e.victoryModalOpen; t += 1 / 60) e.update(1 / 60);
+  return e;
+}
+
+test('local co-op: winning shows the victory screen once and endless mode carries on', () => {
+  const huds: any[] = [];
+  const e = coopVictory();
+  const room = e.localCoopRoom;
+  e.onHudUpdate = (h: any) => huds.push(h);
+  assert.equal(e.victoryModalOpen, true);
+  e.lastCoopHudSig = '';
+  e.emitHud();
+  assert.equal(huds.at(-1).victoryModalOpen, true);
+  assert.equal(huds.at(-1).coopPlayers.length, 2);
+
+  // The world waits behind the screen
+  const before = room.elapsedTime;
+  for (let i = 0; i < 60; i++) e.update(1 / 60);
+  assert.equal(room.doorsOpen, false);
+  assert.equal(room.elapsedTime, before);
+
+  e.continueEndlessAfterVictory();
+  assert.equal(room.doorsOpen, true);
+  assert.equal(huds.at(-1).victoryModalOpen, false);
+  room.beginWave(21);
+  Object.assign(room, { pendingSpawns: [], enemies: [], doorsOpen: false, lava: [], spikes: [] });
+  for (let i = 0; i < 150; i++) e.update(1 / 60);
+  assert.equal(e.victoryModalOpen, false);
+  assert.notEqual(e.mode, 'gameover');
+});
+
+test('local co-op: finishing keeps a saved solo run, and playing again can win again', () => {
+  const solo = newRun();
+  solo.beginWave(5);
+  clearWave(solo);
+  solo.returnToTitle();
+  const key = 'ember_crypt_saved_run_v1';
+  const saved = store.get(key);
+  assert.ok(saved);
+
+  const e = coopVictory();
+  e.finishRunFromVictory();
+  assert.equal(e.mode, 'gameover');
+  assert.equal(e.endReason, 'victory');
+  assert.equal(e.lastRunSnapshot.mode, 'coop');
+  assert.equal(store.get(key), saved);
+
+  e.startNewRun();
+  assert.equal(e.mode, 'playing');
+  assert.equal(e.endReason, null);
+  assert.equal(e.localCoopRoom.wave, 1);
+  e.localCoopRoom.beginWave(20);
+  Object.assign(e.localCoopRoom, { pendingSpawns: [], enemies: [], lava: [], spikes: [] });
+  for (let i = 0; i < 120; i++) e.update(1 / 60);
+  assert.equal(e.victoryModalOpen, true);
+});

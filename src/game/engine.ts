@@ -1002,6 +1002,8 @@ export class EmberCryptEngine {
 
     this.isCoop = true;
     this.isLocalCoop = true;
+    this.victoryModalOpen = false;
+    this.endlessActive = false;
     this.localCoopRoom = room;
     this.coopPlayerId = 'local_0';
     this.coopSlot = active[0].slot;
@@ -1553,8 +1555,18 @@ export class EmberCryptEngine {
             this.beginDefeatSequence(false);
           }
           break;
+        case 'victory':
+          this.victoryModalOpen = true;
+          this.keysHeld.clear();
+          this.localInput.clear();
+          this.audio.sfxWaveStart();
+          this.syncMusicState();
+          this.emitHud();
+          break;
         case 'restart':
           this.cancelDefeatSequence();
+          this.victoryModalOpen = false;
+          this.endlessActive = false;
           this.mode = 'playing';
           this.endReason = null;
           this.savedRunId = null;
@@ -2513,8 +2525,13 @@ export class EmberCryptEngine {
     this.endlessActive = true;
     this.audio.unlock();
     this.audio.sfxMenuClick();
-    this.openSoloDoors();
-    this.saveCurrentSoloCheckpoint();
+    if (this.localCoopRoom) {
+      this.localInput.clear();
+      this.localCoopRoom.continueAfterVictory();
+    } else {
+      this.openSoloDoors();
+      this.saveCurrentSoloCheckpoint();
+    }
     this.syncMusicState();
     this.emitHud();
   }
@@ -2522,7 +2539,8 @@ export class EmberCryptEngine {
   public finishRunFromVictory(): void {
     if (!this.victoryModalOpen) return;
     this.victoryModalOpen = false;
-    this.clearCurrentSoloCheckpoint();
+    // A co-op win must leave a saved solo run alone
+    if (!this.isCoop) this.clearCurrentSoloCheckpoint();
     this.mode = 'gameover';
     this.endReason = 'victory';
     this.endBeatTimer = 0.25;
@@ -3608,12 +3626,12 @@ export class EmberCryptEngine {
     }
   }
 
-  /** Gamepads for everything except couch co-op, which maps each pad to its own player. */
+  /** Gamepads for everything except couch co-op play, which maps each pad to its own player. */
   private pollSoloPads(): void {
     this.padMoveX = 0;
     this.padMoveY = 0;
     this.padAimLock = false;
-    if (this.isLocalCoop) return;
+    if (this.isLocalCoop && !this.victoryModalOpen && this.mode !== 'gameover') return;
     // The remapping screen reads the pads itself
     if (this.controlsModalOpen) {
       this.localInput.endFrame();
@@ -9317,6 +9335,7 @@ export class EmberCryptEngine {
         this.merchantBubble?.seq ?? 0,
         this.touchControlsMode,
         this.defeatActive ? 1 : 0,
+        this.victoryModalOpen ? 1 : 0,
         this.upgradeChoices.length,
         this.selectedUpgradeIndex,
         this.isCoopHost() ? 1 : 0,
@@ -9409,9 +9428,9 @@ export class EmberCryptEngine {
         nearbyPedestal,
         comboGuardCharges: self?.comboGuardCharges ?? 0,
         endReason: this.endReason,
-        victoryModalOpen: false,
+        victoryModalOpen: this.victoryModalOpen,
         victoryMilestoneWave: getVictoryWaveForModifier(coopMod),
-        endlessActive: false,
+        endlessActive: this.endlessActive,
         dailyConfig: this.dailyConfig,
         activeDailyDateKey: null,
         savedSoloRun: this.savedSoloRun,

@@ -62,6 +62,7 @@ import {
   getMerchantUpgradeCost,
   getShapeBlockedRects,
   getVolatileBlastEnemyDamage,
+  getVictoryWaveForModifier,
   isChamberClearWave,
   isPointInLavaPool,
   isPointInSolidRock,
@@ -379,6 +380,8 @@ export class CoopRoom {
   private waveBannerText = 'WAVE 1';
   private waveBannerTimer = 1.6;
   private waveClearDelay = 0;
+  private victoryShown = false;
+  private victoryPending = false;
   private pendingSpawns: EnemyKind[] = [];
   private pendingSpawnModifiers: SpawnModifier[] = [];
   private spawnTimer = 0.85;
@@ -725,6 +728,8 @@ export class CoopRoom {
     this.activeBossKind = undefined;
     this.activeBossName = undefined;
     this.phase = 'playing';
+    this.victoryShown = false;
+    this.victoryPending = false;
     this.wave = 1;
     this.enemies = [];
     this.projectiles = [];
@@ -784,6 +789,13 @@ export class CoopRoom {
     this.pendingEvents.push({ type: 'restart' });
   }
 
+  /** Opens the way into endless mode once the team closes the victory screen. */
+  public continueAfterVictory(): void {
+    if (!this.victoryPending) return;
+    this.victoryPending = false;
+    this.openChamberDoors();
+  }
+
   public getLayoutVersion(): number {
     return this.layoutVersion;
   }
@@ -813,7 +825,7 @@ export class CoopRoom {
     const dt = Math.min(Math.max(rawDt, 0), 0.05);
     this.elapsedTime += dt;
 
-    if (this.players.size === 0 || this.phase === 'gameover') {
+    if (this.players.size === 0 || this.phase === 'gameover' || this.victoryPending) {
       return;
     }
 
@@ -837,6 +849,7 @@ export class CoopRoom {
 
     if (!this.inMerchantRoom) {
       this.updateWaveSpawns(dt);
+      if (this.victoryPending) return;
       this.updateShiftBlocks(dt);
     }
     this.updateDoors(dt);
@@ -1546,6 +1559,16 @@ export class CoopRoom {
           if (mend <= 0 || !canHeal(p, this.modifier)) continue;
           p.hp = Math.min(p.maxHp, p.hp + mend);
           this.pendingEvents.push({ type: 'skill_fx', fx: 'mend', x: p.x, y: p.y });
+        }
+        if (
+          this.upgradeMode === 'individual' &&
+          !this.victoryShown &&
+          this.wave >= getVictoryWaveForModifier(this.modifier)
+        ) {
+          this.victoryShown = true;
+          this.victoryPending = true;
+          this.pendingEvents.push({ type: 'victory' });
+          return;
         }
         if (isChamberClearWave(this.wave, this.modifier)) {
           this.openChamberDoors();
