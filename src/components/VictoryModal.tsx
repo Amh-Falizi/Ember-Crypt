@@ -30,11 +30,24 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   const continueBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const finishBtnRef = React.useRef<HTMLButtonElement | null>(null);
 
+  const team = hud.isCoop ? hud.coopPlayers ?? [] : [];
+
+  // In co-op somebody is usually still mashing attack when the last enemy falls
+  const openedAt = React.useRef(performance.now());
+  const press = (action: () => void) => () => {
+    if (hud.isCoop && performance.now() - openedAt.current < 900) return;
+    action();
+  };
+
   React.useEffect(() => {
     continueBtnRef.current?.focus({ preventScroll: true });
   }, []);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.repeat && e.key === 'Enter') {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 's' || e.key === 'w') {
       e.preventDefault();
       if (document.activeElement === continueBtnRef.current) {
@@ -53,7 +66,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       aria-label="Crypt Victory"
       onKeyDown={handleKeyDown}
     >
-      <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col items-center gap-4 text-center">
+      <div className="pixel-panel-gold w-full max-w-md max-h-full overflow-y-auto p-5 sm:p-6 [@media(max-height:480px)]:p-3 flex flex-col items-center gap-4 [@media(max-height:480px)]:gap-2 text-center">
         <div className="flex flex-col items-center gap-2">
           <span className="text-[7px] sm:text-[8px] text-[#38b6d6] tracking-widest">
             {trueEnding
@@ -61,7 +74,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               : `EMBER TYRANT SLAIN · WAVE ${milestoneWave}`}
           </span>
           <h2 className="text-lg sm:text-2xl text-[#f7cf4f] pixel-text-shadow">
-            {trueEnding ? 'TRUE ENDING' : 'VICTORY!'}
+            {trueEnding ? 'TRUE ENDING' : team.length > 1 ? 'TEAM VICTORY!' : 'VICTORY!'}
           </h2>
           {trueEnding ? (
             <div className="flex flex-col gap-2 w-full bg-[#120c1c]/80 p-3 shadow-[inset_0_0_0_1px_#463959]">
@@ -77,12 +90,14 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
                 {TYRANT_VICTORY_LINE}
               </p>
-              <p
-                className="text-[6px] sm:text-[7px] italic leading-relaxed"
-                style={{ color: classDef.accent }}
-              >
-                &ldquo;{CLASS_STORY[hud.selectedClass].victory}&rdquo;
-              </p>
+              {team.length === 0 && (
+                <p
+                  className="text-[6px] sm:text-[7px] italic leading-relaxed"
+                  style={{ color: classDef.accent }}
+                >
+                  &ldquo;{CLASS_STORY[hud.selectedClass].victory}&rdquo;
+                </p>
+              )}
             </div>
           )}
           {hud.activeModifier !== 'standard' && (
@@ -92,7 +107,32 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           )}
         </div>
 
-        <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#120c1c] p-3 shadow-[inset_0_0_0_1px_#463959] tabular-nums">
+        {team.length > 0 && (
+          <div className="w-full grid grid-cols-2 gap-2 [@media(max-height:480px)]:gap-1" data-testid="victory-team">
+            {team.map((p) => (
+              <div
+                key={p.id}
+                className="flex flex-col items-center gap-1 bg-[#120c1c] p-2 [@media(max-height:480px)]:p-1 shadow-[inset_0_0_0_1px_#463959]"
+              >
+                <span className="text-[8px] sm:text-[9px]" style={{ color: p.color }}>
+                  {p.name}
+                </span>
+                <span className="text-[6px] sm:text-[7px]" style={{ color: CLASS_DEFS[p.classId].accent }}>
+                  {CLASS_DEFS[p.classId].name}
+                </span>
+                <span className="text-[6px] text-[#9ea2b8] [@media(max-height:480px)]:hidden">
+                  {p.downed ? 'FELL IN THE FINAL FIGHT' : 'STILL STANDING'}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div
+          className={`w-full grid gap-2 ${
+            hud.isCoop ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'
+          } bg-[#120c1c] p-3 shadow-[inset_0_0_0_1px_#463959] tabular-nums`}
+        >
           <div className="flex flex-col items-center gap-0.5">
             <span className="text-[6px] text-[#9ea2b8]">SCORE</span>
             <span className="text-[10px] sm:text-xs text-[#f7cf4f]">{hud.score}</span>
@@ -111,28 +151,30 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               {hud.coins}
             </span>
           </div>
-          <div className="flex flex-col items-center gap-0.5">
-            <span className="text-[6px] text-[#9ea2b8]">FEATS</span>
-            <span className="text-[10px] sm:text-xs text-[#6de058]">
-              {featCount}/{FEAT_DEFS.length}
-            </span>
-          </div>
+          {!hud.isCoop && (
+            <div className="flex flex-col items-center gap-0.5">
+              <span className="text-[6px] text-[#9ea2b8]">FEATS</span>
+              <span className="text-[10px] sm:text-xs text-[#6de058]">
+                {featCount}/{FEAT_DEFS.length}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col gap-2.5 w-full">
           <button
             ref={continueBtnRef}
             type="button"
-            onClick={onContinueEndless}
-            className="pixel-btn w-full py-3 text-[10px] sm:text-[11px] focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
+            onClick={press(onContinueEndless)}
+            className="pixel-btn w-full py-3 [@media(max-height:480px)]:py-2 text-[10px] sm:text-[11px] focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
           >
             Continue Endless
           </button>
           <button
             ref={finishBtnRef}
             type="button"
-            onClick={onFinishRun}
-            className="pixel-btn-secondary w-full py-3 text-[10px] sm:text-[11px] focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
+            onClick={press(onFinishRun)}
+            className="pixel-btn-secondary w-full py-3 [@media(max-height:480px)]:py-2 text-[10px] sm:text-[11px] focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
           >
             Finish &amp; Save Score
           </button>
