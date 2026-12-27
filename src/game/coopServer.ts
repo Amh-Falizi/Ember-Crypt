@@ -75,6 +75,7 @@ import {
   oppositeDoorSide,
   PEDESTAL_BUY_SECONDS,
   PEDESTAL_TRIGGER_RADIUS,
+  isFreePedestal,
   pickBossForWave,
   Vec2,
   pickRandomBossKind,
@@ -134,6 +135,24 @@ import {
   VOLATILE_FUSE_SECONDS,
   VOLATILE_TRIGGER_RADIUS,
 } from './rules';
+import {
+  BOMB_HEART_RADIUS,
+  bombHeartDamage,
+  Decoy,
+  DECOY_COOLDOWN_SECONDS,
+  DECOY_SECONDS,
+  HOURGLASS_HP,
+  HOURGLASS_INVULN_SECONDS,
+  relicDamageMult,
+  RelicId,
+  rollRelicPedestals,
+  canEatLava,
+  isStabbed,
+  spendHourglass,
+  spikeStabDamage,
+  SPIKE_STAB_SECONDS,
+  winterCrownFactor,
+} from './relics';
 import { stepEmberTyrant } from './tyrant';
 
 interface ServerPlayer {
@@ -184,6 +203,7 @@ interface ServerEnemy {
   bossKind?: BossKind;
   bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon' | 'blink' | 'spore';
   tyrantPhase?: number;
+  spikeTimer?: number;
   x: number;
   y: number;
   radius: number;
@@ -359,6 +379,9 @@ export class CoopRoom {
   private pendingForcedBossKind?: BossKind;
   private inMerchantRoom = false;
   private activeCurses: CurseId[] = [];
+  private relics: RelicId[] = [];
+  private decoy?: Decoy;
+  private decoyCooldown = 0;
   private pedestals: MerchantPedestal[] = [];
   private merchantRerollCount = 0;
   private merchantBuysInVisit = 0;
@@ -692,6 +715,8 @@ export class CoopRoom {
     this.pendingForcedBossKind = undefined;
     this.inMerchantRoom = false;
     this.activeCurses = [];
+    this.relics = [];
+    this.decoy = undefined;
     this.pedestals = [];
     this.merchantRerollCount = 0;
     this.merchantBuysInVisit = 0;
@@ -796,6 +821,7 @@ export class CoopRoom {
     }
     this.updateFlames(dt);
     if (!this.inMerchantRoom) {
+      this.updateRelics(dt);
       this.updateEnemies(dt);
     }
     this.updateProjectiles(dt);
@@ -898,7 +924,8 @@ export class CoopRoom {
         p.classId,
         p.activePowerUp?.id ?? null,
         this.activeCurses,
-        this.modifier
+        this.modifier,
+        relicDamageMult(this.relics, p, this.stats.coins)
       );
       p.comboGuardCharges = d.comboGuardMax;
     }
@@ -1044,6 +1071,15 @@ export class CoopRoom {
         this.activeCurses,
         Math.random,
         () => this.nextId++
+      );
+      this.pedestals.push(
+        ...rollRelicPedestals(
+          this.relics,
+          this.roomShape,
+          [...this.pillars, ...this.spikes, ...this.props, ...this.lava],
+          Math.random,
+          () => this.nextId++
+        )
       );
       this.pedestalDeniedCooldown.clear();
     }
@@ -1235,7 +1271,22 @@ export class CoopRoom {
   }
 
   private completePedestalPurchase(pk: MerchantPedestal, buyer: ServerPlayer): boolean {
-    if (pk.kind !== 'shrine' && this.stats.coins < pk.cost) {
+    if (pk.kind === 'relic' && pk.relicId) {
+      this.relics.push(pk.relicId);
+      // Taking one gives up the other
+      this.pedestals = this.pedestals.filter((p) => p.kind !== 'relic');
+      this.pendingEvents.push({
+        type: 'purchase',
+        x: pk.x,
+        y: pk.y,
+        label: pk.label,
+        accent: pk.accent,
+        cost: 0,
+      });
+      return true;
+    }
+
+    if (!isFreePedestal(pk.kind) && this.stats.coins < pk.cost) {
       pk.progress = 0;
       if (!this.pedestalDeniedCooldown.has(pk.id)) {
         this.pedestalDeniedCooldown.set(pk.id, 0.9);
@@ -1588,7 +1639,8 @@ export class CoopRoom {
         p.classId,
         p.activePowerUp?.id ?? null,
         this.activeCurses,
-        this.modifier
+        this.modifier,
+        relicDamageMult(this.relics, p, this.stats.coins)
       );
       p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       p.flashTimer = Math.max(0, p.flashTimer - dt);
@@ -1669,6 +1721,11 @@ export class CoopRoom {
         } else {
           p.dashDirX = Math.cos(p.facingAngle);
           p.dashDirY = Math.sin(p.facingAngle);
+        }
+        if (this.relics.includes('shade_cloak') && this.decoyCooldown <= 0) {
+          this.decoyCooldown = DECOY_COOLDOWN_SECONDS;
+          this.decoy = { x: p.x, y: p.y, life: DECOY_SECONDS, facing: p.facing };
+          this.pendingEvents.push({ type: 'relic_fx', relicId: 'shade_cloak', x: p.x, y: p.y });
         }
         this.pendingEvents.push({
           type: 'dash',
@@ -2174,7 +2231,8 @@ export class CoopRoom {
         attacker?.classId ?? 'knight',
         attacker?.activePowerUp?.id ?? null,
         this.activeCurses,
-        this.modifier
+        this.modifier,
+        relicDamageMult(this.relics, attacker ?? { hp: 1, maxHp: 1 }, this.stats.coins)
       );
       if (derived.vampEveryKills > 0 && attacker && !attacker.downed) {
         if (this.upgradeMode === 'individual') {
@@ -2193,6 +2251,23 @@ export class CoopRoom {
       }
 
       this.pendingEvents.push({ type: 'kill', x: e.x, y: e.y, kind: e.kind });
+
+      if (this.relics.includes('bomb_heart')) {
+        this.pendingEvents.push({
+          type: 'relic_fx',
+          relicId: 'bomb_heart',
+          x: e.x,
+          y: e.y,
+          radius: BOMB_HEART_RADIUS,
+        });
+        const blast = bombHeartDamage(derived.slashDamage);
+        for (const other of this.enemies) {
+          if (other === e || Math.hypot(other.x - e.x, other.y - e.y) > BOMB_HEART_RADIUS + other.radius) {
+            continue;
+          }
+          this.damageEnemy(other, blast, 0, 0, undefined, '#ff5a5a');
+        }
+      }
 
       if (e.slowTimer > 0 && derived.frostNovaLevel > 0) {
         this.pendingEvents.push({
@@ -2298,6 +2373,19 @@ export class CoopRoom {
 
   private damagePlayer(p: ServerPlayer, amount: number, fromX: number, fromY: number): void {
     if (p.invulnTimer > 0 || p.downed || this.phase !== 'playing') return;
+    if (p.hp <= amount && spendHourglass(this.relics)) {
+      p.hp = Math.min(p.maxHp, HOURGLASS_HP);
+      p.flashTimer = 0.18;
+      p.invulnTimer = HOURGLASS_INVULN_SECONDS;
+      this.pendingEvents.push({
+        type: 'relic_fx',
+        relicId: 'cracked_hourglass',
+        x: p.x,
+        y: p.y,
+        radius: 60,
+      });
+      return;
+    }
     p.hp = Math.max(0, p.hp - amount);
     p.flashTimer = 0.18;
     p.invulnTimer = 0.85;
@@ -2370,6 +2458,14 @@ export class CoopRoom {
     for (let i = 0; i < this.spikes.length; i++) {
       const trap = this.spikes[i];
       if (isSpikePhaseDangerous(spikeElapsed + trap.phaseOffset) !== 'on') continue;
+      if (this.relics.includes('iron_soles')) {
+        for (const e of this.enemies) {
+          if (!isStabbed(e, trap)) continue;
+          e.spikeTimer = SPIKE_STAB_SECONDS;
+          this.damageEnemy(e, spikeStabDamage(this.wave), 0, 0, undefined, '#c3cbdc');
+        }
+        continue;
+      }
       for (const p of this.players.values()) {
         if (p.downed) continue;
         if (p.x > trap.x + 1 && p.x < trap.x + 15 && p.y > trap.y + 1 && p.y < trap.y + 15) {
@@ -2429,6 +2525,12 @@ export class CoopRoom {
           if (p.lavaDashSparkTimer <= 0) {
             p.lavaDashSparkTimer = 0.08;
             this.pendingEvents.push({ type: 'lava_dash', x: p.x, y: p.y + 3 });
+          }
+        } else if (this.relics.includes('toad_gullet')) {
+          if (canEatLava(p, this.modifier) && !this.doorsOpen) {
+            p.hp += 1;
+            this.lava = this.lava.filter((l) => l !== pool);
+            this.pendingEvents.push({ type: 'relic_fx', relicId: 'toad_gullet', x: p.x, y: p.y });
           }
         } else {
           this.damagePlayer(p, 1, pool.x + 8, pool.y + 8);
@@ -2551,6 +2653,11 @@ export class CoopRoom {
     return { x: step.moveX, y: step.moveY };
   }
 
+  private updateRelics(dt: number): void {
+    this.decoyCooldown = Math.max(0, this.decoyCooldown - dt);
+    if (this.decoy && (this.decoy.life -= dt) <= 0) this.decoy = undefined;
+  }
+
   private updateEnemies(dt: number): void {
     const obstacles = this.getSolidObstacles();
     const flyingObstacles = this.getFlyingObstacles();
@@ -2588,13 +2695,16 @@ export class CoopRoom {
         if (e.slowTimer <= 0) e.slowFactor = 1;
       }
 
-      const target = this.getNearestLivingPlayer(e.x, e.y);
-      if (!target) continue;
+      const nearest = this.getNearestLivingPlayer(e.x, e.y);
+      if (!nearest) continue;
+      // Enemies go after a decoy while there is one
+      const target: Vec2 = this.decoy ?? nearest;
 
       const toP = normalizeVector(target.x - e.x, target.y - e.y);
       const distP = Math.hypot(target.x - e.x, target.y - e.y);
       e.facingLeft = target.x < e.x;
       e.cooldown = Math.max(0, e.cooldown - dt);
+      e.spikeTimer = Math.max(0, (e.spikeTimer ?? 0) - dt);
 
       let moveX = 0;
       let moveY = 0;
@@ -3130,6 +3240,13 @@ export class CoopRoom {
         moveX *= e.slowFactor;
         moveY *= e.slowFactor;
       }
+      const chill = winterCrownFactor(
+        this.relics,
+        Math.hypot(nearest.x - e.x, nearest.y - e.y),
+        e.kind
+      );
+      moveX *= chill;
+      moveY *= chill;
 
       for (let j = 0; j < this.enemies.length; j++) {
         if (i === j) continue;
@@ -3345,7 +3462,8 @@ export class CoopRoom {
           attacker?.classId ?? 'knight',
           attacker?.activePowerUp?.id ?? null,
           this.activeCurses,
-          this.modifier
+          this.modifier,
+          relicDamageMult(this.relics, attacker ?? { hp: 1, maxHp: 1 }, this.stats.coins)
         );
         let consumed = false;
         let ricocheted = false;
@@ -3530,7 +3648,8 @@ export class CoopRoom {
           near.classId,
           near.activePowerUp?.id ?? null,
           this.activeCurses,
-          this.modifier
+          this.modifier,
+          relicDamageMult(this.relics, near, this.stats.coins)
         );
         const magnetRadius =
           (pk.kind === 'heart' || pk.kind === 'powerup' ? 30 : 48) +
@@ -3602,7 +3721,8 @@ export class CoopRoom {
         p.classId,
         p.activePowerUp?.id ?? null,
         this.activeCurses,
-        this.modifier
+        this.modifier,
+        relicDamageMult(this.relics, p, this.stats.coins)
       );
       const dashReadyRatio =
         derived.dashCooldown <= 0
@@ -3743,6 +3863,8 @@ export class CoopRoom {
       entrySide: this.entrySide,
       inMerchantRoom: this.inMerchantRoom,
       activeCurses: [...this.activeCurses],
+      relics: [...this.relics],
+      ...(this.decoy ? { decoy: { ...this.decoy } } : {}),
       pedestals: this.pedestals.map((pk) => ({ ...pk })),
       modifier: this.modifier,
     };

@@ -196,7 +196,8 @@ test('post-boss rewards survive a resume and are not bought by accident', () => 
   e.beginWave(5);
   assert.equal(e.isBossWave, true);
   clearWave(e);
-  assert.equal(e.pedestals.length, 3);
+  // Three supplies, and two relics to choose between
+  assert.equal(e.pedestals.length, 5);
   const before = stock(e);
   e = quitAndResume(e);
   assert.deepEqual(stock(e), before);
@@ -468,4 +469,50 @@ test('solo: beating the Ember Tyrant on wave 20 wins the run', () => {
   for (let t = 0; t < 2; t += 0.1) e.updateWaveSpawns(0.1);
   assert.equal(e.victoryModalOpen, true);
   assert.ok(e.progression.unlockedFeats.includes('tyrant_slain'));
+});
+
+test('solo: relics are taken one at a time, survive a resume, and a used hourglass stays used', () => {
+  let e = newRun();
+  e.beginWave(5);
+  clearWave(e);
+  const offers = e.pedestals.filter((p: any) => p.kind === 'relic');
+  assert.equal(offers.length, 2);
+  assert.equal(e.completeSoloPedestalPurchase(offers[0]), true);
+  assert.equal(e.pedestals.length, 3);
+  e = quitAndResume(e);
+  assert.deepEqual(e.relics, [offers[0].relicId]);
+
+  e.relics = ['cracked_hourglass'];
+  e.beginWave(6);
+  e.invulnTimer = 0;
+  e.damagePlayer(99, 0, 0);
+  assert.equal(e.stats.hp, 2);
+  e = quitAndResume(e);
+  assert.deepEqual(e.relics, ['spent_hourglass']);
+  e.startNewRun();
+  assert.deepEqual(e.relics, []);
+});
+
+test('solo: decoy, lava, spikes and exploding enemies work', () => {
+  const e = newRun();
+  Object.assign(e, { relics: ['shade_cloak', 'toad_gullet', 'bomb_heart'], pendingSpawns: [], enemies: [] });
+  Object.assign(e, { px: 230, py: 96, dashBuffer: 0.1, dashCooldown: 0 });
+  e.updatePlayer(1 / 60);
+  assert.ok(e.decoy);
+  Object.assign(e.decoy, { x: 60, y: 96 });
+  e.spawnEnemy('slime', 140, 96);
+  e.enemies[0].spawnAnimTimer = 0;
+  for (let i = 0; i < 40; i++) e.updateEnemies(1 / 60);
+  assert.ok(e.enemies[0].x < 138);
+
+  e.spawnEnemy('skeleton', e.enemies[0].x + 20, e.enemies[0].y);
+  e.damageEnemy(e.enemies[0], 9999, 0, 0, '#fff');
+  assert.ok(e.enemies[1].hp < e.enemies[1].maxHp);
+
+  e.stats.hp = 3;
+  e.dashTimer = 0;
+  e.lava = [{ id: 1, x: e.px - 8, y: e.py - 8, phase: 'active', timer: 9, permanent: true, phaseOffset: 0 }];
+  e.updateLava(0.01);
+  assert.equal(e.stats.hp, 4);
+  assert.equal(e.lava.length, 0);
 });

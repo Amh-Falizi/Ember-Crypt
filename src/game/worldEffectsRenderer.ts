@@ -8,6 +8,7 @@ import {
   GAME_W,
   BossKind,
   EnemyKind,
+  isFreePedestal,
   LAVA_TELEGRAPH_SECONDS,
   RAM_LOCK_SECONDS,
   SHADE_LOCK_SECONDS,
@@ -62,6 +63,7 @@ export const MINI_FONT: Record<string, string[]> = {
   '+': ['000', '010', '111', '010', '000'],
   '-': ['000', '000', '111', '000', '000'],
   '!': ['010', '010', '010', '000', '010'],
+  "'": ['010', '010', '000', '000', '000'],
   ' ': ['000', '000', '000', '000', '000'],
   A: ['010', '101', '111', '101', '101'],
   B: ['110', '101', '110', '101', '110'],
@@ -377,7 +379,8 @@ export function drawPedestals(
     const cx = Math.round(pk.x);
     const cy = Math.round(pk.y);
     const isShrine = pk.kind === 'shrine';
-    const canAfford = isShrine || teamCoins >= pk.cost;
+    const isRelic = pk.kind === 'relic';
+    const canAfford = isFreePedestal(pk.kind) || teamCoins >= pk.cost;
 
     if (!pk.purchased) {
       ctx.save();
@@ -423,6 +426,17 @@ export function drawPedestals(
       ctx.fillRect(cx - 3, iy - 1, 6, 2);
       ctx.fillStyle = PALETTE_HEX.gold;
       ctx.fillRect(cx - 1, iy - 1, 2, 2);
+    } else if (isRelic) {
+      // A cut gem, larger than the shop goods
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(cx - 6, iy - 6, 12, 11);
+      ctx.fillStyle = pk.accent;
+      ctx.fillRect(cx - 3, iy - 5, 6, 1);
+      ctx.fillRect(cx - 5, iy - 4, 10, 3);
+      ctx.fillRect(cx - 4, iy - 1, 8, 2);
+      ctx.fillRect(cx - 2, iy + 1, 4, 2);
+      ctx.fillStyle = PALETTE_HEX.bone;
+      ctx.fillRect(cx - 3, iy - 4, 2, 2);
     } else if (pk.kind === 'supply_xp') {
       ctx.fillRect(cx - 2, iy - 2, 4, 4);
       ctx.fillStyle = PALETTE_HEX.bone;
@@ -449,8 +463,8 @@ export function drawPedestals(
       ctx.restore();
     }
 
-    const priceText = isShrine ? 'CURSE' : `${pk.cost}G`;
-    const priceColor = isShrine
+    const priceText = isShrine ? 'CURSE' : isRelic ? 'RELIC' : `${pk.cost}G`;
+    const priceColor = isShrine || isRelic
       ? pk.accent
       : canAfford
         ? PALETTE_HEX.gold
@@ -458,7 +472,8 @@ export function drawPedestals(
     drawMiniText(ctx, priceText, cx, cy + 9, priceColor, true);
 
     const near = playerPositions.some((pl) => Math.hypot(pl.x - pk.x, pl.y - pk.y) <= 28);
-    if (near) {
+    // A relic's name and description go in the panel below, where there is room
+    if (near && !isRelic) {
       drawMiniText(ctx, pk.label, cx, cy - 23, isShrine ? pk.accent : PALETTE_HEX.bone, true);
       if (isShrine || pk.subLabel === '1 HERO') {
         drawMiniText(ctx, pk.subLabel, cx, cy - 16, PALETTE_HEX.gold, true);

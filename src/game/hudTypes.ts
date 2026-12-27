@@ -12,6 +12,7 @@ import {
   UpgradeDef,
   UpgradeId,
 } from './rules';
+import type { RelicId } from './relics';
 import { ConnectedPadInfo, LocalDeviceId } from './localInput';
 import { DailyRunConfig, FeatId, ProgressionData, SavedSoloRun } from './progression';
 import type {
@@ -23,7 +24,7 @@ import type {
 export interface NearbyPedestalInfo {
   label: string;
   subLabel: string;
-  kind: 'upgrade' | 'supply_heart' | 'supply_xp' | 'supply_powerup' | 'reroll' | 'shrine';
+  kind: 'upgrade' | 'supply_heart' | 'supply_xp' | 'supply_powerup' | 'reroll' | 'shrine' | 'relic';
   cost: number;
   canAfford: boolean;
   accent: string;
@@ -87,6 +88,7 @@ export interface HudSnapshot {
   activePowerUp?: ActivePowerUp | null;
   inMerchantRoom?: boolean;
   activeCurses?: CurseId[];
+  relics?: RelicId[];
   comboGuardCharges?: number;
   nearbyPedestal?: NearbyPedestalInfo | null;
   endReason: 'defeat' | 'victory' | null;

@@ -1,3 +1,5 @@
+import type { RelicId } from './relics';
+
 export const GAME_W = 320;
 export const GAME_H = 180;
 export const TILE = 16;
@@ -978,7 +980,8 @@ export function computeDerivedCombat(
   classId: ClassId = 'knight',
   activePowerUp: PowerUpId | null = null,
   activeCurses: readonly CurseId[] = [],
-  modifier: RunModifierId = 'standard'
+  modifier: RunModifierId = 'standard',
+  relicDamage = 1
 ) {
   const cls = CLASS_DEFS[classId];
   const swift = upgrades.swift_boots ?? 0;
@@ -1014,7 +1017,8 @@ export function computeDerivedCombat(
     cls.baseDamage *
     (1 + edge * 0.22) *
     (hasBloodPact ? 1.3 : 1) *
-    (modifier === 'glass_cannon' ? 2 : 1);
+    (modifier === 'glass_cannon' ? 2 : 1) *
+    relicDamage;
   const slashDamage = Math.round(isFury ? baseDamage * 1.45 : baseDamage);
 
   const baseRadius = cls.slashRadius + edge * (cls.dualArc ? 2 : 3);
@@ -3781,13 +3785,19 @@ export const CURSE_DEFS: Record<CurseId, CurseDef> = {
   },
 };
 
+/** Boss rewards that cost nothing: a curse's price is the curse, a relic is a gift. */
+export function isFreePedestal(kind: PedestalKind): boolean {
+  return kind === 'shrine' || kind === 'relic';
+}
+
 export type PedestalKind =
   | 'supply_heart'
   | 'supply_powerup'
   | 'supply_xp'
   | 'upgrade'
   | 'reroll'
-  | 'shrine';
+  | 'shrine'
+  | 'relic';
 
 export interface MerchantPedestal {
   id: number;
@@ -3800,6 +3810,7 @@ export interface MerchantPedestal {
   upgradeId?: UpgradeId;
   powerUpId?: PowerUpId;
   curseId?: CurseId;
+  relicId?: RelicId;
   label: string;
   subLabel: string;
   accent: string;
