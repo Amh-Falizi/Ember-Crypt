@@ -1,11 +1,19 @@
 import { PALETTE } from './palette';
-import { ClassId, PowerUpId } from './rules';
+import { BiomeFoeKind, ClassId, PowerUpId } from './rules';
 
 export interface SpriteVariant {
   canvas: HTMLCanvasElement;
   flash: HTMLCanvasElement;
   width: number;
   height: number;
+}
+
+export interface BiomeFoeSprites {
+  idle: SpriteVariant[];
+  windup: SpriteVariant;
+  attack: SpriteVariant;
+  recover: SpriteVariant;
+  death: SpriteVariant[];
 }
 
 export interface SpriteBank {
@@ -55,6 +63,7 @@ export interface SpriteBank {
   volatile: SpriteVariant[];
   volatileLunge: SpriteVariant;
   volatileDeath: SpriteVariant[];
+  biomeFoes: Record<BiomeFoeKind, BiomeFoeSprites>;
   floors: HTMLCanvasElement[];
   wallTop: HTMLCanvasElement;
   wallFront: HTMLCanvasElement;
@@ -2720,6 +2729,538 @@ const SHIELDBEARER_COLORS: Record<string, string> = {
   r: '#38b6d6',
 };
 
+// ============================================================
+// CINDER TOAD (16x16)
+// ============================================================
+const TOAD_0 = [
+  '................',
+  '................',
+  '................',
+  '..kkk......kkk..',
+  '.kwwmk....kmwwk.',
+  '.kwkmkkkkkkmkwk.',
+  '.kmmmmcmmmmmmmk.',
+  'kmmcmmmmmcmmmmmk',
+  'kmmmmmmmmmmcmmmk',
+  'kmkkkkkkkkkkkkmk',
+  'kgmccwccccwccmgk',
+  'kggmccccccccmggk',
+  '.kggkggggggkggk.',
+  '.kggk.kkkk.kggk.',
+  '.kkkk......kkkk.',
+  '................',
+];
+
+const TOAD_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '..kkk......kkk..',
+  '.kwwmk....kmwwk.',
+  '.kwkmkkkkkkmkwk.',
+  'kmmmmcmmmmmmmmmk',
+  'kmmcmmmmmcmmcmmk',
+  'kmkkkkkkkkkkkkmk',
+  'kgmccwccccwccmgk',
+  'kggmccccccccmggk',
+  'kggggggggggggggk',
+  '.kkkkkkkkkkkkkk.',
+  '................',
+  '................',
+];
+
+const TOAD_WINDUP = [
+  '................',
+  '..kkk......kkk..',
+  '.kwwmk....kmwwk.',
+  '.kwkmkkkkkkmkwk.',
+  'kmmmmcmmmmcmmmmk',
+  'kmmcmmmmmmmmcmmk',
+  'kmkkkkkkkkkkkkmk',
+  'kkccccccccccccck',
+  'kccwwwccccwwwcck',
+  'kcwwwwwwwwwwwwck',
+  'kcwwwwwwwwwwwwck',
+  'kccwwwwwwwwwwcck',
+  '.kccccccccccccck',
+  '.kkkkkkkkkkkkkk.',
+  '................',
+  '................',
+];
+
+const TOAD_SPIT = [
+  '................',
+  '................',
+  '.kkk........kkk.',
+  'kwwmkkkkkkkkmwwk',
+  'kkkmmcmmmmcmmkkk',
+  'kmmkkkkkkkkkkmmk',
+  'kmkrrccwwccrrkmk',
+  'kmkrccwwwwccrkmk',
+  'kmkrrccwwccrrkmk',
+  'kgmkkkkkkkkkkmgk',
+  'kggmmcmmmmcmmggk',
+  '.kggkggggggkggk.',
+  '.kggk.kkkk.kggk.',
+  '.kkkk......kkkk.',
+  '................',
+  '................',
+];
+
+const TOAD_DEATH_0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '..kk........kk..',
+  '.kwkkkkkkkkkkwk.',
+  'kmmcmmckkcmmcmmk',
+  'kmcccmccccmcccmk',
+  'kgmccwwccwwccmgk',
+  'kgggccccccccgggk',
+  '.kkkkkkkkkkkkkk.',
+  '................',
+  '................',
+  '................',
+];
+
+const TOAD_DEATH_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '...kk...k...kk..',
+  '..kgmk.kck.kmgk.',
+  '.kgcckkccckkccgk',
+  'kggccwccccwccggk',
+  '.kkkkkkkkkkkkkk.',
+  '................',
+  '................',
+];
+
+const CINDER_TOAD_COLORS: Record<string, string> = {
+  g: '#463959',
+  m: '#8a7396',
+  c: '#e86a24',
+  w: '#f7cf4f',
+  r: '#8f1d2c',
+};
+
+// ============================================================
+// TOMB SHADE (16x16)
+// ============================================================
+const SHADE_0 = [
+  '................',
+  '.....kkkkkk.....',
+  '....kmmmmmmk....',
+  '...kmmwwwwmmk...',
+  '...kmkkkkkkmk...',
+  '...kmkrkkrkmk...',
+  '...kmkkkkkkmk...',
+  '..kmmmkkkkmmmk..',
+  '.kwkmmmmmmmmkwk.',
+  '.kwkgmmmmmmgkwk.',
+  '..kkgmmmmmmgkk..',
+  '...kggmmmmggk...',
+  '...kgggmmgggk...',
+  '....kgkggkgk....',
+  '.....k.kk.k.....',
+  '................',
+];
+
+const SHADE_1 = [
+  '................',
+  '................',
+  '.....kkkkkk.....',
+  '....kmmmmmmk....',
+  '...kmmwwwwmmk...',
+  '...kmkkkkkkmk...',
+  '...kmkrkkrkmk...',
+  '...kmkkkkkkmk...',
+  '..kmmmkkkkmmmk..',
+  '.kwkmmmmmmmmkwk.',
+  '.kwkgmmmmmmgkwk.',
+  '..kkgmmmmmmgkk..',
+  '...kggmmmmggk...',
+  '....kggggggk....',
+  '....k.kggk.k....',
+  '.......kk.......',
+];
+
+const SHADE_WINDUP = [
+  '..kk........kk..',
+  '.kwwkkkkkkkkwwk.',
+  '.kwkkmmmmmmkkwk.',
+  '.kmkmmwwwwmmkmk.',
+  '..kmmkkkkkkmmk..',
+  '..kmmkrkkrkmmk..',
+  '...kmkkkkkkmk...',
+  '...kmmkkkkmmk...',
+  '....kmmmmmmk....',
+  '....kgmmmmgk....',
+  '....kgmmmmgk....',
+  '.....kggggk.....',
+  '.....kggggk.....',
+  '......kggk......',
+  '.......kk.......',
+  '................',
+];
+
+const SHADE_RECOVER = [
+  '................',
+  '................',
+  '................',
+  '.....kkkkkk.....',
+  '....kmmmmmmk....',
+  '...kmmwwwwmmk...',
+  '...kmkkkkkkmk...',
+  '...kmkrkkrkmk...',
+  '..kkmkkkkkkmkk..',
+  '.kmmmmkkkkmmmmk.',
+  'kwkkgmmmmmmgkkwk',
+  'kwwkgmmmmmmgkwwk',
+  '.kkkggmmmmggkkk.',
+  '...kggggggggk...',
+  '....kkgkkgkk....',
+  '......k..k......',
+];
+
+const SHADE_DEATH_0 = [
+  '................',
+  '................',
+  '.....kk..kk.....',
+  '....kmmkkmmk....',
+  '...kmwmkkmwmk...',
+  '...kmk.kk.kmk...',
+  '....kkrkkrkk....',
+  '..k..kk..kk..k..',
+  '.kmk..kggk..kmk.',
+  '..kk.kgmmgk.kk..',
+  '....kgmmmmgk....',
+  '...kgg.kk.ggk...',
+  '....kk.kk.kk....',
+  '................',
+  '................',
+  '................',
+];
+
+const SHADE_DEATH_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '.....k....k.....',
+  '....kmk..kmk....',
+  '.....k....k.....',
+  '..k..........k..',
+  '.kgk..k..k..kgk.',
+  '..k..kgkkgk..k..',
+  '......k..k......',
+  '................',
+  '...k........k...',
+  '..kgk..kk..kgk..',
+  '...k........k...',
+  '................',
+];
+
+// ============================================================
+// SPORECAP (16x16)
+// ============================================================
+const CAP_0 = [
+  '................',
+  '.....kkkkkk.....',
+  '...kkmmmmmmkk...',
+  '..kmmwwmmwwmmk..',
+  '.kmwmwwmmwwmwmk.',
+  '.kmmmmmmmmmmmmk.',
+  'kmmmwmmmmmmwmmmk',
+  'kggmmmwwwwmmmggk',
+  'kkggggggggggggkk',
+  '..kkcccccccckk..',
+  '...kckcccckck...',
+  '...kckcccckck...',
+  '...kcccccccck...',
+  '...kdccccccdk...',
+  '..kddkkkkkkddk..',
+  '..kkk......kkk..',
+];
+
+const CAP_1 = [
+  '................',
+  '................',
+  '................',
+  '....kkkkkkkk....',
+  '..kkmmmmmmmmkk..',
+  '.kmmwwmmmmwwmmk.',
+  'kmwmwwmmmmwwmwmk',
+  'kmmmmmmmmmmmmmmk',
+  'kggmmmwwwwmmmggk',
+  'kkggggggggggggkk',
+  '..kkcccccccckk..',
+  '...kckcccckck...',
+  '...kckcccckck...',
+  '...kdccccccdk...',
+  '...kddkkkkddk...',
+  '...kkk....kkk...',
+];
+
+const CAP_WINDUP = [
+  '....kkkkkkkk....',
+  '..kkmmmmmmmmkk..',
+  '.kmmwwmmmmwwmmk.',
+  'kmmwwwwmmwwwwmmk',
+  'kmwmwwmmmmwwmwmk',
+  'kmmmmmmmmmmmmmmk',
+  'kmwwmmwwwwmmwwmk',
+  'kmwwmmwwwwmmwwmk',
+  'kmmmmmmmmmmmmmmk',
+  'kkggggggggggggkk',
+  '..kkcccccccckk..',
+  '...ckkcccckkc...',
+  '...cccccccccc...',
+  '...kdcckkccdk...',
+  '...kddkkkkddk...',
+  '...kkk....kkk...',
+];
+
+const CAP_RECOVER = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '..kkkkkkkkkkkk..',
+  '.kmmwmmmmmmwmmk.',
+  'kmwmmmmwwmmmmwmk',
+  'kggmmmmmmmmmmggk',
+  'kkggggggggggggkk',
+  '..kkcccccccckk..',
+  '...kkkcccckkk...',
+  '...kdccccccdk...',
+  '...kddkkkkddk...',
+  '...kkk....kkk...',
+];
+
+const CAP_DEATH_0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '...kkk.kk.kkk...',
+  '.kkmmmkmmkmmmkk.',
+  'kmmwmk.kk.kmwmmk',
+  'kggmk.kmmk.kmggk',
+  '.kkk.kggggk.kkk.',
+  '...kcckkkkcck...',
+  '...kdccccccdk...',
+  '....kkkkkkkk....',
+  '................',
+  '................',
+];
+
+const CAP_DEATH_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '...k........k...',
+  '..kmk.k..k.kmk..',
+  '.kggkkmkkmkkggk.',
+  '..kkkdkggkdkkk..',
+  '....kkkkkkkk....',
+  '................',
+];
+
+// ============================================================
+// RIME RAM (16x16, facing right)
+// ============================================================
+const RAM_0 = [
+  '................',
+  '..........kkk...',
+  '.........kcccck.',
+  '..kk....kckkkck.',
+  '.kwwkkkkkcckkck.',
+  'kwwwwwwwkwkcckk.',
+  'kwmwwmwwkwwkkwk.',
+  'kmwwmwwwwwwrkwwk',
+  'kmmmwwmwwkwwwwwk',
+  'kgmmmmmmmkkwwkk.',
+  'kgmmmmmmmgkkk...',
+  '.kgggggggggk....',
+  '.kgkkkkkgkgk....',
+  '.kgk...kgkgk....',
+  '.kkk...kkkkk....',
+  '................',
+];
+
+const RAM_1 = [
+  '................',
+  '................',
+  '..........kkk...',
+  '.........kcccck.',
+  '..kk....kckkkck.',
+  '.kwwkkkkkcckkck.',
+  'kwwwwwwwkwkcckk.',
+  'kwmwwmwwkwwkkwk.',
+  'kmwwmwwwwwwrkwwk',
+  'kmmmwwmwwkwwwwwk',
+  'kgmmmmmmmkkwwkk.',
+  'kggmmmmmmgkkk...',
+  '.kgggggggggk....',
+  '.kgkkkkgkkgk....',
+  '.kkk..kkkkkk....',
+  '................',
+];
+
+const RAM_WINDUP = [
+  '................',
+  '................',
+  '................',
+  '..kkkkk.........',
+  '.kwwwwwkkk......',
+  'kwwmwwwwwwkkkk..',
+  'kwwwwmwwwkcccck.',
+  'kmmwwwwwkcckkkck',
+  'kmmmwmwwkckwkkck',
+  'kgmmmmmwwkccwcck',
+  'kgmmmmmwwwkkkkk.',
+  '.kggggmmwrkwwwk.',
+  '.kgkkgggkwwwwwk.',
+  '.kgk.kgkgkkkkk..',
+  '.kkk.kkkkk......',
+  '................',
+];
+
+const RAM_ATTACK = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '..kkkkkkkk......',
+  'kkwwwwwwwwkkkk..',
+  'kwwmwwmwwkcccck.',
+  'kmwwwwwwkcckkkck',
+  'kmmmwwmwkckrkkck',
+  'kgmmmmmwwkccwcck',
+  '.kgmmmmmwwkkkkwk',
+  'kkgggggmmwwwwwk.',
+  'kggkkkkgggkkkk..',
+  '.kk....kkggk....',
+  '.........kk.....',
+  '................',
+];
+
+const RAM_RECOVER = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '..kkkkk.........',
+  '.kwwwwwkkkkkk...',
+  'kwwmwwwwkccccck.',
+  'kwwwwmwkcckkkck.',
+  'kmmwwwwkckwwkck.',
+  'kmmmwmwwkcckcck.',
+  'kgmmmmmwwkkkkwwk',
+  'kggmmmmmwwrkrwwk',
+  'kkggggggkwwwwwk.',
+  '.kkkkkkkkkkkkk..',
+  '................',
+];
+
+const RAM_DEATH_0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '..kkk..kkkk.....',
+  '.kwwwkkcccck....',
+  'kwwmwk.kkkck.kk.',
+  'kmwk.kwwkcckkwwk',
+  'kmmkkwwmwkkwwrwk',
+  'kgmmk.kmmwwkwwk.',
+  'kggmmkkgmmmk.kk.',
+  '.kkkkkkkkkkkkk..',
+  '................',
+  '................',
+];
+
+const RAM_DEATH_1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '..k.......k.....',
+  '.kwk..kk.kck.k..',
+  '.kmmkkwwk.kckwk.',
+  'kgmk.kgmmkkkwmk.',
+  'kkkkkkkkkkkkkkk.',
+  '................',
+  '................',
+];
+
+const TOMB_SHADE_COLORS: Record<string, string> = {
+  g: '#5b3f8f',
+  m: '#9478d2',
+  w: '#e9dcff',
+  r: '#ff4d6d',
+};
+
+const SPORECAP_COLORS: Record<string, string> = {
+  g: '#8f2f56',
+  m: '#d4557f',
+  w: '#ffe3ec',
+  c: '#ead9b4',
+  d: '#a98a5e',
+};
+
+const RIME_RAM_COLORS: Record<string, string> = {
+  g: '#3f6f96',
+  m: '#8fc4e0',
+  w: '#eaf8ff',
+  c: '#d1a55a',
+  r: '#c92a3e',
+};
+
+function buildFoeSet(
+  frames: Record<'idle0' | 'idle1' | 'windup' | 'attack' | 'recover' | 'death0' | 'death1', string[]>,
+  colors: Record<string, string>
+): BiomeFoeSprites {
+  const build = (matrix: string[]) => buildVariant(matrix, false, colors);
+  return {
+    idle: [build(frames.idle0), build(frames.idle1)],
+    windup: build(frames.windup),
+    attack: build(frames.attack),
+    recover: build(frames.recover),
+    death: [build(frames.death0), build(frames.death1)],
+  };
+}
+
 const VOLATILE_COLORS: Record<string, string> = {
   g: '#8f1d2c',
   m: '#e86a24',
@@ -2818,6 +3359,56 @@ export function getSpriteBank(): SpriteBank {
       buildVariant(SLIME_DEATH_0, false, VOLATILE_COLORS),
       buildVariant(SLIME_DEATH_1, false, VOLATILE_COLORS),
     ],
+    biomeFoes: {
+      cinderToad: buildFoeSet(
+        {
+          idle0: TOAD_0,
+          idle1: TOAD_1,
+          windup: TOAD_WINDUP,
+          attack: TOAD_SPIT,
+          recover: TOAD_SPIT,
+          death0: TOAD_DEATH_0,
+          death1: TOAD_DEATH_1,
+        },
+        CINDER_TOAD_COLORS
+      ),
+      tombShade: buildFoeSet(
+        {
+          idle0: SHADE_0,
+          idle1: SHADE_1,
+          windup: SHADE_WINDUP,
+          attack: SHADE_RECOVER,
+          recover: SHADE_RECOVER,
+          death0: SHADE_DEATH_0,
+          death1: SHADE_DEATH_1,
+        },
+        TOMB_SHADE_COLORS
+      ),
+      sporecap: buildFoeSet(
+        {
+          idle0: CAP_0,
+          idle1: CAP_1,
+          windup: CAP_WINDUP,
+          attack: CAP_RECOVER,
+          recover: CAP_RECOVER,
+          death0: CAP_DEATH_0,
+          death1: CAP_DEATH_1,
+        },
+        SPORECAP_COLORS
+      ),
+      rimeRam: buildFoeSet(
+        {
+          idle0: RAM_0,
+          idle1: RAM_1,
+          windup: RAM_WINDUP,
+          attack: RAM_ATTACK,
+          recover: RAM_RECOVER,
+          death0: RAM_DEATH_0,
+          death1: RAM_DEATH_1,
+        },
+        RIME_RAM_COLORS
+      ),
+    },
     floors: [
       renderMatrix(FLOOR_0),
       renderMatrix(FLOOR_1),

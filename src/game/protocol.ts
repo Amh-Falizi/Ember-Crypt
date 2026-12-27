@@ -12,6 +12,7 @@ import {
   MerchantPedestal,
   PillarDef,
   PowerUpId,
+  FoeFx,
   ProjectileStyle,
   Rect,
   RoomShapeId,
@@ -20,6 +21,7 @@ import {
   SpikeDef,
   UpgradeDef,
   UpgradeId,
+  Vec2,
 } from './rules';
 
 export const PLAYER_SLOT_COLORS = [
@@ -256,6 +258,7 @@ export type NetEvent =
   | { type: 'pedestal_denied'; x: number; y: number }
   | { type: 'shield_block'; x: number; y: number }
   | { type: 'volatile_blast'; x: number; y: number; radius: number }
+  | { type: 'foe_fx'; fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[] }
   | { type: 'gameover' }
   | { type: 'restart' };
 

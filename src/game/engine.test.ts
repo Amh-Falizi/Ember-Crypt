@@ -401,3 +401,45 @@ test('unlocks: feats earned together are each announced', () => {
   for (let i = 0; i < 80 && e.recentFeat === 'first_blood'; i++) e.update(0.05);
   assert.equal(e.recentFeat, 'boss_slayer');
 });
+
+test('solo: a Cinder Toad spit hurts a hero who stands still, not one who moves', () => {
+  for (const moves of [false, true]) {
+    const e = newRun();
+    e.setChamberState('magma', 'hall', 'south');
+    Object.assign(e, { pendingSpawns: [], enemies: [], lava: [], pillars: [], props: [], shiftBlocks: [], spikes: [] });
+    Object.assign(e, { px: 200, py: 104, invulnTimer: 0, lavaEruptTimer: 999 });
+    e.spawnEnemy('cinderToad', 100, 104);
+    e.enemies[0].cooldown = 0;
+    for (let i = 0; i < 20 && e.lava.length === 0; i++) e.updateEnemies(0.05);
+    assert.equal(e.lava.length, 1);
+    const hp = e.stats.hp;
+    if (moves) e.py += 24;
+    e.updateLava(1.3);
+    assert.equal(e.stats.hp, moves ? hp : hp - 1);
+    assert.ok(e.progression.discoveredEnemies.includes('cinderToad'));
+  }
+});
+
+test('solo: area enemies hurt a hero who ignores their warning, not one who steps away', () => {
+  for (const [biome, kind] of [['crypt', 'tombShade'], ['moss', 'sporecap'], ['frost', 'rimeRam']]) {
+    for (const moves of [false, true]) {
+      const e = newRun();
+      e.setChamberState(biome, 'hall', 'south');
+      Object.assign(e, { pendingSpawns: [], enemies: [], lava: [], pillars: [], props: [], shiftBlocks: [], spikes: [] });
+      Object.assign(e, { px: 200, py: 100, invulnTimer: 0 });
+      e.spawnEnemy(kind, kind === 'sporecap' ? 178 : 110, 100);
+      const foe = e.enemies[0];
+      foe.cooldown = 0;
+      const hp = e.stats.hp;
+      for (let t = 0; t < 1.5; t += 1 / 60) {
+        if (moves && foe.state === 'telegraph' && foe.stateTimer < 0.25) {
+          if (kind === 'sporecap') e.px = 250;
+          else e.py = 140;
+        }
+        e.updateEnemies(1 / 60);
+      }
+      assert.equal(e.stats.hp, moves ? hp : hp - 1, `${kind} ${moves}`);
+      assert.ok(e.progression.discoveredEnemies.includes(kind));
+    }
+  }
+});

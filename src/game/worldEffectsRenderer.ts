@@ -6,6 +6,14 @@ import {
   DoorSide,
   GAME_H,
   GAME_W,
+  EnemyKind,
+  LAVA_TELEGRAPH_SECONDS,
+  RAM_LOCK_SECONDS,
+  SHADE_LOCK_SECONDS,
+  SHADE_STRIKE_RADIUS,
+  SHADE_WINDUP_SECONDS,
+  SPORE_WINDUP_SECONDS,
+  sporeRadius,
   LavaPoolDef,
   MerchantPedestal,
   PEDESTAL_TRIGGER_RADIUS,
@@ -684,6 +692,111 @@ export function drawLavaPools(
       ctx.fillRect(pool.x, pool.y + 1, 16, 14);
       const frame = Math.floor(elapsedTime * 5 + pool.phaseOffset) % 3;
       ctx.drawImage(lavaSprites[frame], pool.x, pool.y);
+    }
+  }
+}
+
+/** Ground marks that show where a Tomb Shade, Sporecap or Rime Ram is about to hit. */
+export function drawFoeWarnings(
+  ctx: CanvasRenderingContext2D,
+  foes: readonly {
+    kind: EnemyKind;
+    state: string;
+    stateTimer: number;
+    x: number;
+    y: number;
+    aimX: number;
+    aimY: number;
+    isElite?: boolean;
+  }[],
+  elapsedTime: number
+): void {
+  const blink = Math.floor(elapsedTime * 10) % 2 === 0;
+  ctx.save();
+  ctx.lineWidth = 1;
+  for (const e of foes) {
+    if (e.state !== 'telegraph') continue;
+    if (e.kind === 'tombShade') {
+      const x = Math.round(e.aimX);
+      const y = Math.round(e.aimY);
+      const locked = e.stateTimer <= SHADE_LOCK_SECONDS;
+      ctx.fillStyle = locked ? 'rgba(201, 42, 62, 0.3)' : 'rgba(141, 72, 196, 0.28)';
+      ctx.strokeStyle = locked && blink ? '#f4eedc' : locked ? '#c92a3e' : '#b79bf0';
+      ctx.beginPath();
+      ctx.arc(x, y, SHADE_STRIKE_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Closes in on the centre as the strike gets nearer
+      ctx.beginPath();
+      ctx.arc(x, y, SHADE_STRIKE_RADIUS * Math.max(0, Math.min(1, e.stateTimer / SHADE_WINDUP_SECONDS)), 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (e.kind === 'sporecap') {
+      const radius = sporeRadius(e.isElite);
+      const grow = 1 - Math.max(0, Math.min(1, e.stateTimer / SPORE_WINDUP_SECONDS));
+      const x = Math.round(e.x);
+      const y = Math.round(e.y);
+      ctx.fillStyle = 'rgba(224, 102, 140, 0.2)';
+      ctx.beginPath();
+      ctx.arc(x, y, radius * grow, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = blink ? '#ffd3e0' : '#e0668c';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (e.kind === 'rimeRam') {
+      const angle = Math.atan2(e.aimY - e.y, e.aimX - e.x);
+      const locked = e.stateTimer <= RAM_LOCK_SECONDS;
+      ctx.fillStyle = locked ? (blink ? '#f4eedc' : '#c92a3e') : '#dff4ff';
+      for (let d = 16 + ((elapsedTime * 60) % 12); d < 112; d += 12) {
+        for (let k = -4; k <= 4; k++) {
+          const along = d - Math.abs(k);
+          ctx.fillRect(
+            Math.round(e.x + Math.cos(angle) * along - Math.sin(angle) * k),
+            Math.round(e.y + Math.sin(angle) * along + Math.cos(angle) * k),
+            1,
+            1
+          );
+        }
+      }
+    }
+  }
+  ctx.restore();
+}
+
+/** Cinder Toad globs arcing towards their marked landing spots. */
+export function drawCinderGlobs(
+  ctx: CanvasRenderingContext2D,
+  pools: readonly LavaPoolDef[]
+): void {
+  for (const pool of pools) {
+    if (pool.phase !== 'telegraph' || pool.spitFromX === undefined || pool.spitFromY === undefined) {
+      continue;
+    }
+    // Corner marks around the landing spot, since the hero often stands on top of it
+    ctx.fillStyle = Math.floor(pool.timer * (pool.timer < 0.45 ? 18 : 8)) % 2 === 0 ? '#f7cf4f' : '#e86a24';
+    for (const [cx, dirX] of [[pool.x - 3, 1], [pool.x + 18, -1]]) {
+      for (const [cy, dirY] of [[pool.y - 3, 1], [pool.y + 18, -1]]) {
+        ctx.fillRect(dirX > 0 ? cx : cx - 3, cy, 4, 1);
+        ctx.fillRect(cx, dirY > 0 ? cy : cy - 3, 1, 4);
+      }
+    }
+    for (const [lag, size, color] of [
+      [0.12, 2, '#8f1d2c'],
+      [0.06, 3, '#e86a24'],
+      [0, 5, '#f7cf4f'],
+    ] as const) {
+      const t = 1 - pool.timer / LAVA_TELEGRAPH_SECONDS - lag;
+      if (t < 0) continue;
+      const x = pool.spitFromX + (pool.x + 8 - pool.spitFromX) * t;
+      const y = pool.spitFromY + (pool.y + 8 - pool.spitFromY) * t - Math.sin(t * Math.PI) * 34;
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x - size / 2), Math.round(y - size / 2), size, size);
+      if (lag === 0) {
+        ctx.fillStyle = '#e86a24';
+        ctx.fillRect(Math.round(x - 1), Math.round(y + 1), 3, 2);
+      }
     }
   }
 }

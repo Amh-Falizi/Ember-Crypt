@@ -10,6 +10,8 @@ import {
   drawChamberDoors as drawChamberDoorsImpl,
   drawChamberWipe as drawChamberWipeImpl,
   drawFinisherPrimedGlint as drawFinisherPrimedGlintImpl,
+  drawCinderGlobs,
+  drawFoeWarnings,
   drawLavaPools as drawLavaPoolsImpl,
   drawMerchantKeeper as drawMerchantKeeperImpl,
   drawMiniText as drawMiniTextImpl,
@@ -82,6 +84,20 @@ import {
   BossKind,
   buildMeleeSlashSchedule,
   buildWavePlan,
+  createCinderPools,
+  isLavaProof,
+  BiomeFoeKind,
+  FoeFx,
+  healFromSpores,
+  isBiomeFoe,
+  SHADE_STRIKE_RADIUS,
+  SHADE_WINDUP_SECONDS,
+  sporeRadius,
+  stepCinderToad,
+  stepRimeRam,
+  stepSporecap,
+  stepTombShade,
+  Vec2,
   CHAMBER_WIPE_SECONDS,
   ChamberDoorDef,
   CLASS_DEFS,
@@ -291,6 +307,8 @@ interface EnemyEntity {
   shieldAngle?: number;
   fuseTimer?: number;
   detonated?: boolean;
+  chain?: number;
+  chargeFrom?: { x: number; y: number; dt: number };
 }
 
 interface PropEntity {
@@ -1414,6 +1432,9 @@ export class EmberCryptEngine {
           this.spawnBurst(ev.x, ev.y, 6, PALETTE_HEX.steel, 44, 1);
           this.spawnFloatText('BLOCK', ev.x, ev.y - 12, PALETTE_HEX.steel);
           this.audio.sfxHit();
+          break;
+        case 'foe_fx':
+          this.playFoeFx(ev);
           break;
         case 'volatile_blast':
           this.burstRings.push({
@@ -3217,7 +3238,7 @@ export class EmberCryptEngine {
   }
 
   private beginWave(waveNum: number): void {
-    const plan = buildWavePlan(waveNum, this.stats.level, this.selectedModifier);
+    const plan = buildWavePlan(waveNum, this.stats.level, this.selectedModifier, this.biome);
     this.wave = plan.wave;
     this.isBossWave = plan.isBossWave;
     if (!plan.isBossWave) {
@@ -5268,10 +5289,10 @@ export class EmberCryptEngine {
       break;
     }
 
-    // Ground enemies take periodic burn ticks (airborne bats hover safely over lava)
+    // Most ground enemies take periodic burn ticks
     const burnDamage = getLavaEnemyBurnDamage(this.wave);
     for (const e of this.enemies) {
-      if (e.dyingTimer > 0 || e.kind === 'bat') continue;
+      if (e.dyingTimer > 0 || isLavaProof(e.kind)) continue;
       if (e.lavaBurnTimer > 0) {
         e.lavaBurnTimer = Math.max(0, e.lavaBurnTimer - dt);
       }
@@ -5460,6 +5481,46 @@ export class EmberCryptEngine {
             e.fuseTimer = 0.01;
             e.flashTimer = 0.14;
           }
+        }
+      } else if (e.kind === 'cinderToad') {
+        const target = { x: this.px, y: this.py };
+        const step = stepCinderToad(e, target, dt, this.attackTokenCount < 3);
+        moveX = step.moveX;
+        moveY = step.moveY;
+        if (step.startedAttack) this.attackTokenCount += 1;
+        if (step.spit) {
+          const pools = createCinderPools(
+            e,
+            target,
+            this.roomShape,
+            obstacles,
+            this.lava,
+            () => this.nextId++
+          );
+          this.lava.push(...pools);
+          if (pools.length > 0) this.audio.sfxFireball();
+          this.spawnBurst(e.x, e.y - 6, 6, PALETTE_HEX.gold, 34);
+        }
+      } else if (e.kind === 'tombShade' || e.kind === 'sporecap' || e.kind === 'rimeRam') {
+        const target = { x: this.px, y: this.py };
+        const canAttack = this.attackTokenCount < 3;
+        const step =
+          e.kind === 'tombShade'
+            ? stepTombShade(e, target, dt, canAttack)
+            : e.kind === 'sporecap'
+              ? stepSporecap(e, target, this.enemies, dt, canAttack)
+              : stepRimeRam(e, target, dt, canAttack);
+        moveX = step.moveX;
+        moveY = step.moveY;
+        if (step.startedAttack) this.attackTokenCount += 1;
+        if (step.fx === 'strike' || step.fx === 'puff') {
+          const radius = step.fx === 'puff' ? sporeRadius(e.isElite) : SHADE_STRIKE_RADIUS;
+          const healed = step.fx === 'puff' ? healFromSpores(e, this.enemies) : [];
+          const { x, y } = step.at ?? e;
+          if (Math.hypot(this.px - x, this.py - y) < radius) this.damagePlayer(e.damage, e.x, e.y);
+          this.playFoeFx({ fx: step.fx, x, y, radius, healed });
+        } else if (step.fx) {
+          this.playFoeFx({ fx: step.fx, x: e.x, y: e.y });
         }
       } else if (e.kind === 'skeleton') {
         if (e.state === 'idle') {
@@ -6634,6 +6695,11 @@ export class EmberCryptEngine {
     }
 
     // 8. Telegraph sightlines behind sprites
+    drawFoeWarnings(
+      ctx,
+      this.enemies.filter((e) => e.dyingTimer <= 0),
+      this.elapsedTime
+    );
     for (const e of this.enemies) {
       if (e.dyingTimer > 0) continue;
       if (e.kind === 'skeleton' && e.state === 'telegraph') {
@@ -6855,6 +6921,7 @@ export class EmberCryptEngine {
     }
 
     // 15. Floating pixel damage numbers
+    drawCinderGlobs(ctx, this.lava);
     for (const f of this.floatTexts) {
       if (!f.active) continue;
       const alpha = Math.max(0, Math.min(1, (f.life / f.maxLife) * 1.4));
@@ -7617,6 +7684,84 @@ export class EmberCryptEngine {
     }
   }
 
+  /** `flash` leaves out the usual attack flicker, as each area enemy has its own warning. */
+  private drawBiomeFoe(
+    ctx: CanvasRenderingContext2D,
+    kind: BiomeFoeKind,
+    e: Pick<EnemyEntity, 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX'>,
+    x: number,
+    y: number,
+    dyingProgress: number,
+    flash: boolean
+  ): void {
+    const set = this.sprites.biomeFoes[kind];
+    const alive = dyingProgress < 0;
+    const idle = alive && e.state === 'idle';
+    const bobbing = idle && Math.sin(e.hopPhase) > 0;
+    const v = !alive
+      ? set.death[dyingProgress < 0.5 ? 0 : 1]
+      : e.state === 'telegraph'
+        ? set.windup
+        : e.state === 'attack'
+          ? set.attack
+          : e.state === 'recover'
+            ? set.recover
+            : set.idle[bobbing ? 0 : 1];
+    const hopHeight = kind === 'cinderToad' ? 3 : kind === 'sporecap' ? 2 : 1;
+    const hop = bobbing ? Math.round(Math.sin(e.hopPhase) * hopHeight) : 0;
+    const shake =
+      alive && e.state === 'telegraph' && kind !== 'tombShade'
+        ? Math.floor(this.elapsedTime * 24) % 2
+        : 0;
+
+    ctx.save();
+    if (kind === 'tombShade' && alive && e.state === 'telegraph') {
+      ctx.globalAlpha *= Math.max(0.15, Math.min(1, e.stateTimer / SHADE_WINDUP_SECONDS));
+    }
+    ctx.fillStyle = 'rgba(13, 8, 20, 0.48)';
+    ctx.fillRect(Math.round(x - 6), Math.round(y + 3), 12, 3);
+    ctx.translate(Math.round(x) + shake, Math.round(y - 10 - hop));
+    // Only the ram is drawn side-on; the others face the camera
+    const faceLeft = e.state === 'attack' ? e.aimX < 0 : e.facingLeft;
+    if (kind === 'rimeRam' && faceLeft) ctx.scale(-1, 1);
+    ctx.drawImage(flash ? v.flash : v.canvas, -8, 0);
+    if (kind === 'rimeRam' && alive && e.state === 'recover') {
+      for (let i = 0; i < 3; i++) {
+        const a = this.elapsedTime * 6 + (i * Math.PI * 2) / 3;
+        ctx.fillStyle = PALETTE_HEX.gold;
+        ctx.fillRect(Math.round(Math.cos(a) * 7), Math.round(Math.sin(a) * 2), 1, 1);
+      }
+    }
+    ctx.restore();
+  }
+
+  private playFoeFx(ev: { fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[] }): void {
+    if (ev.fx === 'strike') {
+      this.spawnBurst(ev.x, ev.y, 14, PALETTE_HEX.violet, 62);
+      this.audio.sfxSwing();
+    } else if (ev.fx === 'puff') {
+      this.burstRings.push({
+        x: ev.x,
+        y: ev.y,
+        maxRadius: ev.radius ?? sporeRadius(),
+        timer: 0.35,
+        duration: 0.35,
+        outerColor: '#e0668c',
+        innerColor: PALETTE_HEX.slime,
+      });
+      this.spawnBurst(ev.x, ev.y, 18, '#e0668c', 70);
+      for (const h of ev.healed ?? []) {
+        this.spawnFloatText('HEAL', h.x, h.y - 12, PALETTE_HEX.slime);
+        this.spawnBurst(h.x, h.y, 5, PALETTE_HEX.slime, 26);
+      }
+      this.audio.sfxSummon();
+    } else {
+      this.spawnBurst(ev.x, ev.y, ev.fx === 'crash' ? 14 : 8, '#dff4ff', 58);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + (ev.fx === 'crash' ? 0.3 : 0.16));
+      this.audio.sfxShatter();
+    }
+  }
+
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity): void {
     const dyingDuration = e.kind === 'boss' ? 0.72 : 0.28;
     const dyingProgress =
@@ -7727,6 +7872,8 @@ export class EmberCryptEngine {
         Math.round(e.x - 8),
         Math.round(e.y - 10 - hop)
       );
+    } else if (isBiomeFoe(e.kind)) {
+      this.drawBiomeFoe(ctx, e.kind, e, e.x, e.y, dyingProgress, this.hitFlashes && e.flashTimer > 0);
     } else if (e.kind === 'boss') {
       ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
       ctx.fillRect(Math.round(e.x - 9), Math.round(e.y + 7), 18, 4);
@@ -8160,6 +8307,12 @@ export class EmberCryptEngine {
       ctx.restore();
     }
 
+    drawFoeWarnings(
+      ctx,
+      snap.enemies.filter((e) => !e.dying),
+      this.elapsedTime
+    );
+
     // Depth-sorted world drawables
     const drawList: { y: number; draw: () => void }[] = [];
 
@@ -8304,6 +8457,8 @@ export class EmberCryptEngine {
               Math.round(interp.x - 8),
               Math.round(interp.y - 10 - hop)
             );
+          } else if (isBiomeFoe(e.kind)) {
+            this.drawBiomeFoe(ctx, e.kind, e, interp.x, interp.y, dyingProgress, this.hitFlashes && e.flash);
           } else {
             ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
             ctx.fillRect(Math.round(interp.x - 9), Math.round(interp.y + 7), 18, 4);
@@ -8463,6 +8618,7 @@ export class EmberCryptEngine {
       );
     }
     this.drawAmbientBiomeParticles(ctx, biomeId);
+    drawCinderGlobs(ctx, snap.lava);
     for (const f of this.floatTexts) {
       if (!f.active) continue;
       ctx.globalAlpha = Math.max(0, Math.min(1, (f.life / f.maxLife) * 1.4));

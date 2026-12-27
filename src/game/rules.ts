@@ -17,6 +17,10 @@ export type EnemyKind =
   | 'bat'
   | 'shieldbearer'
   | 'volatile'
+  | 'cinderToad'
+  | 'tombShade'
+  | 'sporecap'
+  | 'rimeRam'
   | 'boss';
 
 export type ClassId = 'knight' | 'rogue' | 'mage' | 'archer';
@@ -554,6 +558,11 @@ export interface LavaPoolDef {
   timer: number;
   permanent: boolean;
   phaseOffset: number;
+  /** Seconds the pool stays molten; defaults to LAVA_ACTIVE_SECONDS. */
+  activeSeconds?: number;
+  /** Where a Cinder Toad spat this pool from. Its glob is in the air during the telegraph. */
+  spitFromX?: number;
+  spitFromY?: number;
 }
 
 export const LAVA_TELEGRAPH_SECONDS = 1.2;
@@ -1148,7 +1157,8 @@ export function computeEnemyHpScale(
 export function buildWavePlan(
   wave: number,
   playerLevel = 1,
-  modifier: RunModifierId = 'standard'
+  modifier: RunModifierId = 'standard',
+  biome?: BiomeId
 ): WavePlan {
   const w = Math.max(1, Math.floor(wave));
   const isBossWave = modifier === 'boss_rush' ? true : w % 5 === 0;
@@ -1197,6 +1207,8 @@ export function buildWavePlan(
     spawnModifiers.push({ isElite: false, isChampion: false });
   }
 
+  if (biome) addBiomeFoes(spawns, w, BIOME_FOES[biome]);
+
   // Promote elite variants starting Wave 2, plus periodic mini-boss Champions
   if (w >= 2 || modifier === 'hyper_gold') {
     const bonusElites = modifier === 'hyper_gold' ? 2 : 0;
@@ -1218,6 +1230,33 @@ export function buildWavePlan(
   }
 
   return { wave: w, isBossWave, spawns, spawnModifiers, hpScale, speedScale };
+}
+
+export type BiomeFoeKind = 'cinderToad' | 'tombShade' | 'sporecap' | 'rimeRam';
+
+/** The one enemy that only lives in each area. */
+export const BIOME_FOES: Record<BiomeId, BiomeFoeKind> = {
+  crypt: 'tombShade',
+  magma: 'cinderToad',
+  moss: 'sporecap',
+  frost: 'rimeRam',
+};
+
+export function isBiomeFoe(kind: EnemyKind): kind is BiomeFoeKind {
+  return (Object.values(BIOME_FOES) as EnemyKind[]).includes(kind);
+}
+
+/** Swaps a few Bone Throwers (then slimes) for the area's own enemy. */
+function addBiomeFoes(spawns: EnemyKind[], wave: number, foe: BiomeFoeKind): void {
+  if (wave < 2) return;
+  let remaining = wave < 5 ? 1 : wave < 10 ? 2 : 3;
+  for (const replaced of ['skeleton', 'slime'] as const) {
+    for (let i = 0; i < spawns.length && remaining > 0; i++) {
+      if (spawns[i] !== replaced) continue;
+      spawns[i] = foe;
+      remaining -= 1;
+    }
+  }
 }
 
 export function shouldSlimeSplit(kind: EnemyKind, wave: number): boolean {
@@ -1285,6 +1324,46 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
         coins: 2,
         score: 95,
         damage: 2,
+      };
+    case 'cinderToad':
+      return {
+        hp: Math.round(44 * hpScale),
+        speed: 24 * speedScale,
+        radius: 6,
+        xp: 26,
+        coins: 3,
+        score: 105,
+        damage: 1,
+      };
+    case 'tombShade':
+      return {
+        hp: Math.round(32 * hpScale),
+        speed: 26 * speedScale,
+        radius: 5,
+        xp: 24,
+        coins: 3,
+        score: 100,
+        damage: 1,
+      };
+    case 'sporecap':
+      return {
+        hp: Math.round(46 * hpScale),
+        speed: 20 * speedScale,
+        radius: 6,
+        xp: 26,
+        coins: 3,
+        score: 105,
+        damage: 1,
+      };
+    case 'rimeRam':
+      return {
+        hp: Math.round(58 * hpScale),
+        speed: 24 * speedScale,
+        radius: 7,
+        xp: 28,
+        coins: 3,
+        score: 115,
+        damage: 1,
       };
     case 'boss':
       return {
@@ -1851,7 +1930,7 @@ export function tickLavaPools(
         const active: LavaPoolDef = {
           ...pool,
           phase: 'active',
-          timer: pool.permanent ? 0 : LAVA_ACTIVE_SECONDS,
+          timer: pool.permanent ? 0 : pool.activeSeconds ?? LAVA_ACTIVE_SECONDS,
         };
         next.push(active);
         erupted.push(active);
@@ -1871,6 +1950,416 @@ export function tickLavaPools(
   }
 
   return { next, erupted, cooled };
+}
+
+// ---------------------------------------------------------------------------
+// Area enemies. Solo and co-op both run them through these step functions.
+// ---------------------------------------------------------------------------
+
+export interface BiomeFoeState {
+  x: number;
+  y: number;
+  speed: number;
+  state: 'idle' | 'telegraph' | 'attack' | 'recover';
+  stateTimer: number;
+  cooldown: number;
+  hopPhase: number;
+  flashTimer: number;
+  aimX: number;
+  aimY: number;
+  isElite?: boolean;
+  /** Extra strikes (Tomb Shade) or wall bounces (Rime Ram) left in this attack. */
+  chain?: number;
+  /** Where a charging Rime Ram was last frame, to notice when a wall stopped it. */
+  chargeFrom?: { x: number; y: number; dt: number };
+}
+
+export type FoeFx = 'strike' | 'puff' | 'bounce' | 'crash';
+
+export interface FoeStep {
+  moveX: number;
+  moveY: number;
+  startedAttack: boolean;
+  fx?: FoeFx;
+  /** Centre of the effect, when it is not the foe itself. */
+  at?: Vec2;
+}
+
+const FOE_STILL: FoeStep = { moveX: 0, moveY: 0, startedAttack: false };
+
+/** Counts down a rest. Returns true while the foe is still resting. */
+function restFoe(foe: BiomeFoeState, dt: number): boolean {
+  if (foe.state !== 'recover') return false;
+  foe.stateTimer -= dt;
+  if (foe.stateTimer <= 0) foe.state = 'idle';
+  return true;
+}
+
+export const SHADE_WINDUP_SECONDS = 0.9;
+export const SHADE_CHAIN_WINDUP_SECONDS = 0.65;
+/** The mark stops following the hero this long before the strike. */
+export const SHADE_LOCK_SECONDS = 0.5;
+export const SHADE_RECOVER_SECONDS = 1.1;
+export const SHADE_STRIKE_RADIUS = 16;
+export const SHADE_LANDING_GAP = 14;
+export const SHADE_RANGE = 170;
+
+/** Tomb Shade (crypt): fades out, then reappears on the marked spot with a slash. */
+export function stepTombShade(
+  foe: BiomeFoeState,
+  target: Vec2,
+  dt: number,
+  canAttack: boolean
+): FoeStep {
+  foe.hopPhase += dt * 4;
+  if (restFoe(foe, dt)) return FOE_STILL;
+  if (foe.state === 'telegraph') {
+    foe.stateTimer -= dt;
+    if (foe.stateTimer > SHADE_LOCK_SECONDS) {
+      foe.aimX = target.x;
+      foe.aimY = target.y;
+    }
+    if (foe.stateTimer > 0) return FOE_STILL;
+    // Lands on the near side of the mark, so it stays visible and does not hit twice
+    const at = { x: foe.aimX, y: foe.aimY };
+    const approach = normalizeVector(foe.x - at.x, foe.y - at.y);
+    foe.x = at.x + approach.x * SHADE_LANDING_GAP;
+    foe.y = at.y + approach.y * SHADE_LANDING_GAP;
+    if ((foe.chain ?? 0) > 0) {
+      foe.chain = (foe.chain ?? 0) - 1;
+      foe.stateTimer = SHADE_CHAIN_WINDUP_SECONDS;
+      foe.aimX = target.x;
+      foe.aimY = target.y;
+    } else {
+      foe.state = 'recover';
+      foe.stateTimer = SHADE_RECOVER_SECONDS;
+      foe.cooldown = SHADE_RECOVER_SECONDS + 1.6;
+    }
+    return { ...FOE_STILL, fx: 'strike', at };
+  }
+  const dir = normalizeVector(target.x - foe.x, target.y - foe.y);
+  const dist = Math.hypot(target.x - foe.x, target.y - foe.y);
+  if (canAttack && foe.cooldown <= 0 && dist < SHADE_RANGE) {
+    foe.state = 'telegraph';
+    foe.stateTimer = SHADE_WINDUP_SECONDS;
+    foe.chain = foe.isElite ? 1 : 0;
+    foe.aimX = target.x;
+    foe.aimY = target.y;
+    return { ...FOE_STILL, startedAttack: true };
+  }
+  // Circles at a distance until it is ready
+  const drift = dist < 52 ? -0.8 : dist > 90 ? 0.9 : 0;
+  return {
+    moveX: (dir.x * drift - dir.y * 0.6) * foe.speed,
+    moveY: (dir.y * drift + dir.x * 0.6) * foe.speed,
+    startedAttack: false,
+  };
+}
+
+export const SPORE_WINDUP_SECONDS = 1;
+export const SPORE_RECOVER_SECONDS = 0.8;
+export const SPORE_HEAL_FRACTION = 0.25;
+
+export function sporeRadius(isElite?: boolean): number {
+  return isElite ? 50 : 40;
+}
+
+type SporeAlly = Vec2 & { kind: EnemyKind; hp: number; maxHp: number; dyingTimer: number };
+
+/** Sporecaps never heal bosses or each other, so a pack of them cannot stall a wave. */
+function canSporeHeal(ally: SporeAlly): boolean {
+  return (
+    ally.dyingTimer <= 0 && ally.kind !== 'boss' && ally.kind !== 'sporecap' && ally.hp < ally.maxHp
+  );
+}
+
+/** Sporecap (moss): swells up, then puffs a cloud that hurts heroes and heals foes. */
+export function stepSporecap(
+  foe: BiomeFoeState,
+  target: Vec2,
+  allies: readonly SporeAlly[],
+  dt: number,
+  canAttack: boolean
+): FoeStep {
+  if (restFoe(foe, dt)) return FOE_STILL;
+  if (foe.state === 'telegraph') {
+    foe.stateTimer -= dt;
+    if (foe.stateTimer > 0) return FOE_STILL;
+    foe.state = 'recover';
+    foe.stateTimer = SPORE_RECOVER_SECONDS;
+    foe.cooldown = SPORE_RECOVER_SECONDS + 2.6;
+    return { ...FOE_STILL, fx: 'puff' };
+  }
+  let goal = target;
+  let goalDist = Infinity;
+  for (const ally of allies) {
+    if (!canSporeHeal(ally)) continue;
+    const d = Math.hypot(ally.x - foe.x, ally.y - foe.y);
+    if (d < goalDist) {
+      goal = ally;
+      goalDist = d;
+    }
+  }
+  const reach = sporeRadius(foe.isElite) - 10;
+  const heroDist = Math.hypot(target.x - foe.x, target.y - foe.y);
+  if (canAttack && foe.cooldown <= 0 && (heroDist < reach || goalDist < reach)) {
+    foe.state = 'telegraph';
+    foe.stateTimer = SPORE_WINDUP_SECONDS;
+    foe.flashTimer = 0.14;
+    return { ...FOE_STILL, startedAttack: true };
+  }
+  foe.hopPhase += dt * 6;
+  const dir = normalizeVector(goal.x - foe.x, goal.y - foe.y);
+  const shuffle = foe.speed * (Math.sin(foe.hopPhase) > 0 ? 1.4 : 0.4);
+  const close = Math.hypot(goal.x - foe.x, goal.y - foe.y) < 18;
+  return {
+    moveX: close ? 0 : dir.x * shuffle,
+    moveY: close ? 0 : dir.y * shuffle,
+    startedAttack: false,
+  };
+}
+
+/** Heals every wounded foe in the cloud and returns where they stand. */
+export function healFromSpores(foe: BiomeFoeState, allies: readonly SporeAlly[]): Vec2[] {
+  const healed: Vec2[] = [];
+  for (const ally of allies) {
+    if (!canSporeHeal(ally)) continue;
+    if (Math.hypot(ally.x - foe.x, ally.y - foe.y) > sporeRadius(foe.isElite)) continue;
+    ally.hp = Math.min(ally.maxHp, ally.hp + Math.ceil(ally.maxHp * SPORE_HEAL_FRACTION));
+    healed.push({ x: Math.round(ally.x), y: Math.round(ally.y) });
+  }
+  return healed;
+}
+
+export const RAM_WINDUP_SECONDS = 0.8;
+export const RAM_LOCK_SECONDS = 0.3;
+export const RAM_CHARGE_SECONDS = 1.7;
+export const RAM_CHARGE_MULT = 6;
+export const RAM_DIZZY_SECONDS = 1.4;
+export const RAM_RANGE = 160;
+/** While winding up, a ram's aim is a point this far along its charge. */
+export const RAM_LANE_LENGTH = 200;
+
+/** Rime Ram (frost): charges in a straight line, bounces off walls, ends up dizzy. */
+export function stepRimeRam(
+  foe: BiomeFoeState,
+  target: Vec2,
+  dt: number,
+  canAttack: boolean
+): FoeStep {
+  if (restFoe(foe, dt)) return FOE_STILL;
+  const dir = normalizeVector(target.x - foe.x, target.y - foe.y);
+  const dist = Math.hypot(target.x - foe.x, target.y - foe.y);
+  const aimAtTarget = () => {
+    foe.aimX = foe.x + dir.x * RAM_LANE_LENGTH;
+    foe.aimY = foe.y + dir.y * RAM_LANE_LENGTH;
+  };
+
+  if (foe.state === 'telegraph') {
+    foe.stateTimer -= dt;
+    if (foe.stateTimer > RAM_LOCK_SECONDS) aimAtTarget();
+    if (foe.stateTimer > 0) return FOE_STILL;
+    const lane = normalizeVector(foe.aimX - foe.x, foe.aimY - foe.y);
+    foe.aimX = lane.x;
+    foe.aimY = lane.y;
+    foe.state = 'attack';
+    foe.stateTimer = RAM_CHARGE_SECONDS;
+    foe.chain = foe.isElite ? 3 : 1;
+    foe.chargeFrom = undefined;
+  }
+
+  if (foe.state === 'attack') {
+    const v = foe.speed * RAM_CHARGE_MULT;
+    foe.stateTimer -= dt;
+    let fx: FoeFx | undefined;
+    if (foe.chargeFrom) {
+      const from = foe.chargeFrom;
+      // An axis is blocked when the ram covered under a quarter of the ground it should have
+      const blocked = (aim: number, moved: number) =>
+        Math.abs(aim) > 0.15 && moved * Math.sign(aim) < Math.abs(aim) * v * from.dt * 0.25;
+      const blockedX = blocked(foe.aimX, foe.x - from.x);
+      const blockedY = blocked(foe.aimY, foe.y - from.y);
+      if (blockedX || blockedY) {
+        if ((foe.chain ?? 0) <= 0) {
+          foe.state = 'recover';
+          foe.stateTimer = RAM_DIZZY_SECONDS;
+          foe.cooldown = RAM_DIZZY_SECONDS + 1.2;
+          return { ...FOE_STILL, fx: 'crash' };
+        }
+        foe.chain = (foe.chain ?? 0) - 1;
+        if (blockedX) foe.aimX = -foe.aimX;
+        if (blockedY) foe.aimY = -foe.aimY;
+        fx = 'bounce';
+      }
+    }
+    if (foe.stateTimer <= 0) {
+      foe.state = 'recover';
+      foe.stateTimer = RAM_DIZZY_SECONDS;
+      foe.cooldown = RAM_DIZZY_SECONDS + 1.2;
+      return FOE_STILL;
+    }
+    foe.chargeFrom = { x: foe.x, y: foe.y, dt };
+    return { moveX: foe.aimX * v, moveY: foe.aimY * v, startedAttack: false, fx };
+  }
+
+  if (canAttack && foe.cooldown <= 0 && dist < RAM_RANGE) {
+    foe.state = 'telegraph';
+    foe.stateTimer = RAM_WINDUP_SECONDS;
+    foe.flashTimer = 0.14;
+    aimAtTarget();
+    return { ...FOE_STILL, startedAttack: true };
+  }
+  foe.hopPhase += dt * 7;
+  const drift = dist < 60 ? -0.7 : dist > 100 ? 1 : 0;
+  return {
+    moveX: (dir.x * drift + dir.y * 0.5) * foe.speed,
+    moveY: (dir.y * drift - dir.x * 0.5) * foe.speed,
+    startedAttack: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Cinder Toad: lobs molten globs that land as short-lived lava pools.
+// ---------------------------------------------------------------------------
+
+export const CINDER_WINDUP_SECONDS = 0.65;
+export const CINDER_RECOVER_SECONDS = 0.7;
+export const CINDER_POOL_SECONDS = 3.2;
+export const CINDER_SPIT_RANGE = 150;
+export const MAX_CINDER_POOLS = 4;
+
+export type CinderToadState = Omit<BiomeFoeState, 'aimX' | 'aimY'>;
+
+/** Advances one toad. `spit` is true on the frame its glob leaves its mouth. */
+export function stepCinderToad(
+  toad: CinderToadState,
+  target: Vec2,
+  dt: number,
+  canAttack: boolean
+): { moveX: number; moveY: number; spit: boolean; startedAttack: boolean } {
+  const still = { moveX: 0, moveY: 0, spit: false, startedAttack: false };
+  if (toad.state === 'telegraph') {
+    toad.stateTimer -= dt;
+    if (toad.stateTimer > 0) return still;
+    toad.state = 'recover';
+    toad.stateTimer = CINDER_RECOVER_SECONDS;
+    toad.cooldown = toad.isElite ? 2.6 : 3.2;
+    return { ...still, spit: true };
+  }
+  if (toad.state !== 'idle') {
+    toad.stateTimer -= dt;
+    if (toad.stateTimer <= 0) toad.state = 'idle';
+    return still;
+  }
+
+  const dx = target.x - toad.x;
+  const dy = target.y - toad.y;
+  const dist = Math.hypot(dx, dy);
+  if (canAttack && toad.cooldown <= 0 && dist < CINDER_SPIT_RANGE) {
+    toad.state = 'telegraph';
+    toad.stateTimer = CINDER_WINDUP_SECONDS;
+    toad.flashTimer = 0.14;
+    return { ...still, startedAttack: true };
+  }
+
+  toad.hopPhase += dt * 5;
+  const hop = toad.speed * (Math.sin(toad.hopPhase) > 0 ? 1.5 : 0.3);
+  const ux = dist > 0 ? dx / dist : 0;
+  const uy = dist > 0 ? dy / dist : 0;
+  if (dist < 58) return { ...still, moveX: -ux * hop, moveY: -uy * hop };
+  if (dist > 112) return { ...still, moveX: ux * hop, moveY: uy * hop };
+  return { ...still, moveX: -uy * hop * 0.5, moveY: ux * hop * 0.5 };
+}
+
+/** Top-left of a pool centred on (x, y), nudged onto the floor next to walls and chasms. */
+function fitPoolToFloor(shapeId: RoomShapeId, x: number, y: number): Vec2 | null {
+  const cx = Math.round(x - TILE / 2);
+  const cy = Math.round(y - TILE / 2);
+  const tileX = ROOM_LEFT + Math.floor((x - ROOM_LEFT) / TILE) * TILE;
+  const tileY = ROOM_TOP + Math.floor((y - ROOM_TOP) / TILE) * TILE;
+  const isFloor = (px: number, py: number) =>
+    getShapeTile(
+      shapeId,
+      Math.floor((px - ROOM_LEFT) / TILE),
+      Math.floor((py - ROOM_TOP) / TILE)
+    ) === 'floor';
+  for (const spot of [
+    { x: cx, y: cy },
+    { x: tileX, y: cy },
+    { x: cx, y: tileY },
+    { x: tileX, y: tileY },
+  ]) {
+    const right = spot.x + TILE - 1;
+    const bottom = spot.y + TILE - 1;
+    if (
+      isFloor(spot.x, spot.y) &&
+      isFloor(right, spot.y) &&
+      isFloor(spot.x, bottom) &&
+      isFloor(right, bottom)
+    ) {
+      return spot;
+    }
+  }
+  return null;
+}
+
+/**
+ * The pools for one spit: one under the target and, from elites, one behind it, so
+ * backing straight away is not enough. Spots that already hold lava are skipped.
+ */
+export function createCinderPools(
+  toad: Vec2 & { isElite?: boolean },
+  target: Vec2,
+  shapeId: RoomShapeId,
+  blockers: readonly Rect[],
+  existingLava: readonly LavaPoolDef[],
+  nextId: () => number,
+  rng: () => number = Math.random
+): LavaPoolDef[] {
+  const dx = target.x - toad.x;
+  const dy = target.y - toad.y;
+  const aims = [{ x: target.x, y: target.y }];
+  if (toad.isElite) {
+    const sideways = Math.abs(dx) > Math.abs(dy);
+    aims.push({
+      x: target.x + (sideways ? Math.sign(dx) * TILE : 0),
+      y: target.y + (sideways ? 0 : (Math.sign(dy) || 1) * TILE),
+    });
+  }
+
+  const pools: LavaPoolDef[] = [];
+  let airborneOrMolten = existingLava.filter((lv) => lv.spitFromX !== undefined).length;
+  for (const [i, aim] of aims.entries()) {
+    if (airborneOrMolten >= MAX_CINDER_POOLS) break;
+    const spot = fitPoolToFloor(shapeId, aim.x, aim.y);
+    if (!spot) continue;
+    const { x, y } = spot;
+    const overlaps = (r: Rect) => x < r.x + r.w && x + TILE > r.x && y < r.y + r.h && y + TILE > r.y;
+    const taken = [...existingLava, ...pools].some(
+      (lv) => Math.abs(lv.x - x) < TILE / 2 && Math.abs(lv.y - y) < TILE / 2
+    );
+    // Only the pool under the target may brush against a pillar or prop
+    if (taken || (i > 0 && blockers.some(overlaps))) continue;
+    pools.push({
+      id: nextId(),
+      x,
+      y,
+      phase: 'telegraph',
+      timer: LAVA_TELEGRAPH_SECONDS,
+      permanent: false,
+      phaseOffset: rng() * Math.PI * 2,
+      activeSeconds: CINDER_POOL_SECONDS,
+      spitFromX: Math.round(toad.x),
+      spitFromY: Math.round(toad.y - 6),
+    });
+    airborneOrMolten += 1;
+  }
+  return pools;
+}
+
+/** Bats fly over lava and Cinder Toads live in it. */
+export function isLavaProof(kind: EnemyKind): boolean {
+  return kind === 'bat' || kind === 'cinderToad';
 }
 
 // ---------------------------------------------------------------------------
