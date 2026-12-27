@@ -59,7 +59,7 @@ test('all class, boss, biome, shrine, and enemy lines are populated verbatim', (
     assert.ok(BOSS_STORY[kind].defeat.length > 0);
     assert.ok(BOSS_STORY[kind].lore.length > 0);
   }
-  assert.equal(BOSS_STORY.magma_golem.defeat, 'STONE... AGAIN...');
+  assert.equal(BOSS_STORY.magma_golem.defeat, 'THE LOCK... IS BROKEN...');
   assert.equal(BOSS_STORY.briar_sovereign.intro, 'The stone forgets. The roots remember.');
 
   assert.equal(BIOME_BANNERS.crypt, 'Cold stone. Fresh ash.');

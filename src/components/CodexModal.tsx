@@ -9,11 +9,12 @@ import {
   ProgressionData,
   createEmptyProgression,
 } from '../game/progression';
+import { RELIC_DEFS, RELIC_POOL } from '../game/relics';
 import { UPGRADE_POOL } from '../game/rules';
 import { BOSS_STORY, EMBER_STONES, ENEMY_LORE, SHRINE_STORY } from '../game/story';
 import { PixelSkull, PixelStone, PixelUpgradeIcon } from './PixelIcons';
 
-type CodexTab = 'feats' | 'bestiary' | 'upgrades' | 'curses';
+type CodexTab = 'feats' | 'bestiary' | 'upgrades' | 'relics' | 'curses';
 
 interface CodexModalProps {
   progression?: ProgressionData;
@@ -30,6 +31,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
   const seenBossSet = new Set(data.discoveredBosses);
   const defeatedBossSet = new Set(data.defeatedBosses);
   const seenUpgradeSet = new Set(data.discoveredUpgrades);
+  const seenRelicSet = new Set(data.discoveredRelics);
   const seenCurseSet = new Set(data.discoveredCurses);
 
   const tabs: Array<{ id: CodexTab; label: string; count: string }> = [
@@ -40,6 +42,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
       count: `${data.discoveredEnemies.length + data.discoveredBosses.length}/${CODEX_ENEMIES.length + CODEX_BOSSES.length}`,
     },
     { id: 'upgrades', label: 'UPGRADES', count: `${data.discoveredUpgrades.length}/${UPGRADE_POOL.length}` },
+    { id: 'relics', label: 'RELICS', count: `${data.discoveredRelics.length}/${RELIC_POOL.length}` },
     { id: 'curses', label: 'CURSES', count: `${data.discoveredCurses.length}/${CURSE_ORDER.length}` },
   ];
 
@@ -80,7 +83,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-1" role="tablist" aria-label="Codex sections">
+        <div className="grid grid-cols-5 gap-1" role="tablist" aria-label="Codex sections">
           {tabs.map((t) => {
             const active = tab === t.id;
             return (
@@ -281,6 +284,48 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                       </span>
                       <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
                         {seen ? u.desc : 'Claim this upgrade on a level-up or merchant pedestal.'}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'relics' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {RELIC_POOL.map((id) => {
+                const r = RELIC_DEFS[id];
+                const seen = seenRelicSet.has(id);
+                return (
+                  <div
+                    key={id}
+                    data-codex-relic={seen ? id : 'unknown'}
+                    className={`p-2 flex items-start gap-2 ${
+                      seen
+                        ? 'bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]'
+                        : 'bg-[#120c1c]/80 shadow-[inset_0_0_0_1px_#2e223d] opacity-65'
+                    }`}
+                  >
+                    <div
+                      className="w-7 h-7 shrink-0 flex items-center justify-center bg-[#0d0814] text-[12px]"
+                      style={{
+                        color: seen ? r.accent : '#463959',
+                        boxShadow: `inset 0 0 0 1px ${seen ? r.accent : '#2e223d'}`,
+                      }}
+                      aria-hidden="true"
+                    >
+                      {seen ? '◆' : '?'}
+                    </div>
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <span
+                        className="text-[7px] sm:text-[8px] pixel-text-shadow truncate"
+                        style={{ color: seen ? r.accent : '#6b5d7a' }}
+                      >
+                        {seen ? r.name : 'UNDISCOVERED'}
+                      </span>
+                      <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                        {seen ? r.desc : 'Beat a boss and choose this relic to reveal its power.'}
                       </p>
                     </div>
                   </div>

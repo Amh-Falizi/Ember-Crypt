@@ -1346,6 +1346,7 @@ export class CoopRoom {
         label: pk.label,
         accent: pk.accent,
         cost: 0,
+        relicId: pk.relicId,
       });
       return true;
     }

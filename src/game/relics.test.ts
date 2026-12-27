@@ -78,6 +78,8 @@ test('co-op: taking a relic gives it to the team and removes the other', () => {
   assert.deepEqual(room.relics, [offers[0].relicId]);
   assert.ok(room.pedestals.every((p: any) => p.kind !== 'relic'));
   assert.deepEqual(room.getSnapshot(true).relics, room.relics);
+  const bought = room.drainEvents().find((ev: any) => ev.type === 'purchase');
+  assert.equal(bought.relicId, offers[0].relicId);
 });
 
 test('co-op: the hourglass saves one hero once', () => {

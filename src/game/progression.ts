@@ -33,7 +33,7 @@ import {
   UPGRADE_POOL,
   UpgradeId,
 } from './rules';
-import { MAX_RELICS, RELIC_DEFS, RelicId } from './relics';
+import { MAX_RELICS, RELIC_DEFS, RELIC_POOL, RelicId } from './relics';
 
 // ============================================================
 // DETERMINISTIC SEEDED RNG & DAILY RUN
@@ -303,6 +303,7 @@ export interface ProgressionData {
   defeatedBosses: BossKind[];
   discoveredUpgrades: UpgradeId[];
   discoveredCurses: CurseId[];
+  discoveredRelics: RelicId[];
   unlockedFeats: FeatId[];
   totalKills: number;
   totalRuns: number;
@@ -327,6 +328,7 @@ export function createEmptyProgression(): ProgressionData {
     defeatedBosses: [],
     discoveredUpgrades: [],
     discoveredCurses: [],
+    discoveredRelics: [],
     unlockedFeats: [],
     totalKills: 0,
     totalRuns: 0,
@@ -348,6 +350,7 @@ const VALID_BOSS_SET = new Set<string>(CODEX_BOSSES.map((b) => b.kind));
 const VALID_UPGRADE_SET = new Set<string>(UPGRADE_POOL.map((u) => u.id));
 const VALID_CURSE_SET = new Set<string>(CURSE_ORDER);
 const VALID_RELIC_SET = new Set<string>(Object.keys(RELIC_DEFS));
+const CODEX_RELIC_SET = new Set<string>(RELIC_POOL);
 const VALID_FEAT_SET = new Set<string>(FEAT_DEFS.map((f) => f.id));
 
 function uniqueStrings<T extends string>(raw: unknown, allowed: Set<string>): T[] {
@@ -442,6 +445,7 @@ export function loadProgression(hasPlayedBefore = false): ProgressionData {
       defeatedBosses: uniqueStrings<BossKind>(p.defeatedBosses, VALID_BOSS_SET),
       discoveredUpgrades: uniqueStrings<UpgradeId>(p.discoveredUpgrades, VALID_UPGRADE_SET),
       discoveredCurses: uniqueStrings<CurseId>(p.discoveredCurses, VALID_CURSE_SET),
+      discoveredRelics: uniqueStrings<RelicId>(p.discoveredRelics, CODEX_RELIC_SET),
       unlockedFeats,
       totalKills: Number.isFinite(p.totalKills) ? Math.max(0, Math.floor(p.totalKills!)) : 0,
       totalRuns: Number.isFinite(p.totalRuns) ? Math.max(0, Math.floor(p.totalRuns!)) : 0,

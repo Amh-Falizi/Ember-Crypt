@@ -233,35 +233,36 @@ export interface BossStoryDef {
   lore: string;
 }
 
+/** Each warden's last words hint at the Tyrant they were keeping in. */
 export const BOSS_STORY: Record<BossKind, BossStoryDef> = {
   crypt_knight: {
     intro: 'Kneel, trespasser. My lance remembers how to kill.',
     halfHp: "You've cracked the steel—now face the storm.",
-    defeat: 'Finally... I may lay the shield down.',
+    defeat: 'Finally... but who will hold the door?',
     lore: 'The last captain buried in full plate, still charging at shadows that knock on his tomb.',
   },
   magma_golem: {
     intro: 'ASHES TO ASHES. FLAME TO THE FORGE.',
     halfHp: 'CRACK THE CRUST—DROWN IN CINDER.',
-    defeat: 'STONE... AGAIN...',
+    defeat: 'THE LOCK... IS BROKEN...',
     lore: 'Forged to hold the broken furnace together; anything living looks like ore to be melted down.',
   },
   bone_lich: {
     intro: 'Every fallen hero becomes my finest guard.',
     halfHp: 'Rise, my choir—lend them a bone!',
-    defeat: 'Rattle... fade... we meet in the next dust.',
+    defeat: 'Fool... my choir kept him asleep...',
     lore: "An old scholar who stole a spark to outlast death, and now collects every trespasser's skeleton.",
   },
   frost_warden: {
     intro: 'No spark escapes the silence.',
     halfHp: 'Stand still. It hurts less when you freeze.',
-    defeat: 'A thaw... I had forgotten warmth.',
+    defeat: 'A thaw... he will feel it too.',
     lore: 'Sealed the western ossuary in endless winter so the broken Ember could never burn out of control.',
   },
   briar_sovereign: {
     intro: 'The stone forgets. The roots remember.',
     halfHp: 'Bleed into the soil. Feed the bloom.',
-    defeat: 'Let the sun... find the cracks.',
+    defeat: 'My roots... held his door shut.',
     lore: 'A crowned seed woken by a fallen Ember shard, turning the ruined halls into a living cage.',
   },
   ember_tyrant: {

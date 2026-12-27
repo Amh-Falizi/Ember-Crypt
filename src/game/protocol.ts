@@ -261,7 +261,7 @@ export type NetEvent =
   | { type: 'wildfire'; x: number; y: number }
   | { type: 'frost_nova'; x: number; y: number; radius: number }
   | { type: 'combo_guard'; x: number; y: number; playerId?: string }
-  | { type: 'purchase'; x: number; y: number; label: string; accent: string; cost: number }
+  | { type: 'purchase'; x: number; y: number; label: string; accent: string; cost: number; relicId?: RelicId }
   | { type: 'shrine_accept'; x: number; y: number; curseId: CurseId; label: string; accent: string }
   | { type: 'pedestal_denied'; x: number; y: number }
   | { type: 'shield_block'; x: number; y: number }

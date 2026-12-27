@@ -502,6 +502,7 @@ test('solo: relics are taken one at a time, survive a resume, and a used hourgla
   assert.equal(e.pedestals.length, 3);
   e = quitAndResume(e);
   assert.deepEqual(e.relics, [offers[0].relicId]);
+  assert.deepEqual(e.progression.discoveredRelics, [offers[0].relicId], 'kept in the codex');
 
   e.relics = ['cracked_hourglass'];
   e.beginWave(6);
@@ -510,6 +511,8 @@ test('solo: relics are taken one at a time, survive a resume, and a used hourgla
   assert.equal(e.stats.hp, 2);
   e = quitAndResume(e);
   assert.deepEqual(e.relics, ['spent_hourglass']);
+  assert.ok(e.progression.discoveredRelics.includes('cracked_hourglass'));
+  assert.ok(!e.progression.discoveredRelics.includes('spent_hourglass'));
   e.startNewRun();
   assert.deepEqual(e.relics, []);
 });
@@ -696,6 +699,15 @@ function fightBoss(e: any, wave: number): [string, string] {
   }
   const ending = !e.victoryModalOpen ? 'none' : e.victoryOverTyrant ? 'tyrant' : 'warden';
   e.continueEndlessAfterVictory();
+  if (e.awakeningPending) {
+    assert.equal(e.awakeningOpen, false, 'the boss is still speaking');
+    // The instant kill skipped its opening line, which pauses the game
+    e.dismissBossIntro();
+    // A level-up would pause it too
+    sim.pickups = [];
+    for (let i = 0; i < 240 && !e.awakeningOpen; i++) e.update(1 / 60);
+    assert.equal(e.storyBanner?.kind === 'boss_defeat', false);
+  }
   panels += e.awakeningOpen ? 1 : 0;
   e.dismissAwakening();
   return [boss.bossKind, ending];
