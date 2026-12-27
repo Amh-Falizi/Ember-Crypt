@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import introSealedThrone from '../assets/images/intro_sealed_throne_1798305923428.jpg';
 import introSplitEmber from '../assets/images/intro_split_ember_1798305924841.jpg';
 import introDescent from '../assets/images/intro_descent_1798305924544.jpg';
+import introAwakening from '../assets/images/intro_awakening_1798377054347.jpg';
 import { GAME_H, GAME_W } from '../game/rules';
 import {
   BossIntroSnapshot,
@@ -29,6 +30,10 @@ const INTRO_ART: Partial<Record<IntroPanelDef['id'], { src: string; alt: string 
   descent: {
     src: introDescent,
     alt: 'A hooded adventurer holding a lantern atop a torchlit stone staircase leading down into the crypt.',
+  },
+  awakening: {
+    src: introAwakening,
+    alt: 'Five glowing stones above a cracked pedestal, with a crowned armoured king rising from the dark behind them.',
   },
 };
 
@@ -274,7 +279,11 @@ export const IntroModal: React.FC<IntroModalProps> = ({
     >
       <div className="pixel-comic-frame w-full max-w-3xl max-h-[94dvh] flex flex-col overflow-hidden">
         {/* Comic Artwork Panel (full-width 16:9 inside thick ink gutter) */}
-        <div className="relative w-full aspect-video bg-[#120c1c] overflow-hidden border-b-[4px] border-[#0d0814]">
+        <div
+          className={`relative w-full aspect-video overflow-hidden border-b-[4px] border-[#0d0814] ${
+            panel.id === 'awakening' && art && !imgFailed[panel.id] ? 'bg-black' : 'bg-[#120c1c]'
+          }`}
+        >
           {panel.id === 'awakening' && (!art || imgFailed[panel.id]) ? (
             <AwakeningScene />
           ) : art && !imgFailed[panel.id] ? (
@@ -284,7 +293,9 @@ export const IntroModal: React.FC<IntroModalProps> = ({
               alt={art.alt}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed((prev) => ({ ...prev, [panel.id]: true }))}
-              className="w-full h-full object-cover pixel-canvas block"
+              className={`w-full h-full object-cover pixel-canvas block${
+                panel.id === 'awakening' ? ' animate-awakening-art' : ''
+              }`}
             />
           ) : (
             <div
