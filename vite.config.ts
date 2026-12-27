@@ -13,31 +13,32 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        // Relative URLs, so the app also works under a subpath such as GitHub Pages
         manifest: {
-          id: '/',
+          id: './',
           name: 'Ember Crypt',
           short_name: 'Ember Crypt',
           description: 'A retro 16-bit pixel-art top-down action roguelike set in a torch-lit dungeon.',
           theme_color: '#0d0814',
           background_color: '#0d0814',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: './',
+          scope: './',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: 'pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: 'pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: 'pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -48,7 +49,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2}'],
           // Unbundled copies made by copy-unbundled-src-assets below
           globIgnores: ['src/assets/**'],
-          navigateFallback: '/index.html',
+          navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/api\//],
         },
         devOptions: {
