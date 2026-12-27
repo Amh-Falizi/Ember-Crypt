@@ -86,8 +86,9 @@ GitHub Pages by `.github/workflows/ci.yml`.
 
 ## License
 
-No license has been granted for this code; all rights reserved.
-Copyright (c) 2026 Amir Hossein Falizi.
+Copyright (c) 2026 Amir Hossein Falizi. All rights reserved. See
+[LICENSE](./LICENSE).
 
-The bundled "Press Start 2P" font is licensed separately under the SIL Open Font
-License 1.1.
+The font and libraries included in the game have their own licenses, listed in
+[THIRD_PARTY_LICENSES.txt](./public/THIRD_PARTY_LICENSES.txt). Update that file
+when adding a library or asset that ships with the game.

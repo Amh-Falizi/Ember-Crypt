@@ -60,6 +60,9 @@ for (const file of assetFiles) {
   cssContent = cssContent.replaceAll(ref, `data:${mime};base64,${b64}`);
 }
 
+// The font and libraries inlined here must be shipped with their license texts
+const licenses = fs.readFileSync(path.join(rootDir, 'public', 'THIRD_PARTY_LICENSES.txt'), 'utf8');
+
 const html = `<!doctype html>
 <html lang="en">
   <head>
@@ -71,6 +74,8 @@ const html = `<!doctype html>
   </head>
   <body>
     <div id="root"></div>
+    <script type="text/plain" id="third-party-licenses">
+${licenses}</script>
     <script>${jsContent}</script>
   </body>
 </html>

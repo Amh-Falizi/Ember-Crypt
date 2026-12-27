@@ -1,6 +1,7 @@
 {
   "name": "ember-crypt",
   "private": true,
+  "license": "UNLICENSED",
   "version": "0.0.0",
   "type": "module",
   "main": "electron/main.cjs",

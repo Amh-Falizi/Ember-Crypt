@@ -7,7 +7,9 @@
   "files": [
     "electron/**/*",
     "release/ember-crypt-offline.html",
-    "package.json"
+    "package.json",
+    "LICENSE",
+    "public/THIRD_PARTY_LICENSES.txt"
   ],
   "win": {
     "icon": "public/pwa-512x512.png",
