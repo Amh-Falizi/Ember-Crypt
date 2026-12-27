@@ -232,6 +232,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
     <div
       className="fixed inset-0 flex items-center justify-center p-3 sm:p-6 bg-[#0d0814]/90 pointer-events-auto z-40"
       role="dialog"
+      data-pad-keys
       aria-modal="true"
       aria-label="Ember Crypt Intro"
       data-testid="intro-modal"

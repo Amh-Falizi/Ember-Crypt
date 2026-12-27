@@ -21,7 +21,7 @@ if (!cssFile || !jsFile) {
   throw new Error('Could not find built CSS/JS bundles in dist/assets');
 }
 
-const cssContent = fs.readFileSync(path.join(assetsDir, cssFile), 'utf8');
+let cssContent = fs.readFileSync(path.join(assetsDir, cssFile), 'utf8');
 const rawJsPath = path.join(assetsDir, jsFile);
 
 // 2. Re-wrap the compiled ES bundle as a classic self-contained IIFE so it runs
@@ -40,21 +40,24 @@ let jsContent = wrapped.outputFiles[0].text
   // Prevent premature closing of the inline <script> tag
   .replaceAll('</script>', '<\\/script>');
 
-// Inline bundled raster assets so the offline HTML runs standalone from file://
+// Inline bundled images and fonts so the offline HTML runs standalone from file://
 const mimeByExt = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
 };
 for (const file of assetFiles) {
   const ext = path.extname(file).toLowerCase();
   const mime = mimeByExt[ext];
   if (!mime) continue;
   const ref = `/assets/${file}`;
-  if (!jsContent.includes(ref)) continue;
+  if (!jsContent.includes(ref) && !cssContent.includes(ref)) continue;
   const b64 = fs.readFileSync(path.join(assetsDir, file)).toString('base64');
   jsContent = jsContent.replaceAll(ref, `data:${mime};base64,${b64}`);
+  cssContent = cssContent.replaceAll(ref, `data:${mime};base64,${b64}`);
 }
 
 const html = `<!doctype html>
@@ -64,9 +67,6 @@ const html = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ember Crypt</title>
     <meta name="description" content="A retro 16-bit pixel-art top-down action roguelike set in a torch-lit dungeon." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet" />
     <style>${cssContent}</style>
   </head>
   <body>

@@ -1,10 +1,13 @@
+import 'dotenv/config';
 import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import express from 'express';
 
 const PORT = Number(process.env.PORT || 3000);
-const IS_PROD = process.env.NODE_ENV === 'production';
+// `npm start` passes --production, so it works the same in every shell and
+// regardless of the NODE_ENV in .env
+const IS_PROD = process.argv.includes('--production') || process.env.NODE_ENV === 'production';
 
 async function startServer() {
   const app = express();
@@ -98,12 +101,14 @@ export function injectQuery(url, queryToInject) {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distDir, 'index.html'));
-      });
+    if (!fs.existsSync(path.join(distDir, 'index.html'))) {
+      console.error('No production build found. Run "npm run build" first.');
+      process.exit(1);
     }
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
   }
 
   server.listen(PORT, '0.0.0.0', () => {
