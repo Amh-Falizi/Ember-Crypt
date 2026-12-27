@@ -47,8 +47,9 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2}'],
-          // Unbundled copies made by copy-unbundled-src-assets below
-          globIgnores: ['src/assets/**'],
+          // Unbundled copies made by copy-unbundled-src-assets below, and the
+          // link preview image, which the game itself never loads
+          globIgnores: ['src/assets/**', 'og-image.png'],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/api\//],
         },
