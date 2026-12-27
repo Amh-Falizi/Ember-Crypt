@@ -6,7 +6,7 @@ A ready-to-play standalone file is generated at:
 
 - `release/ember-crypt-offline.html`
 
-Just double-click it to play in Chrome, Edge, Firefox, or Safari — no server or Node.js required. (When offline, the browser automatically falls back to monospace if Google Fonts can't load.)
+Just double-click it to play in Chrome, Edge, Firefox, or Safari — no server or Node.js required. The images and pixel font are built in, so it looks the same offline.
 
 To regenerate it after making changes:
 

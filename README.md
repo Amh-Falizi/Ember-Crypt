@@ -27,15 +27,19 @@ run is available every day.
 
 ## Controls
 
-| Action | Keys |
-| --- | --- |
-| Move | WASD / Arrow keys |
-| Attack | Space / Z / J |
-| Dash | Shift / X / K |
-| Aim (hold) | C / L |
-| Pause | Esc / P |
-| Toggle sound effects | M |
-| Toggle music | N |
+| Action | Keyboard | Gamepad |
+| --- | --- | --- |
+| Move | WASD / Arrow keys | Left stick / D-pad |
+| Attack | Space / Z / J | A / X |
+| Dash | Shift / X / K | B / RB |
+| Aim (hold) | C / L | LB |
+| Pause | Esc / P | Start |
+| Restart (while paused) | R | |
+| Toggle sound effects | M | |
+| Toggle music | N | |
+
+In menus, a gamepad moves with the stick or D-pad, confirms with A and goes back
+with B. The game pauses by itself when its window loses focus.
 
 Controls can be remapped for couch co-op keyboards and gamepads from the
 in-game options.
@@ -63,6 +67,7 @@ Then open <http://localhost:3000> (set `PORT` to use a different port, or
 ```bash
 npm run build          # production web build
 npm run preview        # preview the production build
+npm start              # serve the production build with Express (build first)
 npm run build:standalone  # single-file offline build (see PACKAGING.md)
 npm run dist:win       # Windows desktop builds (install electron + electron-builder first; see PACKAGING.md)
 npm run lint           # type-check with tsc --noEmit
@@ -73,3 +78,6 @@ npm test               # run unit tests
 
 No license has been granted for this code; all rights reserved.
 Copyright (c) 2026 Amir Hossein Falizi.
+
+The bundled "Press Start 2P" font is licensed separately under the SIL Open Font
+License 1.1.

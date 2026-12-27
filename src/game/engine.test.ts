@@ -277,3 +277,62 @@ test('ordinary runs still differ from each other', () => {
   const seeds = new Set(Array.from({ length: 5 }, () => newRun().runSeed));
   assert.equal(seeds.size, 5);
 });
+
+// ------------------------------------------------------------
+// Gamepad and focus handling
+// ------------------------------------------------------------
+
+function connectPad(t: any): any {
+  const pad = {
+    index: 0,
+    id: 'Xbox Controller',
+    connected: true,
+    axes: [0, 0],
+    buttons: Array.from({ length: 16 }, () => ({ pressed: false })),
+  };
+  const nav = globalThis.navigator as any;
+  nav.getGamepads = () => [pad];
+  t.after(() => delete nav.getGamepads);
+  return pad;
+}
+
+test('solo play reads movement, attack, dash, aim and pause from a gamepad', (t) => {
+  const pad = connectPad(t);
+  const e = newRun();
+  pad.axes = [1, 0];
+  pad.buttons[4].pressed = true;
+  pad.buttons[0].pressed = true;
+  pad.buttons[1].pressed = true;
+  e.pollSoloPads();
+  assert.deepEqual(e.getInputVector(), { x: 1, y: 0 });
+  assert.equal(e.isAimLocked(), true);
+  assert.ok(e.slashBuffer > 0 && e.dashBuffer > 0);
+
+  // Holding a button is one press
+  e.slashBuffer = 0;
+  e.pollSoloPads();
+  assert.equal(e.slashBuffer, 0);
+
+  pad.buttons[9].pressed = true;
+  e.pollSoloPads();
+  assert.equal(e.mode, 'paused');
+  e.pollSoloPads();
+  assert.equal(e.mode, 'paused');
+  pad.buttons[9].pressed = false;
+  e.pollSoloPads();
+  pad.buttons[9].pressed = true;
+  e.pollSoloPads();
+  assert.equal(e.mode, 'playing');
+});
+
+test('losing window focus pauses a run and never unpauses it', () => {
+  const e = newRun();
+  window.dispatchEvent(new Event('blur'));
+  assert.equal(e.mode, 'paused');
+  window.dispatchEvent(new Event('blur'));
+  assert.equal(e.mode, 'paused');
+
+  const title = newEngine();
+  window.dispatchEvent(new Event('blur'));
+  assert.equal(title.mode, 'title');
+});

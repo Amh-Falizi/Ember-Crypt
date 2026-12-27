@@ -715,6 +715,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     <div
       className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/72 pointer-events-auto"
       role="dialog"
+      data-pad-keys
       aria-modal="true"
       aria-label="Level Up Upgrades"
     >

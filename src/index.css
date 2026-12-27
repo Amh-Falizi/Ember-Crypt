@@ -17,6 +17,11 @@
   }
 }
 
+button:focus-visible {
+  outline: 2px solid #f7cf4f;
+  outline-offset: 3px;
+}
+
 .pixel-canvas {
   image-rendering: -moz-crisp-edges;
   image-rendering: crisp-edges;

@@ -221,6 +221,7 @@ import {
   PLAYER_SLOT_COLORS,
 } from './protocol';
 import { CoopRoom } from './coopServer';
+import { handlePadMenuInput } from './padMenu';
 import {
   ConnectedPadInfo,
   createDefaultLocalControlSettings,
@@ -676,6 +677,9 @@ export class EmberCryptEngine {
   private localPadPollTimer = 0;
   private localConnectedPads: ConnectedPadInfo[] = [];
   private localPauseLatch = false;
+  private padMoveX = 0;
+  private padMoveY = 0;
+  private padAimLock = false;
   private controlsModalOpen = false;
 
   constructor(
@@ -1639,12 +1643,19 @@ export class EmberCryptEngine {
   private handleBlur = (): void => {
     this.keysHeld.clear();
     this.clearVirtualInputs();
+    this.pauseWhenAway();
   };
+
+  /** Nobody is at the controls once the window loses focus, so do not let the hero die. */
+  private pauseWhenAway(): void {
+    if (this.mode === 'playing') this.togglePause();
+  }
 
   private handleVisibilityChange = (): void => {
     if (document.hidden) {
       this.keysHeld.clear();
       this.clearVirtualInputs();
+      this.pauseWhenAway();
     }
   };
 
@@ -3439,7 +3450,59 @@ export class EmberCryptEngine {
     }
   }
 
+  /** Gamepads for everything except couch co-op, which maps each pad to its own player. */
+  private pollSoloPads(): void {
+    this.padMoveX = 0;
+    this.padMoveY = 0;
+    this.padAimLock = false;
+    if (this.isLocalCoop) return;
+    // The remapping screen reads the pads itself
+    if (this.controlsModalOpen) {
+      this.localInput.endFrame();
+      return;
+    }
+
+    for (const { deviceId } of this.localInput.getConnectedPads()) {
+      const inMenu =
+        this.mode !== 'playing' ||
+        this.victoryModalOpen ||
+        this.defeatActive ||
+        this.bossIntro !== null;
+      const startPressed = this.localInput.didAnyPadPressPause([deviceId]);
+      const canTogglePause = !inMenu || (this.mode === 'paused' && !this.optionsModalOpen);
+      if (startPressed && canTogglePause) {
+        this.togglePause();
+        break;
+      }
+
+      if (!inMenu) {
+        const frame = this.localInput.sampleDevice(deviceId);
+        this.padMoveX += frame.dx;
+        this.padMoveY += frame.dy;
+        this.padAimLock ||= frame.aimLock;
+        if (frame.slash) this.slashBuffer = 0.14;
+        if (frame.dash) this.dashBuffer = 0.14;
+        continue;
+      }
+
+      const menu = this.localInput.sampleMenuInput(deviceId);
+      if (startPressed) menu.confirm = true;
+      if (!Object.values(menu).some(Boolean)) continue;
+      this.audio.unlock();
+      if (this.defeatActive) {
+        if (menu.confirm) this.skipDefeatSequence();
+      } else if (this.bossIntro) {
+        if (menu.confirm || menu.cancel) this.dismissBossIntro();
+      } else if (this.mode !== 'gameover' || this.endBeatTimer <= 0) {
+        handlePadMenuInput(menu);
+      }
+      break;
+    }
+    this.localInput.endFrame();
+  }
+
   private update(dt: number): void {
+    this.pollSoloPads();
     this.elapsedTime += dt;
 
     // Ambient embers always drift even on title/paused screens
@@ -4115,8 +4178,8 @@ export class EmberCryptEngine {
   }
 
   private getInputVector(): { x: number; y: number } {
-    let dx = this.virtualMoveX;
-    let dy = this.virtualMoveY;
+    let dx = this.virtualMoveX + this.padMoveX;
+    let dy = this.virtualMoveY + this.padMoveY;
     if (this.keysHeld.has('ArrowLeft') || this.keysHeld.has('KeyA')) dx -= 1;
     if (this.keysHeld.has('ArrowRight') || this.keysHeld.has('KeyD')) dx += 1;
     if (this.keysHeld.has('ArrowUp') || this.keysHeld.has('KeyW')) dy -= 1;
@@ -4127,6 +4190,7 @@ export class EmberCryptEngine {
   private isAimLocked(): boolean {
     return (
       this.virtualAimLock ||
+      this.padAimLock ||
       this.keysHeld.has('KeyC') ||
       this.keysHeld.has('KeyL')
     );
