@@ -4253,6 +4253,8 @@ export class EmberCryptEngine {
         pk.kind === 'shrine' &&
         pk.curseId &&
         d <= SHRINE_WHISPER_RADIUS &&
+        // A beaten boss finishes its last words first
+        this.storyBanner?.kind !== 'boss_defeat' &&
         !this.whisperedShrineIds.has(pk.id)
       ) {
         this.whisperedShrineIds.add(pk.id);

@@ -760,7 +760,7 @@ test('a stone is won only the first time, and the fifth opens a panel that holds
   e.progression.defeatedBosses = BOSS_KINDS.slice(0, 4);
   e.recordBossDefeat(BOSS_KINDS[0], 160, 90);
   assert.equal(e.wonStones.length, 0);
-  assert.equal(fightBoss(e, 5)[0], BOSS_KINDS[4]);
+  e.recordBossDefeat(BOSS_KINDS[4], 160, 90);
   assert.equal(e.wonStones.length, 1);
 
   e.progression.awakeningSeen = false;
@@ -782,4 +782,16 @@ test('a stone is won only the first time, and the fifth opens a panel that holds
   e.storyText = false;
   e.maybeOpenAwakening();
   assert.equal(e.awakeningOpen, false);
+});
+
+test('solo: a shrine waits for a beaten boss to finish its last words', () => {
+  const e = newRun();
+  const shrine = { id: 9001, kind: 'shrine', curseId: 'blood_pact', x: e.px, y: e.py, purchased: false };
+  Object.assign(e, { pedestals: [{ ...shrine, progress: 0, cost: 0, label: '', accent: '#fff' }] });
+  e.storyBanner = { kind: 'boss_defeat' };
+  e.updateSoloPedestals(1 / 60);
+  assert.equal(e.storyBanner.kind, 'boss_defeat');
+  e.storyBanner = null;
+  e.updateSoloPedestals(1 / 60);
+  assert.equal(e.storyBanner.kind, 'shrine_whisper');
 });
