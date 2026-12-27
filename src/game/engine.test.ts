@@ -1,0 +1,279 @@
+import test, { afterEach, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { CoopRoom } from './coopServer';
+import { EmberCryptEngine } from './engine';
+import { computeDerivedCombat } from './rules';
+
+// ------------------------------------------------------------
+// Minimal browser stand-ins so the solo engine can run in Node
+// ------------------------------------------------------------
+
+/** Accepts any property access, call or assignment (canvas contexts, gradients, ...). */
+function anything(): any {
+  const target = () => undefined;
+  return new Proxy(target, {
+    get: (_t, prop) => (prop === Symbol.toPrimitive ? () => 0 : anything()),
+    set: () => true,
+    apply: () => anything(),
+  });
+}
+
+class FakeElement {}
+const makeCanvas = () => ({ width: 0, height: 0, getContext: () => anything() });
+const store = new Map<string, string>();
+
+Object.assign(globalThis, {
+  window: Object.assign(new EventTarget(), {
+    matchMedia: () => ({ matches: false }),
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  }),
+  document: Object.assign(new EventTarget(), {
+    createElement: makeCanvas,
+    body: { dataset: {} },
+    activeElement: null,
+    hidden: false,
+  }),
+  localStorage: {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  },
+  HTMLElement: FakeElement,
+  HTMLInputElement: FakeElement,
+  HTMLTextAreaElement: FakeElement,
+  HTMLSelectElement: FakeElement,
+  Element: FakeElement,
+});
+
+const engines: any[] = [];
+
+beforeEach(() => store.clear());
+afterEach(() => {
+  for (const e of engines.splice(0)) e.destroy();
+});
+
+/** The tests drive private state directly, hence `any`. */
+function newEngine(): any {
+  const e = new EmberCryptEngine(makeCanvas() as any, () => {});
+  engines.push(e);
+  return e;
+}
+
+function newRun(): any {
+  const e = newEngine();
+  e.startNewRun();
+  return e;
+}
+
+/** Quits to the title and resumes in a brand-new engine, like reopening the page. */
+function quitAndResume(e: any): any {
+  e.returnToTitle();
+  const next = newEngine();
+  next.resumeSavedSoloRun();
+  return next;
+}
+
+function killWave(e: any): void {
+  while (e.pendingSpawns.length > 0) e.spawnEnemy(e.pendingSpawns.shift());
+  for (const foe of [...e.enemies]) e.damageEnemy(foe, 99999, 0, 0, '#fff');
+}
+
+function clearWave(e: any): void {
+  e.pendingSpawns = [];
+  e.enemies = [];
+  e.updateWaveSpawns(5);
+}
+
+function door(extra: object): object {
+  return {
+    id: 1,
+    side: 'north',
+    targetBiome: 'frost',
+    targetShape: 'octagon',
+    isBossDoor: false,
+    triggerX: 160,
+    triggerY: 36,
+    ...extra,
+  };
+}
+
+const stock = (e: any) =>
+  e.pedestals.map((p: any) => [p.kind, p.upgradeId, p.curseId, p.cost, p.purchased]);
+
+function pressR(mods: object = {}): void {
+  const ev = Object.assign(new Event('keydown'), {
+    key: 'r',
+    code: 'KeyR',
+    repeat: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...mods,
+  });
+  window.dispatchEvent(ev);
+}
+
+test('R never restarts mid-play; when paused only a plain R does', () => {
+  const e = newRun();
+  e.beginWave(12);
+  pressR();
+  pressR({ ctrlKey: true });
+  assert.equal(e.wave, 12);
+
+  e.togglePause();
+  pressR({ ctrlKey: true });
+  pressR({ metaKey: true });
+  assert.equal(e.wave, 12);
+  pressR();
+  assert.equal(e.wave, 1);
+});
+
+test('solo: a Thermal Shock kill is only credited once', () => {
+  const e = newRun();
+  const upgrades = { searing_brand: 1, frostbite: 1 };
+  e.stats.upgrades = upgrades;
+  e.enemies = [];
+  e.spawnEnemy('skeleton', e.px + 14, e.py);
+  const foe = e.enemies[0];
+  foe.hp = 5;
+  const derived = computeDerivedCombat(upgrades, e.selectedClass, null, [], 'standard');
+  e.executeMeleeStrike(derived, 0, '#fff', derived.slashDamage, 0, false);
+
+  assert.equal(e.stats.kills, 1);
+  assert.equal(e.pickups.filter((p: any) => p.kind === 'xp').length, 1);
+});
+
+test('co-op: hitting an already dead enemy grants nothing', () => {
+  const room: any = new CoopRoom('LOCAL', {});
+  room.addPlayer('p1', 'P1', 'knight', 0);
+  room.enemies = [];
+  room.spawnEnemy('skeleton', 160, 96);
+  const foe = room.enemies[0];
+  assert.equal(room.damageEnemy(foe, 9999, 0, 0), true);
+  const { kills, score } = room.stats;
+  assert.equal(room.damageEnemy(foe, 9999, 0, 0), false);
+  assert.deepEqual([room.stats.kills, room.stats.score], [kills, score]);
+});
+
+test('quitting mid-wave cannot farm score, but keeps damage taken', () => {
+  let e = newRun();
+  e.beginWave(4);
+  const maxHp = e.stats.hp;
+  for (let i = 0; i < 3; i++) {
+    killWave(e);
+    assert.ok(e.stats.score > 0);
+    e.stats.hp = maxHp - 1;
+    e = quitAndResume(e);
+    assert.deepEqual([e.wave, e.stats.score, e.stats.kills], [4, 0, 0]);
+    assert.equal(e.stats.hp, maxHp - 1);
+  }
+});
+
+test('a cleared wave resumes at the same doors with its score intact', () => {
+  let e = newRun();
+  e.beginWave(4);
+  killWave(e);
+  clearWave(e);
+  assert.equal(e.doorsOpen, true);
+  const { score } = e.stats;
+  const doors = JSON.stringify(e.doors);
+  e = quitAndResume(e);
+  assert.equal(e.doorsOpen, true);
+  assert.equal(e.stats.score, score);
+  assert.equal(JSON.stringify(e.doors), doors);
+  assert.equal(e.pendingSpawns.length, 0);
+
+  // Resuming must not immediately walk through a door
+  e.updateSoloDoors();
+  assert.equal(e.pendingDoorTransition, null);
+});
+
+test('post-boss rewards survive a resume and are not bought by accident', () => {
+  let e = newRun();
+  e.beginWave(5);
+  assert.equal(e.isBossWave, true);
+  clearWave(e);
+  assert.equal(e.pedestals.length, 3);
+  const before = stock(e);
+  e = quitAndResume(e);
+  assert.deepEqual(stock(e), before);
+  e.updateSoloPedestals(0.1);
+  assert.ok(e.pedestals.every((p: any) => p.progress === 0));
+});
+
+test('the boss behind a door stays the same after a resume', () => {
+  for (let i = 0; i < 10; i++) {
+    let e = newRun();
+    e.wave = 4;
+    e.completeSoloDoorTransition(door({ isBossDoor: true, targetBossKind: 'frost_warden' }));
+    e = quitAndResume(quitAndResume(e));
+    e.spawnEnemy('boss');
+    assert.equal(e.enemies.at(-1).bossKind, 'frost_warden');
+  }
+});
+
+test('merchant stock, sold offers and raised prices survive a resume', () => {
+  let e = newRun();
+  e.wave = 7;
+  e.stats.coins = 5000;
+  e.completeSoloDoorTransition(door({ isMerchantDoor: true }));
+  e.completeSoloPedestalPurchase(e.pedestals.find((p: any) => p.kind === 'reroll'));
+  e.completeSoloPedestalPurchase(e.pedestals.find((p: any) => p.kind === 'upgrade'));
+  const before = stock(e);
+  const { coins } = e.stats;
+  e = quitAndResume(e);
+  assert.equal(e.inMerchantRoom, true);
+  assert.deepEqual(stock(e), before);
+  assert.equal(e.stats.coins, coins);
+  assert.equal(e.merchantRerollCount, 1);
+  assert.equal(e.merchantBuysInVisit, 1);
+});
+
+test('saves from before this format still resume', () => {
+  const e = newRun();
+  e.beginWave(3);
+  e.returnToTitle();
+  const key = 'ember_crypt_saved_run_v1';
+  const old = JSON.parse(store.get(key)!);
+  for (const k of ['bossKind', 'waveCleared', 'doors', 'pedestals', 'merchantRerollCount', 'merchantBuysInVisit']) {
+    delete old[k];
+  }
+  store.set(key, JSON.stringify(old));
+  const wave = newEngine();
+  wave.resumeSavedSoloRun();
+  assert.equal(wave.wave, 3);
+  assert.ok(wave.pendingSpawns.length > 0);
+
+  store.set(key, JSON.stringify({ ...old, inMerchantRoom: true }));
+  const shop = newEngine();
+  shop.resumeSavedSoloRun();
+  assert.equal(shop.inMerchantRoom, true);
+  assert.ok(shop.pedestals.length > 0 && shop.doors.length > 0);
+});
+
+test('a daily run offers the same rolls to everyone, however combat goes', () => {
+  const play = (resume: boolean) => {
+    let e = newEngine();
+    e.startDailyRun();
+    if (resume) e = quitAndResume(e);
+    else for (let i = 0; i < 7; i++) Math.random();
+    const layout = JSON.stringify([e.pillars, e.props.map((p: any) => [p.kind, p.x, p.y])]);
+    while (e.pendingSpawns.length > 0) e.spawnEnemy(e.pendingSpawns.shift());
+    const spawns = e.enemies.map((x: any) => [x.kind, x.x, x.y]);
+    e.triggerLevelUp();
+    const upgrades = e.upgradeChoices.map((u: any) => u.id);
+    e.mode = 'playing';
+    e.wave = 7;
+    e.completeSoloDoorTransition(door({ isMerchantDoor: true }));
+    return { layout, spawns, upgrades, shop: stock(e), doors: e.doors };
+  };
+  assert.deepEqual(play(false), play(true));
+});
+
+test('ordinary runs still differ from each other', () => {
+  const seeds = new Set(Array.from({ length: 5 }, () => newRun().runSeed));
+  assert.equal(seeds.size, 5);
+});

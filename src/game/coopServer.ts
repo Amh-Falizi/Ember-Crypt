@@ -2106,16 +2106,18 @@ export class CoopRoom {
     color = '#f4eedc',
     isCrit = false
   ): boolean {
-    const wasAlive = e.hp > 0 && e.dyingTimer <= 0;
+    // A single attack can land several hits (e.g. Thermal Shock, then the strike
+    // itself), so never credit a kill for an enemy that is already dead.
+    if (e.hp <= 0 || e.dyingTimer > 0) return false;
     e.hp -= amount;
     e.flashTimer = 0.08;
     e.knockX += kx;
     e.knockY += ky;
 
     const killed = e.hp <= 0;
-    if (wasAlive && attacker) {
+    if (attacker) {
       this.incrementTeamCombo(killed ? 2 : 1);
-    } else if (wasAlive && killed) {
+    } else if (killed) {
       this.incrementTeamCombo(1);
     }
 

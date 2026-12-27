@@ -66,7 +66,7 @@ npm run preview        # preview the production build
 npm run build:standalone  # single-file offline build (see PACKAGING.md)
 npm run dist:win       # Windows desktop builds (install electron + electron-builder first; see PACKAGING.md)
 npm run lint           # type-check with tsc --noEmit
-npx tsx --test src/game/*.test.ts  # run unit tests
+npm test               # run unit tests
 ```
 
 ## License
