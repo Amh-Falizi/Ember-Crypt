@@ -47,6 +47,7 @@ import {
   POWERUP_DEFS,
   POWERUP_EXPIRE_WARN_SECONDS,
 } from './game/rules';
+import { RELIC_DEFS } from './game/relics';
 
 const EMPTY_PROGRESSION = createEmptyProgression();
 const INITIAL_RECORDS = loadRecords();
@@ -436,6 +437,28 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Relics Compact Strip */}
+                  {(hud.relics?.length ?? 0) > 0 && (
+                    <div
+                      className="flex flex-wrap items-center gap-1 pt-0.5 text-[6px] sm:text-[7px]"
+                      data-testid="hud-relics"
+                    >
+                      {hud.relics!.map((id) => {
+                        const r = RELIC_DEFS[id];
+                        return (
+                          <span
+                            key={id}
+                            title={`${r.name}: ${r.desc}`}
+                            className="px-1 py-0.5 bg-[#1a1a30]/95 pixel-text-shadow"
+                            style={{ color: r.accent, boxShadow: `inset 0 0 0 1px ${r.accent}` }}
+                          >
+                            ◆ {r.shortLabel}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {/* Active Curses Compact Strip */}
                   {(hud.activeCurses?.length ?? 0) > 0 && (
                     <div
@@ -725,7 +748,11 @@ export default function App() {
                 </p>
               )}
               <span className="text-[5px] sm:text-[6px] text-[#9ea2b8]">
-                {hud.nearbyPedestal.canAfford ? 'STAND TO CLAIM' : 'NEED MORE GOLD'}
+                {hud.nearbyPedestal.kind === 'relic'
+                  ? 'STAND TO TAKE · YOU CAN ONLY TAKE ONE'
+                  : hud.nearbyPedestal.canAfford
+                    ? 'STAND TO CLAIM'
+                    : 'NEED MORE GOLD'}
               </span>
             </div>
           )}
@@ -878,6 +905,7 @@ export default function App() {
               activeModifier={hud.activeModifier}
               activeUpgrades={hud.activeUpgrades}
               activeCurses={hud.activeCurses}
+              relics={hud.relics}
               coopPlayers={hud.coopPlayers}
               onToggleSfx={() => engineRef.current?.toggleMute()}
               onToggleMusic={() => engineRef.current?.toggleMusicMute()}

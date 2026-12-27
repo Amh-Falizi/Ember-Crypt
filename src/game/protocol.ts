@@ -23,6 +23,7 @@ import {
   UpgradeId,
   Vec2,
 } from './rules';
+import type { Decoy, RelicId } from './relics';
 
 export const PLAYER_SLOT_COLORS = [
   '#c92a3e', // P1: Crimson
@@ -177,6 +178,8 @@ export interface NetRoomSnapshot {
   entrySide: DoorSide;
   inMerchantRoom?: boolean;
   activeCurses?: CurseId[];
+  relics?: RelicId[];
+  decoy?: Decoy;
   pedestals?: MerchantPedestal[];
   modifier?: RunModifierId;
 }
@@ -261,6 +264,7 @@ export type NetEvent =
   | { type: 'shield_block'; x: number; y: number }
   | { type: 'volatile_blast'; x: number; y: number; radius: number }
   | { type: 'foe_fx'; fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[] }
+  | { type: 'relic_fx'; relicId: RelicId; x: number; y: number; radius?: number }
   | { type: 'gameover' }
   | { type: 'restart' };
 

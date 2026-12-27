@@ -161,6 +161,7 @@ import {
   oppositeDoorSide,
   PEDESTAL_BUY_SECONDS,
   PEDESTAL_TRIGGER_RADIUS,
+  isFreePedestal,
   pickBossForWave,
   pickRandomBossKind,
   pickShapeEnemySpawnPoint,
@@ -236,6 +237,26 @@ import {
   VOLATILE_FUSE_SECONDS,
   VOLATILE_TRIGGER_RADIUS,
 } from './rules';
+import {
+  BOMB_HEART_RADIUS,
+  bombHeartDamage,
+  Decoy,
+  DECOY_COOLDOWN_SECONDS,
+  DECOY_SECONDS,
+  HOURGLASS_HP,
+  HOURGLASS_INVULN_SECONDS,
+  relicDamageMult,
+  RelicId,
+  rollRelicPedestals,
+  canEatLava,
+  isStabbed,
+  spendHourglass,
+  spikeStabDamage,
+  SPIKE_STAB_SECONDS,
+  winterCrownFactor,
+  WINTER_CROWN_RADIUS,
+  RELIC_DEFS,
+} from './relics';
 import { getTyrantPhase, stepEmberTyrant } from './tyrant';
 import {
   NetEvent,
@@ -275,6 +296,7 @@ interface EnemyEntity {
   bossKind?: BossKind;
   bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon' | 'blink' | 'spore';
   tyrantPhase?: number;
+  spikeTimer?: number;
   x: number;
   y: number;
   vx: number;
@@ -482,6 +504,9 @@ export class EmberCryptEngine {
   private tyrantDark = 0;
   private inMerchantRoom = false;
   private activeCurses: CurseId[] = [];
+  private relics: RelicId[] = [];
+  private decoy?: Decoy;
+  private decoyCooldown = 0;
   private pedestals: MerchantPedestal[] = [];
   private merchantRerollCount = 0;
   private merchantBuysInVisit = 0;
@@ -1440,6 +1465,9 @@ export class EmberCryptEngine {
           this.spawnFloatText('BLOCK', ev.x, ev.y - 12, PALETTE_HEX.steel);
           this.audio.sfxHit();
           break;
+        case 'relic_fx':
+          this.playRelicFx(ev);
+          break;
         case 'foe_fx':
           this.playFoeFx(ev);
           break;
@@ -2161,6 +2189,8 @@ export class EmberCryptEngine {
     this.comboGuardCharges = 0;
     this.inMerchantRoom = false;
     this.activeCurses = [];
+    this.relics = [];
+    this.decoy = undefined;
     this.pedestals = [];
     this.merchantRerollCount = 0;
     this.merchantBuysInVisit = 0;
@@ -2290,6 +2320,7 @@ export class EmberCryptEngine {
     this.combo = 0;
     this.comboTierIndex = 0;
     this.activeCurses = [...saved.curses];
+    this.relics = [...(saved.relics ?? [])];
     this.victoryShown = saved.victoryShown;
     this.victoryModalOpen = false;
     this.endlessActive = saved.endlessActive;
@@ -2544,6 +2575,7 @@ export class EmberCryptEngine {
       maxCombo: this.maxCombo,
       upgrades: { ...this.stats.upgrades },
       curses: [...this.activeCurses],
+      relics: [...this.relics],
       biome: this.biome,
       roomShape: this.roomShape,
       entrySide: this.entrySide,
@@ -2570,6 +2602,8 @@ export class EmberCryptEngine {
             ...this.waveCheckpoint,
             savedAt: live.savedAt,
             hp: Math.min(this.waveCheckpoint.hp, live.hp),
+            // An hourglass used this wave stays used
+            relics: live.relics,
           }
         : live;
     this.savedSoloRun = saved;
@@ -2592,10 +2626,15 @@ export class EmberCryptEngine {
       this.isCoop && this.netSnapshot
         ? this.netSnapshot.teamCoins
         : this.stats.coins;
+    // On a shared screen, any hero standing by a pedestal shows its description
+    const heroes: Vec2[] =
+      this.isCoop && this.netSnapshot
+        ? this.netSnapshot.players.filter((p) => !p.downed)
+        : [{ x: this.px, y: this.py }];
     let best: { pk: MerchantPedestal; dist: number } | null = null;
     for (const pk of list) {
       if (pk.purchased) continue;
-      const dist = Math.hypot(this.px - pk.x, this.py - pk.y);
+      const dist = Math.min(...heroes.map((h) => Math.hypot(h.x - pk.x, h.y - pk.y)));
       if (dist <= 32 && (!best || dist < best.dist)) {
         best = { pk, dist };
       }
@@ -2607,7 +2646,7 @@ export class EmberCryptEngine {
       subLabel: pk.subLabel,
       kind: pk.kind,
       cost: pk.cost,
-      canAfford: pk.kind === 'shrine' || coins >= pk.cost,
+      canAfford: isFreePedestal(pk.kind) || coins >= pk.cost,
       accent: pk.accent,
       curseId: pk.curseId,
     };
@@ -2653,6 +2692,8 @@ export class EmberCryptEngine {
     this.pendingDoorTransition = null;
     this.inMerchantRoom = false;
     this.activeCurses = [];
+    this.relics = [];
+    this.decoy = undefined;
     this.pedestals = [];
     this.merchantRerollCount = 0;
     this.merchantBuysInVisit = 0;
@@ -3280,7 +3321,8 @@ export class EmberCryptEngine {
       this.selectedClass,
       this.activePowerUp?.id ?? null,
       this.activeCurses,
-      this.selectedModifier
+      this.selectedModifier,
+      relicDamageMult(this.relics, this.stats, this.stats.coins)
     );
     this.comboGuardCharges = waveDerived.comboGuardMax;
     this.spawnTimer = waveNum === 1 ? 0.85 : 0.3;
@@ -3799,6 +3841,7 @@ export class EmberCryptEngine {
     }
     this.updateFlames(dt);
     if (!this.inMerchantRoom) {
+      this.updateRelics(dt);
       this.updateEnemies(dt);
     }
     this.updateProjectiles(dt);
@@ -3900,6 +3943,15 @@ export class EmberCryptEngine {
         this.activeCurses,
         this.seededRng(`rewards:${this.wave}`),
         () => this.nextId++
+      );
+      this.pedestals.push(
+        ...rollRelicPedestals(
+          this.relics,
+          this.roomShape,
+          [...this.pillars, ...this.spikes, ...this.props, ...this.lava],
+          this.seededRng(`relics:${this.wave}`),
+          () => this.nextId++
+        )
       );
       this.pedestalDeniedCooldown.clear();
     }
@@ -4061,7 +4113,20 @@ export class EmberCryptEngine {
   }
 
   private completeSoloPedestalPurchase(pk: MerchantPedestal): boolean {
-    if (pk.kind !== 'shrine' && this.stats.coins < pk.cost) {
+    if (pk.kind === 'relic' && pk.relicId) {
+      const def = RELIC_DEFS[pk.relicId];
+      this.relics.push(pk.relicId);
+      // Taking one gives up the other
+      this.pedestals = this.pedestals.filter((p) => p.kind !== 'relic');
+      this.spawnBurst(pk.x, pk.y, 22, def.accent, 70, 2);
+      this.spawnFloatText(def.name, pk.x, pk.y - 14, def.accent);
+      this.audio.sfxPurchase();
+      this.saveCurrentSoloCheckpoint();
+      this.emitHud();
+      return true;
+    }
+
+    if (!isFreePedestal(pk.kind) && this.stats.coins < pk.cost) {
       pk.progress = 0;
       if (!this.pedestalDeniedCooldown.has(pk.id)) {
         this.pedestalDeniedCooldown.set(pk.id, 0.9);
@@ -4290,7 +4355,8 @@ export class EmberCryptEngine {
       this.selectedClass,
       this.activePowerUp?.id ?? null,
       this.activeCurses,
-      this.selectedModifier
+      this.selectedModifier,
+      relicDamageMult(this.relics, this.stats, this.stats.coins)
     );
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -4351,6 +4417,11 @@ export class EmberCryptEngine {
       }
       this.squashX = 1.24;
       this.squashY = 0.8;
+      if (this.relics.includes('shade_cloak') && this.decoyCooldown <= 0) {
+        this.decoyCooldown = DECOY_COOLDOWN_SECONDS;
+        this.decoy = { x: this.px, y: this.py, life: DECOY_SECONDS, facing: this.facing };
+        this.playRelicFx({ relicId: 'shade_cloak', x: this.px, y: this.py });
+      }
       this.audio.sfxDash();
       this.spawnBurst(this.px, this.py + 3, 6, PALETTE_HEX.bone, 38);
       if (derived.echoDashLevel > 0) {
@@ -5016,7 +5087,8 @@ export class EmberCryptEngine {
       this.selectedClass,
       this.activePowerUp?.id ?? null,
       this.activeCurses,
-      this.selectedModifier
+      this.selectedModifier,
+      relicDamageMult(this.relics, this.stats, this.stats.coins)
     );
     if (derived.vampEveryKills > 0) {
       this.vampKillCounter += 1;
@@ -5026,6 +5098,17 @@ export class EmberCryptEngine {
           this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 1);
           this.spawnFloatText('+1HP', this.px, this.py - 12, PALETTE_HEX.slime);
         }
+      }
+    }
+
+    if (this.relics.includes('bomb_heart')) {
+      this.playRelicFx({ relicId: 'bomb_heart', x: e.x, y: e.y, radius: BOMB_HEART_RADIUS });
+      const blast = bombHeartDamage(derived.slashDamage);
+      for (const other of this.enemies) {
+        if (other === e || Math.hypot(other.x - e.x, other.y - e.y) > BOMB_HEART_RADIUS + other.radius) {
+          continue;
+        }
+        this.damageEnemy(other, blast, 0, 0, PALETTE_HEX.ember, false, false);
       }
     }
 
@@ -5165,8 +5248,18 @@ export class EmberCryptEngine {
   private damagePlayer(amount: number, fromX: number, fromY: number): void {
     if (this.defeatActive || this.invulnTimer > 0 || this.mode !== 'playing') return;
 
-    this.stats.hp = Math.max(0, this.stats.hp - amount);
     this.waveTookDamage = true;
+    if (this.stats.hp <= amount && spendHourglass(this.relics)) {
+      this.stats.hp = Math.min(this.stats.maxHp, HOURGLASS_HP);
+      this.invulnTimer = HOURGLASS_INVULN_SECONDS;
+      this.pFlashTimer = 0.18;
+      this.hitstopTimer = 0.12;
+      this.playRelicFx({ relicId: 'cracked_hourglass', x: this.px, y: this.py, radius: 60 });
+      this.saveCurrentSoloCheckpoint();
+      this.emitHud();
+      return;
+    }
+    this.stats.hp = Math.max(0, this.stats.hp - amount);
     this.pFlashTimer = 0.18;
     this.invulnTimer = 0.85;
     this.hitstopTimer = 0.045;
@@ -5219,9 +5312,17 @@ export class EmberCryptEngine {
           this.px > trap.x + 1 &&
           this.px < trap.x + 15 &&
           this.py > trap.y + 1 &&
-          this.py < trap.y + 15
+          this.py < trap.y + 15 &&
+          !this.relics.includes('iron_soles')
         ) {
           this.damagePlayer(1, trap.x + 8, trap.y + 8);
+        }
+        if (this.relics.includes('iron_soles')) {
+          for (const e of this.enemies) {
+            if (!isStabbed(e, trap)) continue;
+            e.spikeTimer = SPIKE_STAB_SECONDS;
+            this.damageEnemy(e, spikeStabDamage(this.wave), 0, 0, PALETTE_HEX.steel, false, false);
+          }
         }
       } else {
         this.trapSoundTriggered[i] = false;
@@ -5289,6 +5390,13 @@ export class EmberCryptEngine {
           this.lavaDashSparkTimer = 0.08;
           this.spawnBurst(this.px, this.py + 3, 4, PALETTE_HEX.gold, 34);
           this.audio.sfxLavaSizzle();
+        }
+      } else if (this.relics.includes('toad_gullet')) {
+        if (canEatLava(this.stats, this.selectedModifier) && !this.doorsOpen) {
+          this.stats.hp += 1;
+          this.lava = this.lava.filter((l) => l !== pool);
+          this.playRelicFx({ relicId: 'toad_gullet', x: this.px, y: this.py });
+          this.emitHud();
         }
       } else {
         const hpBefore = this.stats.hp;
@@ -5415,6 +5523,11 @@ export class EmberCryptEngine {
     return { x: step.moveX, y: step.moveY };
   }
 
+  private updateRelics(dt: number): void {
+    this.decoyCooldown = Math.max(0, this.decoyCooldown - dt);
+    if (this.decoy && (this.decoy.life -= dt) <= 0) this.decoy = undefined;
+  }
+
   private updateEnemies(dt: number): void {
     const obstacles = this.getSolidObstacles();
     const flyingObstacles = this.getFlyingObstacles();
@@ -5468,10 +5581,13 @@ export class EmberCryptEngine {
         if (e.slowTimer <= 0) e.slowFactor = 1;
       }
 
-      const toP = normalizeVector(this.px - e.x, this.py - e.y);
-      const distP = Math.hypot(this.px - e.x, this.py - e.y);
-      e.facingLeft = this.px < e.x;
+      // Enemies go after a decoy while there is one
+      const aimAt: Vec2 = this.decoy ?? { x: this.px, y: this.py };
+      const toP = normalizeVector(aimAt.x - e.x, aimAt.y - e.y);
+      const distP = Math.hypot(aimAt.x - e.x, aimAt.y - e.y);
+      e.facingLeft = aimAt.x < e.x;
       e.cooldown = Math.max(0, e.cooldown - dt);
+      e.spikeTimer = Math.max(0, (e.spikeTimer ?? 0) - dt);
 
       let moveX = 0;
       let moveY = 0;
@@ -5534,7 +5650,7 @@ export class EmberCryptEngine {
           }
         }
       } else if (e.kind === 'shieldbearer') {
-        const desiredAngle = Math.atan2(this.py - e.y, this.px - e.x);
+        const desiredAngle = Math.atan2(aimAt.y - e.y, aimAt.x - e.x);
         const curAngle = e.shieldAngle ?? desiredAngle;
         let diff = desiredAngle - curAngle;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -5562,7 +5678,7 @@ export class EmberCryptEngine {
           }
         }
       } else if (e.kind === 'cinderToad') {
-        const target = { x: this.px, y: this.py };
+        const target = aimAt;
         const step = stepCinderToad(e, target, dt, this.attackTokenCount < 3);
         moveX = step.moveX;
         moveY = step.moveY;
@@ -5581,7 +5697,7 @@ export class EmberCryptEngine {
           this.spawnBurst(e.x, e.y - 6, 6, PALETTE_HEX.gold, 34);
         }
       } else if (e.kind === 'tombShade' || e.kind === 'sporecap' || e.kind === 'rimeRam') {
-        const target = { x: this.px, y: this.py };
+        const target = aimAt;
         const canAttack = this.attackTokenCount < 3;
         const step =
           e.kind === 'tombShade'
@@ -5619,8 +5735,8 @@ export class EmberCryptEngine {
           if (e.cooldown <= 0 && distP < 155 && this.attackTokenCount < 3) {
             e.state = 'telegraph';
             e.stateTimer = 0.56;
-            e.aimX = this.px;
-            e.aimY = this.py;
+            e.aimX = aimAt.x;
+            e.aimY = aimAt.y;
             e.flashTimer = 0.16;
             this.attackTokenCount += 1;
           }
@@ -5628,8 +5744,8 @@ export class EmberCryptEngine {
           e.stateTimer -= dt;
           // Track gently during first half of windup
           if (e.stateTimer > 0.24) {
-            e.aimX = this.px;
-            e.aimY = this.py;
+            e.aimX = aimAt.x;
+            e.aimY = aimAt.y;
           }
           if (e.stateTimer <= 0) {
             const shotDir = normalizeVector(e.aimX - e.x, e.aimY - e.y);
@@ -5678,7 +5794,7 @@ export class EmberCryptEngine {
       } else if (e.kind === 'boss') {
         const bk: BossKind = e.bossKind ?? 'crypt_knight';
         if (bk === 'ember_tyrant') {
-          const move = this.updateEmberTyrant(e, { x: this.px, y: this.py }, dt);
+          const move = this.updateEmberTyrant(e, aimAt, dt);
           moveX = move.x;
           moveY = move.y;
         } else if (bk === 'magma_golem') {
@@ -5689,8 +5805,8 @@ export class EmberCryptEngine {
               e.state = 'telegraph';
               e.bossAction = Math.random() < 0.6 ? 'ring' : 'erupt';
               e.stateTimer = e.bossAction === 'ring' ? 0.72 : 0.62;
-              e.aimX = this.px;
-              e.aimY = this.py;
+              e.aimX = aimAt.x;
+              e.aimY = aimAt.y;
               e.flashTimer = 0.16;
             }
           } else if (e.state === 'telegraph') {
@@ -5770,8 +5886,8 @@ export class EmberCryptEngine {
               e.bossAction = Math.random() < 0.55 ? 'ring' : 'slam';
               e.state = 'telegraph';
               e.stateTimer = e.bossAction === 'ring' ? 0.68 : 0.72;
-              e.aimX = this.px;
-              e.aimY = this.py;
+              e.aimX = aimAt.x;
+              e.aimY = aimAt.y;
               e.flashTimer = 0.16;
             }
           } else if (e.state === 'telegraph') {
@@ -6035,6 +6151,13 @@ export class EmberCryptEngine {
         moveX *= e.slowFactor;
         moveY *= e.slowFactor;
       }
+      const chill = winterCrownFactor(
+        this.relics,
+        Math.hypot(e.x - this.px, e.y - this.py),
+        e.kind
+      );
+      moveX *= chill;
+      moveY *= chill;
       moveX += e.knockX;
       moveY += e.knockY;
       e.knockX *= Math.pow(0.002, dt);
@@ -6258,7 +6381,8 @@ export class EmberCryptEngine {
           this.selectedClass,
           this.activePowerUp?.id ?? null,
           this.activeCurses,
-          this.selectedModifier
+          this.selectedModifier,
+          relicDamageMult(this.relics, this.stats, this.stats.coins)
         );
         let consumed = false;
         let ricocheted = false;
@@ -6453,7 +6577,8 @@ export class EmberCryptEngine {
         this.selectedClass,
         this.activePowerUp?.id ?? null,
         this.activeCurses,
-        this.selectedModifier
+        this.selectedModifier,
+        relicDamageMult(this.relics, this.stats, this.stats.coins)
       );
       // Magnetize toward player when nearby
       const magnetRadius =
@@ -6763,6 +6888,7 @@ export class EmberCryptEngine {
     }
 
     // 7. Afterimages from dash
+    this.drawRelicAura(ctx, this.relics, [{ x: this.px, y: this.py }], this.decoy);
     for (const ai of this.afterimages) {
       const alpha = (ai.life / ai.maxLife) * 0.45;
       ctx.save();
@@ -7582,6 +7708,43 @@ export class EmberCryptEngine {
     }
   }
 
+  /** The Winter Crown's reach, and the Shade Cloak's decoy. */
+  private drawRelicAura(
+    ctx: CanvasRenderingContext2D,
+    relics: readonly RelicId[],
+    heroes: readonly Vec2[],
+    decoy?: Decoy
+  ): void {
+    ctx.save();
+    if (relics.includes('winter_crown')) {
+      ctx.strokeStyle = RELIC_DEFS.winter_crown.accent;
+      ctx.globalAlpha = 0.28 + Math.sin(this.elapsedTime * 3) * 0.08;
+      ctx.setLineDash([3, 5]);
+      ctx.lineDashOffset = -this.elapsedTime * 6;
+      for (const h of heroes) {
+        ctx.beginPath();
+        ctx.arc(Math.round(h.x), Math.round(h.y), WINTER_CROWN_RADIUS, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+    if (decoy) {
+      const sprite = this.getHeroDashSprite(decoy.facing);
+      const pad = sprite.height > 16 ? (sprite.height - 16) / 2 : 0;
+      const x = Math.round(decoy.x);
+      const y = Math.round(decoy.y);
+      const fade = Math.min(1, decoy.life / 0.4);
+      ctx.globalAlpha = 0.35 * fade;
+      ctx.fillStyle = RELIC_DEFS.shade_cloak.accent;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 5, 10, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = (0.6 + Math.sin(this.elapsedTime * 14) * 0.15) * fade;
+      ctx.drawImage(sprite.canvas, Math.round(x - sprite.width / 2), y + 5 - sprite.height + pad);
+    }
+    ctx.restore();
+  }
+
   private drawHero(ctx: CanvasRenderingContext2D): void {
     // Flicker gently during i-frames
     if (
@@ -7857,6 +8020,30 @@ export class EmberCryptEngine {
       }
     }
     ctx.restore();
+  }
+
+  private playRelicFx(ev: { relicId: RelicId; x: number; y: number; radius?: number }): void {
+    const { accent } = RELIC_DEFS[ev.relicId];
+    this.burstRings.push({
+      x: ev.x,
+      y: ev.y,
+      maxRadius: ev.radius ?? 22,
+      timer: 0.3,
+      duration: 0.3,
+      outerColor: accent,
+      innerColor: PALETTE_HEX.gold,
+    });
+    this.spawnBurst(ev.x, ev.y, 14, accent, 62, 2);
+    if (ev.relicId === 'toad_gullet') {
+      this.spawnFloatText('GULP! +1HP', ev.x, ev.y - 14, PALETTE_HEX.slime);
+      this.audio.sfxLavaSizzle();
+    } else if (ev.relicId === 'cracked_hourglass') {
+      this.spawnFloatText('SECOND CHANCE', ev.x, ev.y - 16, accent);
+      this.shakeTrauma = 1;
+      this.audio.sfxShatter();
+    } else if (ev.relicId === 'shade_cloak') {
+      this.audio.sfxSwing();
+    }
   }
 
   private playFoeFx(ev: { fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[] }): void {
@@ -8421,6 +8608,7 @@ export class EmberCryptEngine {
     }
 
     // Afterimages
+    this.drawRelicAura(ctx, snap.relics ?? [], snap.players.filter((p) => !p.downed), snap.decoy);
     for (const ai of this.afterimages) {
       ctx.save();
       ctx.globalAlpha = (ai.life / ai.maxLife) * 0.4;
@@ -8805,6 +8993,7 @@ export class EmberCryptEngine {
               activeUpgrades: st.activeUpgrades,
             }))
           : undefined;
+      const nearbyPedestal = this.getNearbyPedestalInfo();
       const sig = [
         this.mode,
         this.isLocalCoop ? 1 : 0,
@@ -8846,6 +9035,9 @@ export class EmberCryptEngine {
         self?.activePowerUp ? Math.ceil(self.activePowerUp.remaining * 4) : 0,
         snap.inMerchantRoom ? 1 : 0,
         (snap.activeCurses ?? []).join(','),
+        (snap.relics ?? []).join(','),
+        nearbyPedestal?.label ?? '',
+        nearbyPedestal?.canAfford ? 1 : 0,
         self?.comboGuardCharges ?? 0,
         snap.modifier ?? this.selectedModifier,
         snap.players.map((p) => `${p.id}:${p.hp}/${p.maxHp}:${p.downed ? 1 : 0}:${p.activePowerUp?.id ?? ''}`).join(','),
@@ -8924,6 +9116,8 @@ export class EmberCryptEngine {
         activePowerUp: self?.activePowerUp ?? null,
         inMerchantRoom: Boolean(snap.inMerchantRoom),
         activeCurses: snap.activeCurses ?? [],
+        relics: snap.relics ?? [],
+        nearbyPedestal,
         comboGuardCharges: self?.comboGuardCharges ?? 0,
         endReason: this.endReason,
         victoryModalOpen: false,
@@ -8970,7 +9164,8 @@ export class EmberCryptEngine {
       this.selectedClass,
       this.activePowerUp?.id ?? null,
       this.activeCurses,
-      this.selectedModifier
+      this.selectedModifier,
+      relicDamageMult(this.relics, this.stats, this.stats.coins)
     );
     const dashReadyRatio =
       derived.dashCooldown <= 0
@@ -9043,6 +9238,7 @@ export class EmberCryptEngine {
       activePowerUp: this.activePowerUp ? { ...this.activePowerUp } : null,
       inMerchantRoom: this.inMerchantRoom,
       activeCurses: [...this.activeCurses],
+      relics: [...this.relics],
       comboGuardCharges: this.comboGuardCharges,
       nearbyPedestal: this.getNearbyPedestalInfo(),
       endReason: this.endReason,

@@ -18,6 +18,7 @@ import {
   UPGRADE_POOL,
   UpgradeId,
 } from '../game/rules';
+import { MAX_RELICS, RELIC_DEFS, RelicId } from '../game/relics';
 import {
   FEAT_DEFS,
   getClassUnlockFeat,
@@ -874,6 +875,7 @@ interface PauseModalProps {
   activeModifier?: RunModifierId;
   activeUpgrades?: Partial<Record<UpgradeId, number>>;
   activeCurses?: CurseId[];
+  relics?: RelicId[];
   coopPlayers?: HudSnapshot['coopPlayers'];
   onToggleSfx: () => void;
   onToggleMusic: () => void;
@@ -893,6 +895,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   activeModifier = 'standard',
   activeUpgrades = {},
   activeCurses = [],
+  relics = [],
   coopPlayers = [],
   onToggleSfx,
   onToggleMusic,
@@ -1045,6 +1048,21 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               </div>
             )}
           </div>
+
+          {/* Relics */}
+          {relics.length > 0 && (
+            <div className="flex flex-col gap-1 pt-1 border-t border-[#2e223d]/80">
+              <span className="text-[6px] text-[#f7cf4f] tracking-wide">
+                RELICS ({relics.length}/{MAX_RELICS})
+              </span>
+              {relics.map((id) => (
+                <div key={id} className="flex flex-col gap-0.5 bg-[#1a1a30] px-2 py-1 text-[6px] text-left">
+                  <span style={{ color: RELIC_DEFS[id].accent }}>{RELIC_DEFS[id].name}</span>
+                  <span className="text-[#d6cfe3] leading-snug">{RELIC_DEFS[id].desc}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Active Curses */}
           {activeCurses.length > 0 && (

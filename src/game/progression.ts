@@ -33,6 +33,7 @@ import {
   UPGRADE_POOL,
   UpgradeId,
 } from './rules';
+import { MAX_RELICS, RELIC_DEFS, RelicId } from './relics';
 
 // ============================================================
 // DETERMINISTIC SEEDED RNG & DAILY RUN
@@ -316,6 +317,7 @@ const VALID_ENEMY_SET = new Set<string>(CODEX_ENEMIES.map((e) => e.kind));
 const VALID_BOSS_SET = new Set<string>(CODEX_BOSSES.map((b) => b.kind));
 const VALID_UPGRADE_SET = new Set<string>(UPGRADE_POOL.map((u) => u.id));
 const VALID_CURSE_SET = new Set<string>(CURSE_ORDER);
+const VALID_RELIC_SET = new Set<string>(Object.keys(RELIC_DEFS));
 const VALID_FEAT_SET = new Set<string>(FEAT_DEFS.map((f) => f.id));
 
 function uniqueStrings<T extends string>(raw: unknown, allowed: Set<string>): T[] {
@@ -581,6 +583,7 @@ export interface SavedSoloRun {
   maxCombo: number;
   upgrades: Partial<Record<UpgradeId, number>>;
   curses: CurseId[];
+  relics?: RelicId[];
   biome: BiomeId;
   roomShape: RoomShapeId;
   entrySide: DoorSide;
@@ -609,6 +612,7 @@ const VALID_PEDESTAL_SET = new Set<string>([
   'upgrade',
   'reroll',
   'shrine',
+  'relic',
 ]);
 
 function sanitizeCount(raw: unknown): number {
@@ -649,6 +653,7 @@ function sanitizeSavedPedestals(raw: unknown): MerchantPedestal[] {
     if (p.kind === 'upgrade' && !VALID_UPGRADE_SET.has(p.upgradeId)) continue;
     if (p.kind === 'supply_powerup' && !VALID_POWERUP_SET.has(p.powerUpId)) continue;
     if (p.kind === 'shrine' && !VALID_CURSE_SET.has(p.curseId)) continue;
+    if (p.kind === 'relic' && !VALID_RELIC_SET.has(p.relicId)) continue;
     pedestals.push({
       id: pedestals.length + 1,
       kind: p.kind,
@@ -660,6 +665,7 @@ function sanitizeSavedPedestals(raw: unknown): MerchantPedestal[] {
       ...(p.kind === 'upgrade' ? { upgradeId: p.upgradeId } : {}),
       ...(p.kind === 'supply_powerup' ? { powerUpId: p.powerUpId } : {}),
       ...(p.kind === 'shrine' ? { curseId: p.curseId } : {}),
+      ...(p.kind === 'relic' ? { relicId: p.relicId } : {}),
       label: String(p.label ?? '').slice(0, 40),
       subLabel: String(p.subLabel ?? '').slice(0, 120),
       accent: /^#[0-9a-f]{3,8}$/i.test(p.accent) ? p.accent : '#f4eedc',
@@ -724,6 +730,7 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
       typeof r.maxCombo === 'number' && Number.isFinite(r.maxCombo) ? Math.max(0, Math.floor(r.maxCombo)) : 0,
     upgrades,
     curses,
+    relics: uniqueStrings<RelicId>(r.relics, VALID_RELIC_SET).slice(0, MAX_RELICS),
     biome,
     roomShape,
     entrySide,
