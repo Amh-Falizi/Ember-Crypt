@@ -329,6 +329,10 @@ export const ENEMY_LORE: Record<Exclude<EnemyKind, 'boss'>, string> = {
   bat: 'Drawn to torchlight and careless ankles in equal measure.',
   shieldbearer: 'Still marching guard for a king buried centuries ago.',
   volatile: 'Over-stoked lantern spirits with very short patience.',
+  cinderToad: 'Swallows embers whole and is generous with the leftovers.',
+  tombShade: 'Never found the door out, so it stopped using doors.',
+  sporecap: 'A kind healer, provided you are already a monster.',
+  rimeRam: 'Has lost every argument with a wall and remembers none of them.',
 };
 
 export interface MerchantGreetingContext {

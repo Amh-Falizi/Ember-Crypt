@@ -20,6 +20,15 @@ import {
   BossKind,
   buildMeleeSlashSchedule,
   buildWavePlan,
+  createCinderPools,
+  isLavaProof,
+  healFromSpores,
+  SHADE_STRIKE_RADIUS,
+  sporeRadius,
+  stepCinderToad,
+  stepRimeRam,
+  stepSporecap,
+  stepTombShade,
   ChamberDoorDef,
   CLASS_DEFS,
   ClassId,
@@ -205,6 +214,8 @@ interface ServerEnemy {
   shieldAngle?: number;
   fuseTimer?: number;
   detonated?: boolean;
+  chain?: number;
+  chargeFrom?: { x: number; y: number; dt: number };
 }
 
 interface ServerProp {
@@ -842,7 +853,7 @@ export class CoopRoom {
 
   private beginWave(waveNum: number): void {
     const playerScale = 1 + Math.max(0, this.players.size - 1) * 0.45;
-    const plan = buildWavePlan(waveNum, this.stats.level, this.modifier);
+    const plan = buildWavePlan(waveNum, this.stats.level, this.modifier, this.biome);
     this.wave = plan.wave;
     this.isBossWave = plan.isBossWave;
     if (!plan.isBossWave) {
@@ -2420,10 +2431,10 @@ export class CoopRoom {
       }
     }
 
-    // Ground enemy burn ticks (airborne bats hover safely above lava)
+    // Most ground enemies take periodic burn ticks
     const burnDamage = getLavaEnemyBurnDamage(this.wave);
     for (const e of this.enemies) {
-      if (e.dyingTimer > 0 || e.kind === 'bat') continue;
+      if (e.dyingTimer > 0 || isLavaProof(e.kind)) continue;
       if (e.lavaBurnTimer > 0) {
         e.lavaBurnTimer = Math.max(0, e.lavaBurnTimer - dt);
       }
@@ -2597,6 +2608,47 @@ export class CoopRoom {
             e.fuseTimer = 0.01;
             e.flashTimer = 0.14;
           }
+        }
+      } else if (e.kind === 'cinderToad') {
+        const step = stepCinderToad(e, target, dt, attackTokens < 4);
+        moveX = step.moveX;
+        moveY = step.moveY;
+        if (step.startedAttack) attackTokens += 1;
+        if (step.spit) {
+          const pools = createCinderPools(
+            e,
+            target,
+            this.roomShape,
+            obstacles,
+            this.lava,
+            () => this.nextId++
+          );
+          this.lava.push(...pools);
+          if (pools.length > 0) this.pendingEvents.push({ type: 'shoot', style: 'fireball' });
+        }
+      } else if (e.kind === 'tombShade' || e.kind === 'sporecap' || e.kind === 'rimeRam') {
+        const canAttack = attackTokens < 4;
+        const step =
+          e.kind === 'tombShade'
+            ? stepTombShade(e, target, dt, canAttack)
+            : e.kind === 'sporecap'
+              ? stepSporecap(e, target, this.enemies, dt, canAttack)
+              : stepRimeRam(e, target, dt, canAttack);
+        moveX = step.moveX;
+        moveY = step.moveY;
+        if (step.startedAttack) attackTokens += 1;
+        if (step.fx === 'strike' || step.fx === 'puff') {
+          const radius = step.fx === 'puff' ? sporeRadius(e.isElite) : SHADE_STRIKE_RADIUS;
+          const healed = step.fx === 'puff' ? healFromSpores(e, this.enemies) : [];
+          const { x, y } = step.at ?? e;
+          for (const p of this.players.values()) {
+            if (!p.downed && Math.hypot(p.x - x, p.y - y) < radius) {
+              this.damagePlayer(p, e.damage, e.x, e.y);
+            }
+          }
+          this.pendingEvents.push({ type: 'foe_fx', fx: step.fx, x, y, radius, healed });
+        } else if (step.fx) {
+          this.pendingEvents.push({ type: 'foe_fx', fx: step.fx, x: e.x, y: e.y });
         }
       } else if (e.kind === 'skeleton') {
         if (e.state === 'idle') {

@@ -240,6 +240,10 @@ export const CODEX_ENEMIES: readonly CodexEnemyDef[] = [
   { kind: 'bat', name: 'GLOOM BAT', trait: 'Flies over chasms and swoops in tight packs.', accent: '#8d48c4' },
   { kind: 'shieldbearer', name: 'SHIELDBEARER', trait: 'Blocks frontal hits; flank or blast behind.', accent: '#9ea2b8' },
   { kind: 'volatile', name: 'VOLATILE IMP', trait: 'Fuses near you and explodes, hurting foes too.', accent: '#e86a24' },
+  { kind: 'cinderToad', name: 'CINDER TOAD', trait: 'Magma only. Lobs lava at your feet that burns foes too.', accent: '#ff9c3b' },
+  { kind: 'tombShade', name: 'TOMB SHADE', trait: 'Crypt only. Fades away and strikes from the marked spot.', accent: '#b79bf0' },
+  { kind: 'sporecap', name: 'SPORECAP', trait: 'Moss only. Its spore cloud hurts you and heals foes.', accent: '#e0668c' },
+  { kind: 'rimeRam', name: 'RIME RAM', trait: 'Frost only. Charges, bounces off walls, then gets dizzy.', accent: '#8fd3f0' },
 ];
 
 export interface CodexBossDef {
