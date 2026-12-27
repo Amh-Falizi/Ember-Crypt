@@ -1,15 +1,19 @@
 import React from 'react';
 import { HudSnapshot } from '../game/hudTypes';
-import { FEAT_DEFS, STANDARD_VICTORY_WAVE } from '../game/progression';
+import { FEAT_DEFS } from '../game/progression';
 import { CLASS_DEFS, RUN_MODIFIER_DEFS } from '../game/rules';
 import {
   CLASS_STORY,
   isTrueEndingUnlocked,
   MERCHANT_TRUE_ENDING_NOD,
+  STANDARD_VICTORY_LINE,
+  THRONE_LOCKED_HINT,
+  THRONE_OPEN_HINT,
   TYRANT_VICTORY_LINE,
   TRUE_ENDING_LINES,
 } from '../game/story';
 import { PixelCoin, PixelSkull } from './PixelIcons';
+import { StoneRow } from './StoneRow';
 
 interface VictoryModalProps {
   hud: HudSnapshot;
@@ -22,10 +26,10 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   onContinueEndless,
   onFinishRun,
 }) => {
-  const milestoneWave = hud.victoryMilestoneWave ?? STANDARD_VICTORY_WAVE;
   const modDef = RUN_MODIFIER_DEFS[hud.activeModifier];
   const featCount = hud.progression?.unlockedFeats.length ?? 0;
-  const trueEnding = isTrueEndingUnlocked(hud.progression?.defeatedBosses);
+  const trueEnding = Boolean(hud.victoryOverTyrant);
+  const beaten = hud.progression?.defeatedBosses;
   const classDef = CLASS_DEFS[hud.selectedClass];
   const continueBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const finishBtnRef = React.useRef<HTMLButtonElement | null>(null);
@@ -66,18 +70,23 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       aria-label="Crypt Victory"
       onKeyDown={handleKeyDown}
     >
-      <div className="pixel-panel-gold w-full max-w-md max-h-full overflow-y-auto p-5 sm:p-6 [@media(max-height:480px)]:p-3 flex flex-col items-center gap-4 [@media(max-height:480px)]:gap-2 text-center">
+      <div
+        className={`pixel-panel-gold w-full ${team.length > 2 ? 'max-w-2xl' : 'max-w-md'} max-h-full overflow-y-auto p-5 sm:p-6 [@media(max-height:480px)]:p-3 flex flex-col items-center gap-4 [@media(max-height:480px)]:gap-2 text-center`}
+      >
         <div className="flex flex-col items-center gap-2">
           <span className="text-[7px] sm:text-[8px] text-[#38b6d6] tracking-widest">
             {trueEnding
-              ? 'EMBER TYRANT AND ALL 5 WARDENS SLAIN'
-              : `EMBER TYRANT SLAIN · WAVE ${milestoneWave}`}
+              ? `EMBER TYRANT SLAIN · WAVE ${hud.wave}`
+              : `WARDEN SLAIN · WAVE ${hud.wave}`}
           </span>
           <h2 className="text-lg sm:text-2xl text-[#f7cf4f] pixel-text-shadow">
             {trueEnding ? 'TRUE ENDING' : team.length > 1 ? 'TEAM VICTORY!' : 'VICTORY!'}
           </h2>
           {trueEnding ? (
             <div className="flex flex-col gap-2 w-full bg-[#120c1c]/80 p-3 shadow-[inset_0_0_0_1px_#463959]">
+              <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
+                {TYRANT_VICTORY_LINE}
+              </p>
               <p className="text-[7px] sm:text-[8px] text-[#f4eedc] leading-[1.85] whitespace-pre-line">
                 {TRUE_ENDING_LINES.join('\n')}
               </p>
@@ -88,8 +97,16 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           ) : (
             <div className="flex flex-col gap-1.5">
               <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
-                {TYRANT_VICTORY_LINE}
+                {STANDARD_VICTORY_LINE}
               </p>
+              {!hud.activeDailyDateKey && (
+                <div className="flex flex-col items-center gap-1.5 py-0.5" data-testid="throne-hint">
+                  <StoneRow defeatedBosses={beaten} />
+                  <p className="text-[7px] sm:text-[8px] text-[#ff7b3b] leading-relaxed">
+                    {isTrueEndingUnlocked(beaten) ? THRONE_OPEN_HINT : THRONE_LOCKED_HINT}
+                  </p>
+                </div>
+              )}
               {team.length === 0 && (
                 <p
                   className="text-[6px] sm:text-[7px] italic leading-relaxed"
@@ -108,7 +125,9 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
         </div>
 
         {team.length > 0 && (
-          <div className="w-full grid grid-cols-2 gap-2 [@media(max-height:480px)]:gap-1" data-testid="victory-team">
+          <div className="w-full grid gap-2 [@media(max-height:480px)]:gap-1"
+            style={{ gridTemplateColumns: `repeat(${team.length}, minmax(0, 1fr))` }}
+            data-testid="victory-team">
             {team.map((p) => (
               <div
                 key={p.id}

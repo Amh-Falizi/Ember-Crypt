@@ -216,7 +216,7 @@ export type NetEvent =
       heavy: boolean;
       crit?: boolean;
     }
-  | { type: 'kill'; x: number; y: number; kind: EnemyKind }
+  | { type: 'kill'; x: number; y: number; kind: EnemyKind; bossKind?: BossKind }
   | { type: 'crate'; x: number; y: number; kind: 'crate' | 'pot' }
   | { type: 'hurt'; playerId: string; x: number; y: number; amount: number }
   | {
@@ -279,8 +279,8 @@ export type NetEvent =
   | { type: 'relic_fx'; relicId: RelicId; x: number; y: number; radius?: number }
   | { type: 'skill_fx'; fx: SkillFx; x: number; y: number; radius?: number }
   | { type: 'gameover' }
-  /** The final boss is beaten. Local co-op waits for continueAfterVictory. */
-  | { type: 'victory' }
+  /** The run is won. Local co-op waits for continueAfterVictory. */
+  | { type: 'victory'; overTyrant: boolean }
   | { type: 'restart' };
 
 // Client -> Server messages

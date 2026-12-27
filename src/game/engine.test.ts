@@ -2,7 +2,7 @@ import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { CoopRoom } from './coopServer';
 import { EmberCryptEngine } from './engine';
-import { computeDerivedCombat } from './rules';
+import { BOSS_KINDS, computeDerivedCombat } from './rules';
 
 // ------------------------------------------------------------
 // Minimal browser stand-ins so the solo engine can run in Node
@@ -465,6 +465,7 @@ test('solo: area enemies hurt a hero who ignores their warning, not one who step
 
 test('solo: beating the Ember Tyrant on wave 20 wins the run', () => {
   const e = newRun();
+  e.progression.defeatedBosses = [...BOSS_KINDS];
   e.setChamberState('magma', 'ember_throne', 'south');
   e.beginWave(20);
   assert.equal(e.pendingForcedBossKind, 'ember_tyrant');
@@ -472,6 +473,7 @@ test('solo: beating the Ember Tyrant on wave 20 wins the run', () => {
   e.spawnEnemy('boss');
   const boss = e.enemies[0];
   assert.equal(boss.bossKind, 'ember_tyrant');
+  assert.equal(e.pendingSpawns.length, 0);
   boss.spawnAnimTimer = 0;
   for (const share of [1, 0.6, 0.3]) {
     boss.hp = Math.round(boss.maxHp * share);
@@ -486,6 +488,7 @@ test('solo: beating the Ember Tyrant on wave 20 wins the run', () => {
   e.enemies = [];
   for (let t = 0; t < 2; t += 0.1) e.updateWaveSpawns(0.1);
   assert.equal(e.victoryModalOpen, true);
+  assert.equal(e.victoryOverTyrant, true);
   assert.ok(e.progression.unlockedFeats.includes('tyrant_slain'));
 });
 
@@ -667,4 +670,104 @@ test('local co-op: finishing keeps a saved solo run, and playing again can win a
   Object.assign(e.localCoopRoom, { pendingSpawns: [], enemies: [], lava: [], spikes: [] });
   for (let i = 0; i < 120; i++) e.update(1 / 60);
   assert.equal(e.victoryModalOpen, true);
+});
+
+/** How many times the fifth-stone panel opened. */
+let panels = 0;
+
+/** Fights the boss of a wave and closes the victory screen if one opens. Returns [boss, ending]. */
+function fightBoss(e: any, wave: number): [string, string] {
+  const sim = e.localCoopRoom ?? e;
+  sim.beginWave(wave);
+  assert.equal(sim.pendingSpawns[0], 'boss');
+  Object.assign(sim, { pendingSpawns: [], enemies: [], lava: [], spikes: [], doorsOpen: false });
+  sim.spawnEnemy('boss');
+  const boss = sim.enemies[0];
+  sim.damageEnemy(boss, 1e7, 0, 0);
+  sim.enemies = [];
+  if (sim === e) {
+    for (let t = 0; t < 2 && !e.doorsOpen && !e.victoryModalOpen; t += 0.1) e.updateWaveSpawns(0.1);
+  } else {
+    // Level-ups would pause the room
+    sim.pickups = [];
+    // Long enough for the boss's opening line, which pauses the room
+    for (let i = 0; i < 400 && !sim.doorsOpen && !e.victoryModalOpen; i++) e.update(1 / 60);
+    assert.ok(sim.doorsOpen || e.victoryModalOpen);
+  }
+  const ending = !e.victoryModalOpen ? 'none' : e.victoryOverTyrant ? 'tyrant' : 'warden';
+  e.continueEndlessAfterVictory();
+  panels += e.awakeningOpen ? 1 : 0;
+  e.dismissAwakening();
+  return [boss.bossKind, ending];
+}
+
+for (const mode of ['solo', 'local co-op']) {
+  test(`${mode}: five different wardens fall before the Tyrant wakes, once per run`, () => {
+    let e: any;
+    panels = 0;
+    const start = () => {
+      if (mode === 'solo') return newRun();
+      const c = newEngine();
+      c.startLocalCoop([
+        { slot: 0, enabled: true, name: 'A', deviceId: 'kb1', classId: 'knight' },
+        { slot: 1, enabled: true, name: 'B', deviceId: 'kb2', classId: 'mage' },
+      ]);
+      c.localCoopRoom.stats.xpToNext = 1e9;
+      return c;
+    };
+    e = start();
+    const fights = [5, 10, 15, 20, 25].map((w) => fightBoss(e, w));
+    assert.deepEqual(new Set(fights.map((f) => f[0])), new Set(BOSS_KINDS));
+    assert.deepEqual(fights.map((f) => f[1]), ['none', 'none', 'none', 'warden', 'none']);
+    assert.equal(panels, 1);
+    assert.deepEqual(fightBoss(e, 30), ['ember_tyrant', 'tyrant']);
+    const [again, ending] = fightBoss(e, 35);
+    assert.notEqual(again, 'ember_tyrant');
+    assert.equal(ending, 'none');
+    if (mode === 'solo') assert.equal(e.progression.victories, 1);
+
+    // The progress is kept: the next run meets him at wave 20
+    e = start();
+    assert.notEqual(fightBoss(e, 15)[0], 'ember_tyrant');
+    assert.deepEqual(fightBoss(e, 20), ['ember_tyrant', 'tyrant']);
+    assert.equal(panels, 1);
+  });
+}
+
+test('solo: a run resumed after the Tyrant fell does not meet it again', () => {
+  let e = newRun();
+  e.progression.defeatedBosses = [...BOSS_KINDS];
+  assert.equal(fightBoss(e, 20)[0], 'ember_tyrant');
+  e = quitAndResume(e);
+  assert.equal(e.tyrantSlain, true);
+  assert.notEqual(fightBoss(e, 25)[0], 'ember_tyrant');
+});
+
+test('a stone is won only the first time, and the fifth opens a panel that holds the game', () => {
+  const e = newRun();
+  e.progression.defeatedBosses = BOSS_KINDS.slice(0, 4);
+  e.recordBossDefeat(BOSS_KINDS[0], 160, 90);
+  assert.equal(e.wonStones.length, 0);
+  assert.equal(fightBoss(e, 5)[0], BOSS_KINDS[4]);
+  assert.equal(e.wonStones.length, 1);
+
+  e.progression.awakeningSeen = false;
+  e.maybeOpenAwakening();
+  assert.equal(e.awakeningOpen, true);
+  const before = e.waveClearDelay;
+  e.px = 100;
+  e.keysHeld.add('ArrowRight');
+  for (let i = 0; i < 30; i++) e.update(1 / 60);
+  assert.equal(e.px, 100);
+  assert.equal(e.waveClearDelay, before);
+  e.togglePause();
+  assert.equal(e.mode, 'playing');
+  e.dismissAwakening();
+  assert.equal(newEngine().progression.awakeningSeen, true);
+
+  // Players who turned story text off are not interrupted
+  e.progression.awakeningSeen = false;
+  e.storyText = false;
+  e.maybeOpenAwakening();
+  assert.equal(e.awakeningOpen, false);
 });

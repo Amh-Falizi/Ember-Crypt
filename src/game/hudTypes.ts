@@ -93,7 +93,10 @@ export interface HudSnapshot {
   nearbyPedestal?: NearbyPedestalInfo | null;
   endReason: 'defeat' | 'victory' | null;
   victoryModalOpen?: boolean;
-  victoryMilestoneWave?: number;
+  /** The win was over the Ember Tyrant, not one of the wardens. */
+  victoryOverTyrant?: boolean;
+  /** The fifth stone was just won: show its story panel over the paused game. */
+  awakeningOpen?: boolean;
   endlessActive?: boolean;
   dailyConfig?: DailyRunConfig;
   activeDailyDateKey?: string | null;

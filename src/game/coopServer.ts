@@ -382,6 +382,9 @@ export class CoopRoom {
   private waveClearDelay = 0;
   private victoryShown = false;
   private victoryPending = false;
+  private bossProgress?: { beaten: BossKind[]; tyrantSlain: boolean };
+  /** The Tyrant fell in this wave and its ending has not been shown yet. */
+  private tyrantJustSlain = false;
   private pendingSpawns: EnemyKind[] = [];
   private pendingSpawnModifiers: SpawnModifier[] = [];
   private spawnTimer = 0.85;
@@ -421,11 +424,19 @@ export class CoopRoom {
 
   constructor(
     roomCode: string,
-    options?: { upgradeMode?: 'shared' | 'individual'; modifier?: RunModifierId }
+    options?: {
+      upgradeMode?: 'shared' | 'individual';
+      modifier?: RunModifierId;
+      /** Bosses this device has beaten before; needed to meet the Ember Tyrant. */
+      beatenBosses?: readonly BossKind[];
+    }
   ) {
     this.roomCode = sanitizeRoomCode(roomCode) || 'CRYPT';
     this.upgradeMode = options?.upgradeMode ?? 'shared';
     this.modifier = sanitizeRunModifier(options?.modifier);
+    if (options?.beatenBosses) {
+      this.bossProgress = { beaten: [...options.beatenBosses], tyrantSlain: false };
+    }
     this.setChamberState('crypt', 'hall', 'south');
     this.beginWave(1);
   }
@@ -730,6 +741,8 @@ export class CoopRoom {
     this.phase = 'playing';
     this.victoryShown = false;
     this.victoryPending = false;
+    this.tyrantJustSlain = false;
+    if (this.bossProgress) this.bossProgress.tyrantSlain = false;
     this.wave = 1;
     this.enemies = [];
     this.projectiles = [];
@@ -930,7 +943,17 @@ export class CoopRoom {
       this.activeBossKind = undefined;
       this.activeBossName = undefined;
     } else if (!this.pendingForcedBossKind) {
-      this.pendingForcedBossKind = pickBossForWave(plan.wave, this.modifier);
+      this.pendingForcedBossKind = pickBossForWave(
+        plan.wave,
+        this.modifier,
+        Math.random,
+        this.bossProgress
+      );
+    }
+    if (this.pendingForcedBossKind === 'ember_tyrant') {
+      // The Tyrant fights alone at first and calls its own guards
+      plan.spawns.length = 1;
+      plan.spawnModifiers.length = 1;
     }
     this.hpScale = plan.hpScale * playerScale;
     this.speedScale = plan.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
@@ -1093,7 +1116,8 @@ export class CoopRoom {
       Math.random,
       undefined,
       allowMerchantDoor && !this.inMerchantRoom,
-      this.modifier
+      this.modifier,
+      this.bossProgress
     );
     this.doorsOpen = true;
     this.pendingDoorId = null;
@@ -1562,12 +1586,13 @@ export class CoopRoom {
         }
         if (
           this.upgradeMode === 'individual' &&
-          !this.victoryShown &&
-          this.wave >= getVictoryWaveForModifier(this.modifier)
+          (this.tyrantJustSlain ||
+            (!this.victoryShown && this.wave >= getVictoryWaveForModifier(this.modifier)))
         ) {
           this.victoryShown = true;
           this.victoryPending = true;
-          this.pendingEvents.push({ type: 'victory' });
+          this.pendingEvents.push({ type: 'victory', overTyrant: this.tyrantJustSlain });
+          this.tyrantJustSlain = false;
           return;
         }
         if (isChamberClearWave(this.wave, this.modifier)) {
@@ -2387,7 +2412,20 @@ export class CoopRoom {
         }
       }
 
-      this.pendingEvents.push({ type: 'kill', x: e.x, y: e.y, kind: e.kind });
+      this.pendingEvents.push({
+        type: 'kill',
+        x: e.x,
+        y: e.y,
+        kind: e.kind,
+        ...(e.bossKind ? { bossKind: e.bossKind } : {}),
+      });
+      if (e.bossKind && this.bossProgress) {
+        this.bossProgress.beaten.push(e.bossKind);
+        if (e.bossKind === 'ember_tyrant') {
+          this.bossProgress.tyrantSlain = true;
+          this.tyrantJustSlain = true;
+        }
+      }
 
       if (e.kind === 'gravebinder') {
         for (const risen of [...this.enemies]) {

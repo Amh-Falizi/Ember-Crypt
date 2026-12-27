@@ -32,7 +32,6 @@ import {
   getDailyRunConfig,
   getDailyScoresForDate,
   getUpgradeSynergies,
-  getVictoryWaveForModifier,
   insertDailyHighScore,
   isVictoryMilestoneWave,
   loadProgression,
@@ -52,6 +51,8 @@ import {
   BIOME_BANNERS,
   BOSS_INTRO_PAUSE_SECONDS,
   BOSS_STORY,
+  EMBER_STONES,
+  isTrueEndingUnlocked,
   BossIntroSnapshot,
   CLASS_STORY,
   DialogueVoice,
@@ -89,6 +90,7 @@ import {
   createCinderPools,
   isLavaProof,
   BiomeFoeKind,
+  BossProgress,
   DeepFoeKind,
   FoeFx,
   healFromSpores,
@@ -509,6 +511,8 @@ const FLOAT_TEXT_POOL_SIZE = 32;
 
 const DEFAULT_SPIKE_OFFSETS = [0, 1.05, 2.1, 3.15];
 
+const WON_STONE_SECONDS = 2.2;
+
 export class EmberCryptEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -623,6 +627,10 @@ export class EmberCryptEngine {
   private waveSpawnIndex = 0;
   private savedSoloRun: SavedSoloRun | null = null;
   private victoryShown = false;
+  private victoryOverTyrant = false;
+  private tyrantSlain = false;
+  /** The Tyrant fell in this wave and its ending has not been shown yet. */
+  private tyrantJustSlain = false;
   private victoryModalOpen = false;
   private endlessActive = false;
   private waveTookDamage = false;
@@ -675,6 +683,9 @@ export class EmberCryptEngine {
   /** Seconds since the last attack, for Patient Blade. */
   private restTimer = 0;
   private fallTimer = 0;
+  /** Stones dropped by wardens beaten for the first time. */
+  private wonStones: { x: number; y: number; color: string; timer: number }[] = [];
+  private awakeningOpen = false;
   private wispBeams: { x: number; y: number; to: Vec2; timer: number }[] = [];
   private emberStreaks: { x: number; y: number; timer: number }[] = [];
   private combo = 0;
@@ -991,6 +1002,7 @@ export class EmberCryptEngine {
     const room = new CoopRoom('LOCAL', {
       upgradeMode: 'individual',
       modifier: this.selectedModifier,
+      beatenBosses: this.progression.defeatedBosses,
     });
     active.forEach((slotCfg, idx) => {
       const pid = `local_${idx}`;
@@ -1136,7 +1148,9 @@ export class EmberCryptEngine {
           this.spawnBurst(ev.x, ev.y, ev.kind === 'boss' ? 28 : 14, c, 70);
           this.audio.sfxEnemyPop();
           if (ev.kind === 'boss') {
-            const bKind = this.activeBossKind ?? 'crypt_knight';
+            const bKind = ev.bossKind ?? this.activeBossKind ?? 'crypt_knight';
+            // Wardens beaten together also count towards the Tyrant's door
+            if (this.isLocalCoop) this.recordBossDefeat(bKind, ev.x, ev.y);
             const bDef = getBossDef(bKind);
             this.showStoryBanner(
               'boss_defeat',
@@ -1357,6 +1371,7 @@ export class EmberCryptEngine {
         case 'doors_open':
           this.audio.sfxDoorOpen();
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.18);
+          if (this.isLocalCoop) this.maybeOpenAwakening();
           break;
         case 'chamber_enter':
           this.resetCoopTransientState();
@@ -1557,6 +1572,7 @@ export class EmberCryptEngine {
           break;
         case 'victory':
           this.victoryModalOpen = true;
+          this.victoryOverTyrant = ev.overTyrant;
           this.keysHeld.clear();
           this.localInput.clear();
           this.audio.sfxWaveStart();
@@ -1627,7 +1643,7 @@ export class EmberCryptEngine {
       return;
     }
 
-    if (this.victoryModalOpen) {
+    if (this.victoryModalOpen || this.awakeningOpen) {
       return;
     }
 
@@ -2275,6 +2291,7 @@ export class EmberCryptEngine {
     this.savedRunId = null;
     this.lastRunSnapshot = null;
     this.victoryShown = false;
+    this.tyrantSlain = false;
     this.victoryModalOpen = false;
     this.endlessActive = false;
     this.waveTookDamage = false;
@@ -2366,6 +2383,7 @@ export class EmberCryptEngine {
     this.activeCurses = [...saved.curses];
     this.relics = [...(saved.relics ?? [])];
     this.victoryShown = saved.victoryShown;
+    this.tyrantSlain = saved.tyrantSlain ?? false;
     this.victoryModalOpen = false;
     this.endlessActive = saved.endlessActive;
     this.endReason = null;
@@ -2531,6 +2549,7 @@ export class EmberCryptEngine {
     } else {
       this.openSoloDoors();
       this.saveCurrentSoloCheckpoint();
+      this.maybeOpenAwakening();
     }
     this.syncMusicState();
     this.emitHud();
@@ -2548,6 +2567,7 @@ export class EmberCryptEngine {
     this.captureGameOverRun();
     this.syncMusicState();
     this.syncBodyState();
+    this.maybeOpenAwakening();
     this.emitHud();
   }
 
@@ -2636,6 +2656,7 @@ export class EmberCryptEngine {
       roomShape: this.roomShape,
       entrySide: this.entrySide,
       victoryShown: this.victoryShown,
+      tyrantSlain: this.tyrantSlain,
       endlessActive: this.endlessActive,
       inMerchantRoom: this.inMerchantRoom,
       ...(this.mode === 'upgrade' && this.upgradeChoices.length > 0
@@ -2709,7 +2730,7 @@ export class EmberCryptEngine {
   }
 
   public togglePause(): void {
-    if (this.defeatActive || this.victoryModalOpen) return;
+    if (this.defeatActive || this.victoryModalOpen || this.awakeningOpen) return;
     if (this.mode === 'playing') {
       this.mode = 'paused';
       this.saveCurrentSoloCheckpoint();
@@ -3342,7 +3363,48 @@ export class EmberCryptEngine {
     }
   }
 
+  /** Saves a beaten boss. The first win over a warden also earns its Ember stone. */
+  private recordBossDefeat(kind: BossKind, x: number, y: number): void {
+    const stone = EMBER_STONES.find((s) => s.warden === kind);
+    if (stone && !this.progression.defeatedBosses.includes(kind)) {
+      this.wonStones.push({ x, y, color: stone.color, timer: WON_STONE_SECONDS });
+      this.spawnFloatText(stone.name, x, y + 40, stone.color);
+      this.spawnBurst(x, y - 8, 22, stone.color, 80, 2);
+    }
+    const unlocked = recordProgressionBossDefeated(this.progression, kind);
+    for (const id of unlocked) this.showFeatToast(id);
+    saveProgression(this.progression);
+  }
+
+  /** Once per save: the story panel for the fifth stone, as soon as the room is quiet. */
+  private maybeOpenAwakening(): void {
+    if (this.progression.awakeningSeen || !this.storyText) return;
+    if (!isTrueEndingUnlocked(this.progression.defeatedBosses)) return;
+    this.awakeningOpen = true;
+    this.keysHeld.clear();
+    this.localInput.clear();
+    this.clearVirtualInputs();
+    this.emitHud();
+  }
+
+  public dismissAwakening(): void {
+    if (!this.awakeningOpen) return;
+    this.awakeningOpen = false;
+    this.progression.awakeningSeen = true;
+    saveProgression(this.progression);
+    this.localInput.clear();
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
+  /** Daily runs leave this out so that everyone meets the same bosses. */
+  private getBossProgress(): BossProgress | undefined {
+    if (this.activeDailyDateKey) return undefined;
+    return { beaten: this.progression.defeatedBosses, tyrantSlain: this.tyrantSlain };
+  }
+
   private beginWave(waveNum: number): void {
+    this.tyrantJustSlain = false;
     const plan = buildWavePlan(waveNum, this.stats.level, this.selectedModifier, this.biome);
     this.wave = plan.wave;
     this.isBossWave = plan.isBossWave;
@@ -3353,8 +3415,14 @@ export class EmberCryptEngine {
       this.pendingForcedBossKind = pickBossForWave(
         plan.wave,
         this.selectedModifier,
-        this.seededRng(`boss:${plan.wave}`)
+        this.seededRng(`boss:${plan.wave}`),
+        this.getBossProgress()
       );
+    }
+    if (this.pendingForcedBossKind === 'ember_tyrant') {
+      // The Tyrant fights alone at first and calls its own guards
+      plan.spawns.length = 1;
+      plan.spawnModifiers.length = 1;
     }
     this.syncMusicState();
     this.waveSpawnIndex = 0;
@@ -3631,7 +3699,14 @@ export class EmberCryptEngine {
     this.padMoveX = 0;
     this.padMoveY = 0;
     this.padAimLock = false;
-    if (this.isLocalCoop && !this.victoryModalOpen && this.mode !== 'gameover') return;
+    if (
+      this.isLocalCoop &&
+      !this.victoryModalOpen &&
+      !this.awakeningOpen &&
+      this.mode !== 'gameover'
+    ) {
+      return;
+    }
     // The remapping screen reads the pads itself
     if (this.controlsModalOpen) {
       this.localInput.endFrame();
@@ -3642,6 +3717,7 @@ export class EmberCryptEngine {
       const inMenu =
         this.mode !== 'playing' ||
         this.victoryModalOpen ||
+        this.awakeningOpen ||
         this.defeatActive ||
         this.bossIntro !== null;
       const startPressed = this.localInput.didAnyPadPressPause([deviceId]);
@@ -3730,6 +3806,8 @@ export class EmberCryptEngine {
       }
       return;
     }
+
+    if (this.awakeningOpen) return;
 
     if (this.mode === 'paused' || this.mode === 'upgrade') {
       if (this.isLocalCoop && this.localCoopRoom) {
@@ -3985,7 +4063,8 @@ export class EmberCryptEngine {
       this.seededRng(`doors:${this.wave}:${this.inMerchantRoom ? 'shop' : 'room'}`),
       undefined,
       allowMerchantDoor && !this.inMerchantRoom,
-      this.selectedModifier
+      this.selectedModifier,
+      this.getBossProgress()
     );
     this.doorsOpen = true;
     this.shiftBlocks = this.shiftBlocks.map((b) =>
@@ -4357,10 +4436,16 @@ export class EmberCryptEngine {
           this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + mend);
           this.playSkillFx({ fx: 'mend', x: this.px, y: this.py });
         }
-        if (!this.victoryShown && isVictoryMilestoneWave(this.wave, this.selectedModifier)) {
+        if (
+          this.tyrantJustSlain ||
+          (!this.victoryShown && isVictoryMilestoneWave(this.wave, this.selectedModifier))
+        ) {
+          // A run counts as one victory, even when the Tyrant falls after the first screen
+          if (!this.victoryShown) this.progression.victories += 1;
           this.victoryShown = true;
           this.victoryModalOpen = true;
-          this.progression.victories += 1;
+          this.victoryOverTyrant = this.tyrantJustSlain;
+          this.tyrantJustSlain = false;
           this.announceFeat('crypt_victor');
           if (this.activeDailyDateKey) {
             this.announceFeat('daily_runner');
@@ -4376,6 +4461,7 @@ export class EmberCryptEngine {
         if (isChamberClearWave(this.wave, this.selectedModifier)) {
           this.openSoloDoors();
           this.saveCurrentSoloCheckpoint();
+          this.maybeOpenAwakening();
         } else {
           this.beginWave(this.wave + 1);
         }
@@ -5240,9 +5326,11 @@ export class EmberCryptEngine {
         2.8,
         { kind: 'boss', fallbackX: e.x, fallbackY: e.y, headOffsetY: 18 }
       );
-      const unlocked = recordProgressionBossDefeated(this.progression, e.bossKind);
-      for (const id of unlocked) this.showFeatToast(id);
-      saveProgression(this.progression);
+      if (e.bossKind === 'ember_tyrant') {
+        this.tyrantSlain = true;
+        this.tyrantJustSlain = true;
+      }
+      this.recordBossDefeat(bKind, e.x, e.y);
     }
     const modScoreMult = RUN_MODIFIER_DEFS[this.selectedModifier].scoreMult;
     this.stats.score += Math.round(applyComboScoreBonus(e.score, this.combo) * modScoreMult);
@@ -6882,6 +6970,8 @@ export class EmberCryptEngine {
       this.slashes[i].timer -= dt;
       if (this.slashes[i].timer <= 0) this.slashes.splice(i, 1);
     }
+    for (const s of this.wonStones) s.timer -= dt;
+    this.wonStones = this.wonStones.filter((s) => s.timer > 0);
     for (const b of this.wispBeams) b.timer -= dt;
     this.wispBeams = this.wispBeams.filter((b) => b.timer > 0);
     for (const s of this.emberStreaks) s.timer -= dt;
@@ -7657,6 +7747,23 @@ export class EmberCryptEngine {
 
   private drawBurstRings(ctx: CanvasRenderingContext2D): void {
     drawBurstRingsImpl(ctx, this.burstRings);
+    for (const s of this.wonStones) {
+      const t = 1 - s.timer / WON_STONE_SECONDS;
+      const x = Math.round(s.x);
+      // Drops below the boss, clear of its last words, then bobs
+      const y = Math.round(s.y + Math.min(1, t * 4) * 20 + Math.sin(t * 14) * 1.5);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, s.timer / 0.4);
+      ctx.fillStyle = s.color;
+      for (let i = -5; i <= 5; i++) {
+        const half = 4 - Math.floor((Math.abs(i) * 4) / 5);
+        ctx.fillRect(x - half, y + i, half * 2 + 1, 1);
+      }
+      ctx.fillStyle = PALETTE_HEX.bone;
+      ctx.fillRect(x - 1, y - 3, 1, 4);
+      ctx.fillRect(x - 2, y - 1, 1, 3);
+      ctx.restore();
+    }
     for (const b of this.wispBeams) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, b.timer / 0.14);
@@ -9336,6 +9443,8 @@ export class EmberCryptEngine {
         this.touchControlsMode,
         this.defeatActive ? 1 : 0,
         this.victoryModalOpen ? 1 : 0,
+        this.awakeningOpen ? 1 : 0,
+        this.recentFeat ?? '',
         this.upgradeChoices.length,
         this.selectedUpgradeIndex,
         this.isCoopHost() ? 1 : 0,
@@ -9429,7 +9538,8 @@ export class EmberCryptEngine {
         comboGuardCharges: self?.comboGuardCharges ?? 0,
         endReason: this.endReason,
         victoryModalOpen: this.victoryModalOpen,
-        victoryMilestoneWave: getVictoryWaveForModifier(coopMod),
+        victoryOverTyrant: this.victoryOverTyrant,
+        awakeningOpen: this.awakeningOpen,
         endlessActive: this.endlessActive,
         dailyConfig: this.dailyConfig,
         activeDailyDateKey: null,
@@ -9551,7 +9661,8 @@ export class EmberCryptEngine {
       nearbyPedestal: this.getNearbyPedestalInfo(),
       endReason: this.endReason,
       victoryModalOpen: this.victoryModalOpen,
-      victoryMilestoneWave: getVictoryWaveForModifier(this.selectedModifier),
+      victoryOverTyrant: this.victoryOverTyrant,
+        awakeningOpen: this.awakeningOpen,
       endlessActive: this.endlessActive,
       dailyConfig: this.dailyConfig,
       activeDailyDateKey: this.activeDailyDateKey,

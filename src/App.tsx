@@ -17,6 +17,7 @@ import {
 } from './components/PixelIcons';
 import { CodexModal } from './components/CodexModal';
 import { VictoryModal } from './components/VictoryModal';
+import { AWAKENING_PANEL, INTRO_PANELS } from './game/story';
 import { OptionsModal, OptionsTab } from './components/OptionsModal';
 import { IntroModal, StoryOverlay } from './components/StoryOverlay';
 import { OfflineIndicator } from './components/PWAStatus';
@@ -1065,6 +1066,11 @@ export default function App() {
       {introMode !== 'none' && (
         <IntroModal
           replayOnly={introMode === 'replay'}
+          panels={
+            introMode === 'replay' && progression.awakeningSeen
+              ? [...INTRO_PANELS, AWAKENING_PANEL]
+              : INTRO_PANELS
+          }
           onBlip={(voice) => engineRef.current?.playTypeBlip(voice)}
           onComplete={() => {
             engineRef.current?.playMenuClick();
@@ -1082,6 +1088,16 @@ export default function App() {
               launchPendingRun(introMode);
             }
           }}
+        />
+      )}
+
+      {/* The fifth stone: shown once, over the paused run */}
+      {hud.awakeningOpen && introMode === 'none' && (
+        <IntroModal
+          panels={[AWAKENING_PANEL]}
+          onBlip={(voice) => engineRef.current?.playTypeBlip(voice)}
+          onComplete={() => engineRef.current?.dismissAwakening()}
+          onSkip={() => engineRef.current?.dismissAwakening()}
         />
       )}
 
