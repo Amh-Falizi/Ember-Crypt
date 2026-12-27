@@ -6,7 +6,7 @@ import {
   CLASS_STORY,
   isTrueEndingUnlocked,
   MERCHANT_TRUE_ENDING_NOD,
-  STANDARD_VICTORY_LINE,
+  TYRANT_VICTORY_LINE,
   TRUE_ENDING_LINES,
 } from '../game/story';
 import { PixelCoin, PixelSkull } from './PixelIcons';
@@ -56,7 +56,9 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       <div className="pixel-panel-gold w-full max-w-md p-5 sm:p-6 flex flex-col items-center gap-4 text-center">
         <div className="flex flex-col items-center gap-2">
           <span className="text-[7px] sm:text-[8px] text-[#38b6d6] tracking-widest">
-            {trueEnding ? `ALL 5 WARDENS SLAIN · WAVE ${milestoneWave}` : `WAVE ${milestoneWave} CLEARED`}
+            {trueEnding
+              ? 'EMBER TYRANT AND ALL 5 WARDENS SLAIN'
+              : `EMBER TYRANT SLAIN · WAVE ${milestoneWave}`}
           </span>
           <h2 className="text-lg sm:text-2xl text-[#f7cf4f] pixel-text-shadow">
             {trueEnding ? 'TRUE ENDING' : 'VICTORY!'}
@@ -73,7 +75,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           ) : (
             <div className="flex flex-col gap-1.5">
               <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
-                {STANDARD_VICTORY_LINE}
+                {TYRANT_VICTORY_LINE}
               </p>
               <p
                 className="text-[6px] sm:text-[7px] italic leading-relaxed"

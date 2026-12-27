@@ -443,3 +443,29 @@ test('solo: area enemies hurt a hero who ignores their warning, not one who step
     }
   }
 });
+
+test('solo: beating the Ember Tyrant on wave 20 wins the run', () => {
+  const e = newRun();
+  e.setChamberState('magma', 'ember_throne', 'south');
+  e.beginWave(20);
+  assert.equal(e.pendingForcedBossKind, 'ember_tyrant');
+  Object.assign(e, { pendingSpawns: [], enemies: [] });
+  e.spawnEnemy('boss');
+  const boss = e.enemies[0];
+  assert.equal(boss.bossKind, 'ember_tyrant');
+  boss.spawnAnimTimer = 0;
+  for (const share of [1, 0.6, 0.3]) {
+    boss.hp = Math.round(boss.maxHp * share);
+    for (let t = 0; t < 12; t += 1 / 60) {
+      e.stats.hp = e.stats.maxHp;
+      e.updateEnemies(1 / 60);
+      e.updateLava(1 / 60);
+    }
+  }
+  assert.equal(boss.tyrantPhase, 3);
+  for (const foe of [...e.enemies]) e.damageEnemy(foe, 1e6, 0, 0);
+  e.enemies = [];
+  for (let t = 0; t < 2; t += 0.1) e.updateWaveSpawns(0.1);
+  assert.equal(e.victoryModalOpen, true);
+  assert.ok(e.progression.unlockedFeats.includes('tyrant_slain'));
+});

@@ -75,6 +75,8 @@ import {
   oppositeDoorSide,
   PEDESTAL_BUY_SECONDS,
   PEDESTAL_TRIGGER_RADIUS,
+  pickBossForWave,
+  Vec2,
   pickRandomBossKind,
   pickShapeEnemySpawnPoint,
   PillarDef,
@@ -132,6 +134,7 @@ import {
   VOLATILE_FUSE_SECONDS,
   VOLATILE_TRIGGER_RADIUS,
 } from './rules';
+import { stepEmberTyrant } from './tyrant';
 
 interface ServerPlayer {
   id: string;
@@ -179,7 +182,8 @@ interface ServerEnemy {
   id: number;
   kind: EnemyKind;
   bossKind?: BossKind;
-  bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon';
+  bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon' | 'blink' | 'spore';
+  tyrantPhase?: number;
   x: number;
   y: number;
   radius: number;
@@ -859,6 +863,8 @@ export class CoopRoom {
     if (!plan.isBossWave) {
       this.activeBossKind = undefined;
       this.activeBossName = undefined;
+    } else if (!this.pendingForcedBossKind) {
+      this.pendingForcedBossKind = pickBossForWave(plan.wave, this.modifier);
     }
     this.hpScale = plan.hpScale * playerScale;
     this.speedScale = plan.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
@@ -2476,6 +2482,75 @@ export class CoopRoom {
     }
   }
 
+  private updateEmberTyrant(e: ServerEnemy, target: Vec2, dt: number): Vec2 {
+    // Too heavy to shove around
+    e.knockX = 0;
+    e.knockY = 0;
+    const step = stepEmberTyrant(e, target, dt);
+    for (const act of step.actions) {
+      if (act.type === 'slam') {
+        this.shockwaves.push({
+          x: e.x,
+          y: e.y + 4,
+          radius: 8,
+          maxRadius: act.maxRadius,
+          life: 0.5,
+          duration: 0.5,
+          hitIds: new Set(),
+        });
+        this.pendingEvents.push({ type: 'slam', x: e.x, y: e.y + 4, maxRadius: act.maxRadius });
+      } else if (act.type === 'shots') {
+        for (const angle of act.angles) {
+          this.projectiles.push({
+            id: this.nextId++,
+            x: e.x + Math.cos(angle) * 12,
+            y: e.y + Math.sin(angle) * 12,
+            vx: Math.cos(angle) * act.speed,
+            vy: Math.sin(angle) * act.speed,
+            life: 3,
+            damage: 1,
+            angle,
+            owner: 'enemy',
+            style: 'fireball',
+            pierce: 0,
+            knockSpeed: 0,
+            hitEnemyIds: new Set(),
+          });
+        }
+        this.pendingEvents.push({ type: 'shoot', style: 'fireball' });
+      } else if (act.type === 'lava') {
+        for (const spot of this.getLivingPlayers()) {
+          const pools = createCinderPools(
+            { x: e.x, y: e.y - 8, isElite: true },
+            spot,
+            this.roomShape,
+            this.getSolidObstacles(),
+            this.lava,
+            () => this.nextId++
+          );
+          this.lava.push(...pools);
+        }
+        this.pendingEvents.push({ type: 'shoot', style: 'fireball' });
+      } else if (act.type === 'hit') {
+        for (const p of this.getLivingPlayers()) {
+          if (Math.hypot(p.x - act.x, p.y - act.y) < act.radius) {
+            this.damagePlayer(p, act.damage, e.x, e.y);
+          }
+        }
+        this.pendingEvents.push({ type: 'foe_fx', fx: act.fx, x: act.x, y: act.y, radius: act.radius });
+      } else if (act.type === 'fx') {
+        this.pendingEvents.push({ type: 'foe_fx', fx: act.fx, x: e.x, y: e.y });
+      } else {
+        act.kinds.forEach((kind, i) => {
+          const x = e.x + (i === 0 ? -30 : 30);
+          this.spawnEnemy(kind, x, e.y);
+          this.pendingEvents.push({ type: 'summon', x, y: e.y });
+        });
+      }
+    }
+    return { x: step.moveX, y: step.moveY };
+  }
+
   private updateEnemies(dt: number): void {
     const obstacles = this.getSolidObstacles();
     const flyingObstacles = this.getFlyingObstacles();
@@ -2723,7 +2798,11 @@ export class CoopRoom {
         }
       } else if (e.kind === 'boss') {
         const bk: BossKind = e.bossKind ?? 'crypt_knight';
-        if (bk === 'magma_golem') {
+        if (bk === 'ember_tyrant') {
+          const move = this.updateEmberTyrant(e, target, dt);
+          moveX = move.x;
+          moveY = move.y;
+        } else if (bk === 'magma_golem') {
           if (e.state === 'idle') {
             moveX = toP.x * e.speed;
             moveY = toP.y * e.speed;
@@ -3610,6 +3689,7 @@ export class CoopRoom {
         ...(e.kind === 'shieldbearer' && e.shieldAngle !== undefined
           ? { shieldAngle: Math.round(e.shieldAngle * 100) / 100 }
           : {}),
+        ...(e.bossKind === 'ember_tyrant' && e.bossAction ? { bossAction: e.bossAction } : {}),
         ...(e.kind === 'volatile' && (e.fuseTimer ?? 0) > 0
           ? { fuseTimer: Math.round((e.fuseTimer ?? 0) * 100) / 100 }
           : {}),

@@ -94,6 +94,8 @@ export interface NetEnemyState {
   chilled?: boolean;
   shieldAngle?: number;
   fuseTimer?: number;
+  /** Which attack the Ember Tyrant is winding up, for its ground marks. */
+  bossAction?: string;
 }
 
 export interface NetPropState {

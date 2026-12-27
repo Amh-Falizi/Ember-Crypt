@@ -11,6 +11,7 @@ import {
   drawChamberWipe as drawChamberWipeImpl,
   drawFinisherPrimedGlint as drawFinisherPrimedGlintImpl,
   drawCinderGlobs,
+  drawEmberDarkness,
   drawFoeWarnings,
   drawLavaPools as drawLavaPoolsImpl,
   drawMerchantKeeper as drawMerchantKeeperImpl,
@@ -47,6 +48,7 @@ import {
   unlockFeat,
 } from './progression';
 import {
+  countWardensSlain,
   BIOME_BANNERS,
   BOSS_INTRO_PAUSE_SECONDS,
   BOSS_STORY,
@@ -159,6 +161,7 @@ import {
   oppositeDoorSide,
   PEDESTAL_BUY_SECONDS,
   PEDESTAL_TRIGGER_RADIUS,
+  pickBossForWave,
   pickRandomBossKind,
   pickShapeEnemySpawnPoint,
   PillarDef,
@@ -233,6 +236,7 @@ import {
   VOLATILE_FUSE_SECONDS,
   VOLATILE_TRIGGER_RADIUS,
 } from './rules';
+import { getTyrantPhase, stepEmberTyrant } from './tyrant';
 import {
   NetEvent,
   NetRoomSnapshot,
@@ -269,7 +273,8 @@ interface EnemyEntity {
   id: number;
   kind: EnemyKind;
   bossKind?: BossKind;
-  bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon';
+  bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon' | 'blink' | 'spore';
+  tyrantPhase?: number;
   x: number;
   y: number;
   vx: number;
@@ -473,6 +478,8 @@ export class EmberCryptEngine {
   private doorsOpen = false;
   private entrySide: DoorSide = 'south';
   private pendingForcedBossKind?: BossKind;
+  /** 0 to 1: how far the Ember Tyrant's darkness has closed in. */
+  private tyrantDark = 0;
   private inMerchantRoom = false;
   private activeCurses: CurseId[] = [];
   private pedestals: MerchantPedestal[] = [];
@@ -1995,7 +2002,7 @@ export class EmberCryptEngine {
     const text = pickMerchantGreeting({
       nextWaveIsBoss,
       playerCount,
-      defeatedBossCount: new Set(this.progression.defeatedBosses).size,
+      defeatedBossCount: countWardensSlain(this.progression.defeatedBosses),
       victories: this.progression.victories,
       totalKills: this.progression.totalKills,
       hasMetMerchant,
@@ -3074,6 +3081,7 @@ export class EmberCryptEngine {
     if (kind === 'bone_lich') return 'boss_bone_lich';
     if (kind === 'frost_warden') return 'boss_frost_warden';
     if (kind === 'briar_sovereign') return 'boss_briar_sovereign';
+    if (kind === 'ember_tyrant') return 'boss_ember_tyrant';
     return 'boss_crypt_knight';
   }
 
@@ -3245,7 +3253,11 @@ export class EmberCryptEngine {
       this.activeBossKind = undefined;
       this.activeBossName = 'CRYPT KNIGHT';
     } else if (!this.pendingForcedBossKind) {
-      this.pendingForcedBossKind = pickRandomBossKind(this.seededRng(`boss:${plan.wave}`));
+      this.pendingForcedBossKind = pickBossForWave(
+        plan.wave,
+        this.selectedModifier,
+        this.seededRng(`boss:${plan.wave}`)
+      );
     }
     this.syncMusicState();
     this.waveSpawnIndex = 0;
@@ -5336,6 +5348,73 @@ export class EmberCryptEngine {
     }
   }
 
+  private updateEmberTyrant(e: EnemyEntity, target: Vec2, dt: number): Vec2 {
+    // Too heavy to shove around
+    e.knockX = 0;
+    e.knockY = 0;
+    const step = stepEmberTyrant(e, target, dt);
+    for (const act of step.actions) {
+      if (act.type === 'slam') {
+        this.shockwaves.push({
+          x: e.x,
+          y: e.y + 4,
+          radius: 8,
+          maxRadius: act.maxRadius,
+          life: 0.5,
+          duration: 0.5,
+          hitPlayer: false,
+        });
+        this.audio.sfxBossSlam();
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.65);
+      } else if (act.type === 'shots') {
+        for (const angle of act.angles) {
+          this.projectiles.push({
+            x: e.x + Math.cos(angle) * 12,
+            y: e.y + Math.sin(angle) * 12,
+            vx: Math.cos(angle) * act.speed,
+            vy: Math.sin(angle) * act.speed,
+            life: 3,
+            damage: 1,
+            angle,
+            owner: 'enemy',
+            style: 'fireball',
+            pierce: 0,
+            knockSpeed: 0,
+            hitEnemyIds: new Set(),
+          });
+        }
+        this.audio.sfxFireball();
+      } else if (act.type === 'lava') {
+        for (const spot of [target]) {
+          const pools = createCinderPools(
+            { x: e.x, y: e.y - 8, isElite: true },
+            spot,
+            this.roomShape,
+            this.getSolidObstacles(),
+            this.lava,
+            () => this.nextId++
+          );
+          this.lava.push(...pools);
+        }
+        this.audio.sfxFireball();
+      } else if (act.type === 'hit') {
+        if (Math.hypot(this.px - act.x, this.py - act.y) < act.radius) {
+          this.damagePlayer(act.damage, e.x, e.y);
+        }
+        this.playFoeFx({ fx: act.fx, x: act.x, y: act.y, radius: act.radius });
+      } else if (act.type === 'fx') {
+        this.playFoeFx({ fx: act.fx, x: e.x, y: e.y });
+      } else {
+        act.kinds.forEach((kind, i) => {
+          const x = e.x + (i === 0 ? -30 : 30);
+          this.spawnEnemy(kind, x, e.y);
+        });
+        this.audio.sfxSummon();
+      }
+    }
+    return { x: step.moveX, y: step.moveY };
+  }
+
   private updateEnemies(dt: number): void {
     const obstacles = this.getSolidObstacles();
     const flyingObstacles = this.getFlyingObstacles();
@@ -5598,7 +5677,11 @@ export class EmberCryptEngine {
         }
       } else if (e.kind === 'boss') {
         const bk: BossKind = e.bossKind ?? 'crypt_knight';
-        if (bk === 'magma_golem') {
+        if (bk === 'ember_tyrant') {
+          const move = this.updateEmberTyrant(e, { x: this.px, y: this.py }, dt);
+          moveX = move.x;
+          moveY = move.y;
+        } else if (bk === 'magma_golem') {
           if (e.state === 'idle') {
             moveX = toP.x * e.speed;
             moveY = toP.y * e.speed;
@@ -6714,7 +6797,7 @@ export class EmberCryptEngine {
         ctx.lineTo(Math.round(e.aimX), Math.round(e.aimY));
         ctx.stroke();
         ctx.setLineDash([]);
-      } else if (e.kind === 'boss' && e.state === 'telegraph') {
+      } else if (e.kind === 'boss' && e.bossKind !== 'ember_tyrant' && e.state === 'telegraph') {
         const bk: BossKind = e.bossKind ?? 'crypt_knight';
         if (bk === 'magma_golem') {
           ctx.strokeStyle =
@@ -6906,6 +6989,7 @@ export class EmberCryptEngine {
 
     // 14. Ambient biome-themed drifting particles (dust, embers, spores, snow)
     this.drawAmbientBiomeParticles(ctx, this.biome);
+    this.drawTyrantDarkness(ctx, this.enemies, [{ x: this.px, y: this.py }], this.projectiles, this.lava);
 
     // 14b. Subtle directional chevrons for last 1-2 surviving enemies and open exit doors
     if (this.mode === 'playing' && this.directionalPointers) {
@@ -7076,6 +7160,28 @@ export class EmberCryptEngine {
     playerPositions: readonly { x: number; y: number }[]
   ): void {
     drawPedestalsImpl(ctx, pedestals, teamCoins, playerPositions, this.elapsedTime);
+  }
+
+  /** The last phase of the Ember Tyrant: only heroes, the boss and fire give off light. */
+  private drawTyrantDarkness(
+    ctx: CanvasRenderingContext2D,
+    enemies: readonly (Pick<EnemyEntity, 'kind' | 'bossKind' | 'x' | 'y' | 'hp' | 'maxHp' | 'state' | 'stateTimer' | 'aimX' | 'aimY'>)[],
+    heroes: readonly Vec2[],
+    shots: readonly Vec2[],
+    lava: readonly LavaPoolDef[]
+  ): void {
+    const tyrant = enemies.find((e) => e.bossKind === 'ember_tyrant' && e.hp > 0);
+    const dark = tyrant && getTyrantPhase(tyrant.hp, tyrant.maxHp) === 3;
+    this.tyrantDark = Math.max(0, Math.min(1, this.tyrantDark + (dark ? 0.02 : -0.04)));
+    if (this.tyrantDark <= 0) return;
+    drawEmberDarkness(ctx, this.tyrantDark * 0.8, [
+      ...heroes.map((h) => ({ ...h, radius: 54 })),
+      ...enemies.map((e) => ({ x: e.x, y: e.y, radius: e.kind === 'boss' ? 52 : 20 })),
+      ...shots.map((s) => ({ x: s.x, y: s.y, radius: 14 })),
+      ...lava.map((lv) => ({ x: lv.x + 8, y: lv.y + 8, radius: 22 })),
+    ]);
+    // Warnings stay readable in the dark
+    if (tyrant) drawFoeWarnings(ctx, [tyrant], this.elapsedTime);
   }
 
   private drawAmbientBiomeParticles(ctx: CanvasRenderingContext2D, biomeId: BiomeId): void {
@@ -7290,11 +7396,13 @@ export class EmberCryptEngine {
               ? this.sprites.frostWarden[0]
               : bk === 'briar_sovereign'
                 ? this.sprites.briarSovereign[0]
-                : this.sprites.boss[0];
+                : bk === 'ember_tyrant'
+                  ? this.sprites.emberTyrant[0]
+                  : this.sprites.boss[0];
       ctx.save();
       ctx.globalAlpha = Math.min(1, 0.35 + sp * 0.65);
-      const dw = Math.round(24 * scale);
-      const dh = Math.round(24 * scale);
+      const dw = Math.round(v.width * scale);
+      const dh = Math.round(v.height * scale);
       ctx.drawImage(this.hitFlashes && sp < 0.35 ? v.flash : v.canvas, Math.round(x - dw / 2), Math.round(y + 10 - dh + dropY), dw, dh);
       ctx.restore();
       return;
@@ -7311,13 +7419,25 @@ export class EmberCryptEngine {
               ? this.sprites.frostWardenDefeat
               : bk === 'briar_sovereign'
                 ? this.sprites.briarSovereignDefeat
-                : this.sprites.bossDefeat;
-      ctx.drawImage(this.hitFlashes && flash ? v.flash : v.canvas, Math.round(x - 12 + shakeX), Math.round(y - 14));
+                : bk === 'ember_tyrant'
+                  ? this.sprites.emberTyrantDefeat
+                  : this.sprites.bossDefeat;
+      ctx.drawImage(
+        this.hitFlashes && flash ? v.flash : v.canvas,
+        Math.round(x - v.width / 2 + shakeX),
+        Math.round(y + 10 - v.height)
+      );
       return;
     }
 
     const v =
-      bk === 'magma_golem'
+      bk === 'ember_tyrant'
+        ? state === 'telegraph'
+          ? this.sprites.emberTyrantWindup
+          : state === 'attack'
+            ? this.sprites.emberTyrantCast
+            : this.sprites.emberTyrant[frame]
+        : bk === 'magma_golem'
         ? state === 'telegraph'
           ? this.sprites.magmaGolemWindup
           : state === 'attack'
@@ -7348,7 +7468,11 @@ export class EmberCryptEngine {
                   : this.sprites.boss[frame];
 
     const recoverDrop = state === 'recover' ? 1 : 0;
-    ctx.drawImage(this.hitFlashes && flash ? v.flash : v.canvas, Math.round(x - 12), Math.round(y - 14 + recoverDrop));
+    ctx.drawImage(
+      this.hitFlashes && flash ? v.flash : v.canvas,
+      Math.round(x - v.width / 2),
+      Math.round(y + 10 - v.height + recoverDrop)
+    );
   }
 
   private detonateSoloVolatile(e: EnemyEntity): void {
@@ -7736,7 +7860,13 @@ export class EmberCryptEngine {
   }
 
   private playFoeFx(ev: { fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[] }): void {
-    if (ev.fx === 'strike') {
+    if (ev.fx === 'phase') {
+      this.spawnBurst(ev.x, ev.y, 34, PALETTE_HEX.ember, 120, 2);
+      this.spawnBurst(ev.x, ev.y, 20, PALETTE_HEX.gold, 90, 2);
+      this.shakeTrauma = 1;
+      this.audio.sfxLavaErupt();
+      this.audio.sfxBossSlam();
+    } else if (ev.fx === 'strike') {
       this.spawnBurst(ev.x, ev.y, 14, PALETTE_HEX.violet, 62);
       this.audio.sfxSwing();
     } else if (ev.fx === 'puff') {
@@ -7877,7 +8007,9 @@ export class EmberCryptEngine {
     } else if (e.kind === 'boss') {
       ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
       ctx.fillRect(Math.round(e.x - 9), Math.round(e.y + 7), 18, 4);
-      this.drawBossSprite(ctx, e.bossKind, e.state, flash, e.x, e.y, dyingProgress, e.spawnAnimTimer ?? 0);
+      // The Tyrant's ground marks are its warning, so it skips the windup flicker
+      const bossFlash = e.bossKind === 'ember_tyrant' ? e.flashTimer > 0 : flash;
+      this.drawBossSprite(ctx, e.bossKind, e.state, bossFlash, e.x, e.y, dyingProgress, e.spawnAnimTimer ?? 0);
     }
 
     if ((e.isElite || e.isChampion) && e.kind !== 'boss' && e.dyingTimer <= 0) {
@@ -8463,7 +8595,8 @@ export class EmberCryptEngine {
             ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
             ctx.fillRect(Math.round(interp.x - 9), Math.round(interp.y + 7), 18, 4);
             const spawnT = this.coopBossSpawnTimers.get(e.id) ?? 0;
-            this.drawBossSprite(ctx, e.bossKind, e.state, flash, interp.x, interp.y, dyingProgress, spawnT);
+            const bossFlash = e.bossKind === 'ember_tyrant' ? e.flash : flash;
+            this.drawBossSprite(ctx, e.bossKind, e.state, bossFlash, interp.x, interp.y, dyingProgress, spawnT);
           }
           if ((e.isElite || e.isChampion) && e.kind !== 'boss' && !e.dying) {
             this.drawEliteCrown(ctx, interp.x, interp.y, Boolean(e.isChampion));
@@ -8618,6 +8751,13 @@ export class EmberCryptEngine {
       );
     }
     this.drawAmbientBiomeParticles(ctx, biomeId);
+    this.drawTyrantDarkness(
+      ctx,
+      snap.enemies,
+      snap.players.filter((p) => !p.downed),
+      snap.projectiles,
+      snap.lava
+    );
     drawCinderGlobs(ctx, snap.lava);
     for (const f of this.floatTexts) {
       if (!f.active) continue;

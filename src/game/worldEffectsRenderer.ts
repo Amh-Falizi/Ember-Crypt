@@ -6,6 +6,7 @@ import {
   DoorSide,
   GAME_H,
   GAME_W,
+  BossKind,
   EnemyKind,
   LAVA_TELEGRAPH_SECONDS,
   RAM_LOCK_SECONDS,
@@ -22,6 +23,7 @@ import {
   VOLATILE_BLAST_RADIUS,
   VOLATILE_FUSE_SECONDS,
 } from './rules';
+import { TYRANT_BLINK_RADIUS, TYRANT_RING_SHOTS, TYRANT_SPORE_RADIUS, TYRANT_WINDUP } from './tyrant';
 
 export interface SlashArcDrawData {
   x: number;
@@ -696,6 +698,35 @@ export function drawLavaPools(
   }
 }
 
+let darknessLayer: HTMLCanvasElement | null = null;
+
+/** Covers the room in darkness, with soft holes around each light. */
+export function drawEmberDarkness(
+  ctx: CanvasRenderingContext2D,
+  alpha: number,
+  lights: readonly { x: number; y: number; radius: number }[]
+): void {
+  darknessLayer ??= document.createElement('canvas');
+  const layer = darknessLayer;
+  if (layer.width !== GAME_W) layer.width = GAME_W;
+  if (layer.height !== GAME_H) layer.height = GAME_H;
+  const lctx = layer.getContext('2d');
+  if (!lctx) return;
+  lctx.globalCompositeOperation = 'source-over';
+  lctx.clearRect(0, 0, GAME_W, GAME_H);
+  lctx.fillStyle = `rgba(13, 8, 20, ${alpha.toFixed(3)})`;
+  lctx.fillRect(0, 0, GAME_W, GAME_H);
+  lctx.globalCompositeOperation = 'destination-out';
+  for (const light of lights) {
+    const glow = lctx.createRadialGradient(light.x, light.y, light.radius * 0.35, light.x, light.y, light.radius);
+    glow.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    lctx.fillStyle = glow;
+    lctx.fillRect(light.x - light.radius, light.y - light.radius, light.radius * 2, light.radius * 2);
+  }
+  ctx.drawImage(layer, 0, 0);
+}
+
 /** Ground marks that show where a Tomb Shade, Sporecap or Rime Ram is about to hit. */
 export function drawFoeWarnings(
   ctx: CanvasRenderingContext2D,
@@ -708,6 +739,8 @@ export function drawFoeWarnings(
     aimX: number;
     aimY: number;
     isElite?: boolean;
+    bossKind?: BossKind;
+    bossAction?: string;
   }[],
   elapsedTime: number
 ): void {
@@ -716,22 +749,47 @@ export function drawFoeWarnings(
   ctx.lineWidth = 1;
   for (const e of foes) {
     if (e.state !== 'telegraph') continue;
-    if (e.kind === 'tombShade') {
+    const tyrant = e.bossKind === 'ember_tyrant' ? e.bossAction : undefined;
+    if (tyrant === 'slam' || tyrant === 'ring' || tyrant === 'erupt' || tyrant === 'volley') {
+      const x = Math.round(e.x);
+      const y = Math.round(e.y);
+      const windup = 1 - Math.max(0, Math.min(1, e.stateTimer / TYRANT_WINDUP[tyrant]));
+      ctx.strokeStyle = blink ? '#f7cf4f' : '#e86a24';
+      ctx.beginPath();
+      if (tyrant === 'slam') {
+        ctx.fillStyle = `rgba(232, 106, 36, ${(0.08 + windup * 0.2).toFixed(2)})`;
+        ctx.arc(x, y + 4, 24 + windup * 30, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (tyrant === 'erupt') {
+        ctx.arc(x, y, 26 - windup * 12, 0, Math.PI * 2);
+      } else {
+        const aim = Math.atan2(e.aimY - e.y, e.aimX - e.x);
+        const count = tyrant === 'volley' ? 5 : TYRANT_RING_SHOTS;
+        for (let i = 0; i < count; i++) {
+          const a =
+            tyrant === 'volley' ? aim + (i - 2) * 0.24 : aim + ((i + 0.5) * Math.PI * 2) / count;
+          ctx.moveTo(x + Math.cos(a) * 18, y + Math.sin(a) * 18);
+          ctx.lineTo(x + Math.cos(a) * (24 + windup * 26), y + Math.sin(a) * (24 + windup * 26));
+        }
+      }
+      ctx.stroke();
+    } else if (e.kind === 'tombShade' || tyrant === 'blink') {
       const x = Math.round(e.aimX);
       const y = Math.round(e.aimY);
+      const reach = tyrant ? TYRANT_BLINK_RADIUS : SHADE_STRIKE_RADIUS;
       const locked = e.stateTimer <= SHADE_LOCK_SECONDS;
       ctx.fillStyle = locked ? 'rgba(201, 42, 62, 0.3)' : 'rgba(141, 72, 196, 0.28)';
       ctx.strokeStyle = locked && blink ? '#f4eedc' : locked ? '#c92a3e' : '#b79bf0';
       ctx.beginPath();
-      ctx.arc(x, y, SHADE_STRIKE_RADIUS, 0, Math.PI * 2);
+      ctx.arc(x, y, reach, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       // Closes in on the centre as the strike gets nearer
       ctx.beginPath();
-      ctx.arc(x, y, SHADE_STRIKE_RADIUS * Math.max(0, Math.min(1, e.stateTimer / SHADE_WINDUP_SECONDS)), 0, Math.PI * 2);
+      ctx.arc(x, y, reach * Math.max(0, Math.min(1, e.stateTimer / SHADE_WINDUP_SECONDS)), 0, Math.PI * 2);
       ctx.stroke();
-    } else if (e.kind === 'sporecap') {
-      const radius = sporeRadius(e.isElite);
+    } else if (e.kind === 'sporecap' || tyrant === 'spore') {
+      const radius = tyrant ? TYRANT_SPORE_RADIUS : sporeRadius(e.isElite);
       const grow = 1 - Math.max(0, Math.min(1, e.stateTimer / SPORE_WINDUP_SECONDS));
       const x = Math.round(e.x);
       const y = Math.round(e.y);
@@ -745,7 +803,7 @@ export function drawFoeWarnings(
       ctx.arc(x, y, radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
-    } else if (e.kind === 'rimeRam') {
+    } else if (e.kind === 'rimeRam' || tyrant === 'charge') {
       const angle = Math.atan2(e.aimY - e.y, e.aimX - e.x);
       const locked = e.stateTimer <= RAM_LOCK_SECONDS;
       ctx.fillStyle = locked ? (blink ? '#f4eedc' : '#c92a3e') : '#dff4ff';
