@@ -41,6 +41,27 @@ export const PixelCoin: React.FC<{ className?: string }> = ({ className = 'w-4 h
   </svg>
 );
 
+/** One of the five Ember stones, or its empty socket. */
+export const PixelStone: React.FC<{ color: string; lit: boolean; className?: string }> = ({
+  color,
+  lit,
+  className = 'w-4 h-4',
+}) => (
+  <svg viewBox="0 0 8 10" className={className} shapeRendering="crispEdges" aria-hidden="true">
+    <path d="M3 0h2v1h1v1h1v2h1v2H7v2H6v1H5v1H3V9H2V8H1V6H0V4h1V2h1V1h1z" fill="#0d0814" />
+    <path
+      d="M3 1h2v1h1v2h1v2H6v2H5v1H3V8H2V6H1V4h1V2h1z"
+      fill={lit ? color : '#2e223d'}
+    />
+    {lit && (
+      <>
+        <path d="M3 2h1v2H3v2H2V4h1z" fill="#ffffff" opacity="0.75" />
+        <path d="M5 6h1v1H5v1H4V7h1z" fill="#0d0814" opacity="0.35" />
+      </>
+    )}
+  </svg>
+);
+
 export const PixelSkull: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 8 8" className={className} shapeRendering="crispEdges" aria-hidden="true">
     <path d="M2 0h4v1h1v4H6v2H2V5H1V1h1V0z" fill="#0d0814" />

@@ -10,8 +10,8 @@ import {
   createEmptyProgression,
 } from '../game/progression';
 import { UPGRADE_POOL } from '../game/rules';
-import { BOSS_STORY, ENEMY_LORE, SHRINE_STORY } from '../game/story';
-import { PixelSkull, PixelUpgradeIcon } from './PixelIcons';
+import { BOSS_STORY, EMBER_STONES, ENEMY_LORE, SHRINE_STORY } from '../game/story';
+import { PixelSkull, PixelStone, PixelUpgradeIcon } from './PixelIcons';
 
 type CodexTab = 'feats' | 'bestiary' | 'upgrades' | 'curses';
 
@@ -204,6 +204,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                   {CODEX_BOSSES.map((boss) => {
                     const seen = seenBossSet.has(boss.kind) || defeatedBossSet.has(boss.kind);
                     const slain = defeatedBossSet.has(boss.kind);
+                    const stone = EMBER_STONES.find((s) => s.warden === boss.kind);
                     return (
                       <div
                         key={boss.kind}
@@ -220,7 +221,12 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                             className="text-[7px] sm:text-[8px] pixel-text-shadow flex items-center gap-1"
                             style={{ color: seen ? boss.accent : '#6b5d7a' }}
                           >
-                            {slain && <PixelSkull className="w-2.5 h-2.5 shrink-0" />}
+                            {slain &&
+                              (stone ? (
+                                <PixelStone color={stone.color} lit className="w-2.5 h-3 shrink-0" />
+                              ) : (
+                                <PixelSkull className="w-2.5 h-2.5 shrink-0" />
+                              ))}
                             <span>{seen ? boss.name : '???'}</span>
                           </span>
                           <span

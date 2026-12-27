@@ -46,7 +46,7 @@ test('all class, boss, biome, shrine, and enemy lines are populated verbatim', (
   assert.equal(CLASS_STORY.rogue.victory, "Best payday I've ever bled for.");
   assert.equal(CLASS_STORY.rogue.defeat, 'Tell the merchant not to touch my loot.');
   assert.equal(CLASS_STORY.rogue.downed, "Don't touch my coins. Pick me up!");
-  assert.equal(CLASS_STORY.archer.victory, 'One hunt ended. Four left to track.');
+  assert.equal(CLASS_STORY.archer.victory, 'One hunt ended. The trail goes deeper.');
   assert.equal(CLASS_STORY.archer.defeat, 'Missed a shot. Guess it counted.');
   assert.equal(CLASS_STORY.archer.downed, 'Bad luck. Could use a hand.');
   assert.equal(CLASS_STORY.mage.opening, 'Horrid ventilation down here. And dreadful lighting.');

@@ -376,17 +376,30 @@ export function getVictoryWaveForModifier(modifier: RunModifierId): number {
   return modifier === 'boss_rush' ? BOSS_RUSH_VICTORY_WAVE : STANDARD_VICTORY_WAVE;
 }
 
-/** The wave where the Ember Tyrant waits. Beating it wins the run. */
-export function isFinalBossWave(wave: number, modifier: RunModifierId = 'standard'): boolean {
-  return wave === getVictoryWaveForModifier(modifier);
+export interface BossProgress {
+  /** Bosses beaten in any run. */
+  beaten: readonly BossKind[];
+  /** The Ember Tyrant already fell in this run. */
+  tyrantSlain: boolean;
 }
 
+/**
+ * The five wardens are the locks on the Ember Tyrant's door. Until all of them have
+ * been beaten, boss rooms favour the ones still standing. After that the Tyrant waits
+ * in the first boss room from the winning wave on, once per run.
+ * Without `progress` (daily runs, the same for everyone) it is always a random warden.
+ */
 export function pickBossForWave(
   wave: number,
   modifier: RunModifierId,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  progress?: BossProgress
 ): BossKind {
-  return isFinalBossWave(wave, modifier) ? 'ember_tyrant' : pickRandomBossKind(rng);
+  const standing = progress ? BOSS_KINDS.filter((b) => !progress.beaten.includes(b)) : BOSS_KINDS;
+  if (standing.length > 0) return pickRandomBossKind(rng, standing);
+  return wave >= getVictoryWaveForModifier(modifier) && !progress?.tyrantSlain
+    ? 'ember_tyrant'
+    : pickRandomBossKind(rng);
 }
 
 export function getBossDef(kind?: BossKind): BossDef {
@@ -394,9 +407,12 @@ export function getBossDef(kind?: BossKind): BossDef {
   return BOSS_DEFS.crypt_knight;
 }
 
-export function pickRandomBossKind(rng: () => number = Math.random): BossKind {
-  const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * BOSS_KINDS.length);
-  return BOSS_KINDS[idx];
+export function pickRandomBossKind(
+  rng: () => number = Math.random,
+  pool: readonly BossKind[] = BOSS_KINDS
+): BossKind {
+  const idx = Math.floor(Math.min(0.999999, Math.max(0, rng())) * pool.length);
+  return pool[idx];
 }
 
 export type UpgradeId =
@@ -1255,10 +1271,6 @@ export function buildWavePlan(
   if (isBossWave) {
     spawns.push('boss');
     spawnModifiers.push({ isElite: false, isChampion: false });
-    // The Ember Tyrant fights alone at first and calls its own guards
-    if (isFinalBossWave(w, modifier)) {
-      return { wave: w, isBossWave, spawns, spawnModifiers, hpScale, speedScale };
-    }
     const escorts =
       modifier === 'boss_rush'
         ? Math.min(2, 1 + Math.floor(w / 4))
@@ -3257,7 +3269,8 @@ export function rollChamberDoors(
   rng: () => number = Math.random,
   forcedBossKind?: BossKind,
   allowMerchantDoor = true,
-  modifier: RunModifierId = 'standard'
+  modifier: RunModifierId = 'standard',
+  bossProgress?: BossProgress
 ): ChamberDoorDef[] {
   const randPick = <T,>(arr: readonly T[]): T =>
     arr[Math.floor(Math.min(0.999999, Math.max(0, rng())) * arr.length)];
@@ -3265,7 +3278,7 @@ export function rollChamberDoors(
   const allowedCurrentSides = ROOM_SHAPE_DEFS[currentShape].validDoorSides;
 
   if (isNextWaveBoss(currentWave, modifier)) {
-    const bossKind = forcedBossKind ?? pickBossForWave(currentWave + 1, modifier, rng);
+    const bossKind = forcedBossKind ?? pickBossForWave(currentWave + 1, modifier, rng, bossProgress);
     const preferredSides: DoorSide[] = allowedCurrentSides.filter((s) => s !== entrySide);
     const sidePool = preferredSides.length > 0 ? preferredSides : allowedCurrentSides;
     const side: DoorSide = sidePool.includes('north')

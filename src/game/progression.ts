@@ -288,7 +288,7 @@ export const CODEX_BOSSES: readonly CodexBossDef[] = [
   { kind: 'bone_lich', name: 'BONE LICH', biome: 'crypt', trait: 'Summons skeletons and launches soul volleys.', accent: '#8d48c4' },
   { kind: 'frost_warden', name: 'FROST WARDEN', biome: 'frost', trait: 'Freezing ring slams & sweeping glacial lanes.', accent: '#38b6d6' },
   { kind: 'briar_sovereign', name: 'BRIAR SOVEREIGN', biome: 'moss', trait: 'Summon circles & 3-ray briar volleys.', accent: '#6de058' },
-  { kind: 'ember_tyrant', name: 'EMBER TYRANT', biome: 'magma', trait: 'Final boss. Three phases, then the lights go out.', accent: '#ff7b3b' },
+  { kind: 'ember_tyrant', name: 'EMBER TYRANT', biome: 'magma', trait: 'Final boss. Wakes once all five wardens have fallen.', accent: '#ff7b3b' },
 ];
 
 // ============================================================
@@ -310,6 +310,8 @@ export interface ProgressionData {
   bestCombo: number;
   merchantBuys: number;
   hasMetMerchant?: boolean;
+  /** The panel for the fifth stone has been shown. */
+  awakeningSeen?: boolean;
   /** Set for players from before classes had to be unlocked, who keep all of them. */
   allClassesUnlocked: boolean;
   startingUpgrade: UpgradeId | null;
@@ -332,6 +334,7 @@ export function createEmptyProgression(): ProgressionData {
     bestCombo: 0,
     merchantBuys: 0,
     hasMetMerchant: false,
+    awakeningSeen: false,
     allClassesUnlocked: false,
     startingUpgrade: null,
     dailyBestScore: {},
@@ -446,6 +449,7 @@ export function loadProgression(hasPlayedBefore = false): ProgressionData {
       bestCombo: Number.isFinite(p.bestCombo) ? Math.max(0, Math.floor(p.bestCombo!)) : 0,
       merchantBuys: Number.isFinite(p.merchantBuys) ? Math.max(0, Math.floor(p.merchantBuys!)) : 0,
       hasMetMerchant: Boolean(p.hasMetMerchant),
+      awakeningSeen: Boolean(p.awakeningSeen),
       // Saves without this field are from before classes had to be unlocked
       allClassesUnlocked: p.allClassesUnlocked === undefined || Boolean(p.allClassesUnlocked),
       startingUpgrade:
@@ -615,6 +619,7 @@ export interface SavedSoloRun {
   roomShape: RoomShapeId;
   entrySide: DoorSide;
   victoryShown: boolean;
+  tyrantSlain?: boolean;
   endlessActive: boolean;
   inMerchantRoom?: boolean;
   pendingUpgradeIds?: UpgradeId[];
@@ -762,6 +767,8 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
     roomShape,
     entrySide,
     victoryShown: Boolean(r.victoryShown),
+    // Older saves only knew one victory, and that was over the Tyrant
+    tyrantSlain: Boolean(r.tyrantSlain ?? r.victoryShown),
     endlessActive: Boolean(r.endlessActive),
     inMerchantRoom: Boolean(r.inMerchantRoom),
     ...(pendingUpgradeIds.length > 0 ? { pendingUpgradeIds } : {}),

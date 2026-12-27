@@ -30,6 +30,7 @@ import {
 } from '../game/progression';
 import { CLASS_STORY } from '../game/story';
 import { HeroPreviewCanvas } from './HeroPreviewCanvas';
+import { StoneRow } from './StoneRow';
 import { PWAInstallButton } from './PWAStatus';
 import {
   EmberCryptLogo,
@@ -481,7 +482,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
       {/* Centerpiece Logo & Primary Actions floating over the crypt entrance */}
       <div className="flex flex-col items-center gap-4 sm:gap-5 max-w-2xl w-full -mt-1">
-        <EmberCryptLogo className="w-[260px] sm:w-[400px] h-auto" />
+        <div className="flex flex-col items-center gap-2.5">
+          <EmberCryptLogo className="w-[260px] sm:w-[400px] h-auto" />
+          <StoneRow defeatedBosses={hud.progression?.defeatedBosses} />
+        </div>
 
         {savedRun && onResumeRun && (
           <button

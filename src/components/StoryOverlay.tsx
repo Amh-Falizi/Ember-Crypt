@@ -7,14 +7,17 @@ import {
   BossIntroSnapshot,
   clampBubbleLayout,
   DialogueVoice,
+  EMBER_STONES,
   INTRO_PANELS,
+  IntroPanelDef,
   MERCHANT_NAME,
   MerchantBubbleSnapshot,
   StoryAnchorTarget,
   StoryBannerSnapshot,
 } from '../game/story';
 
-const INTRO_ART: Record<'vaults' | 'split' | 'descent', { src: string; alt: string }> = {
+/** A panel without a picture here is drawn by AwakeningScene instead. */
+const INTRO_ART: Partial<Record<IntroPanelDef['id'], { src: string; alt: string }>> = {
   vaults: {
     src: introSealedThrone,
     alt: 'A grand subterranean stone crypt with a glowing golden flame between four sealed vault doors.',
@@ -160,7 +163,37 @@ const BubbleTail: React.FC<{
   );
 };
 
+/** Stand-in for the fifth-stone picture: the stones back on their pedestal, and a crowned shadow. */
+const AwakeningScene: React.FC = () => (
+  <svg
+    viewBox="0 0 160 90"
+    className="w-full h-full block"
+    shapeRendering="crispEdges"
+    role="img"
+    aria-label="Five glowing stones on a cracked pedestal, with a crowned shadow rising behind them."
+  >
+    <rect width="160" height="90" fill="#120c1c" />
+    <rect x="30" width="100" height="70" fill="#1a1026" />
+    <rect x="44" width="72" height="66" fill="#251633" />
+    <path d="M62 24V10h4v6h6V8h4v6h8V8h4v8h6v-6h4v14z" fill="#0d0814" />
+    <path d="M62 24h36v18h10v6h8v22H44V48h8v-6h10z" fill="#0d0814" />
+    <rect x="70" y="30" width="6" height="2" fill="#ff7b3b" />
+    <rect x="84" y="30" width="6" height="2" fill="#ff7b3b" />
+    <rect y="70" width="160" height="20" fill="#1c1428" />
+    <path d="M58 64h44v5h-4v13h6v4H56v-4h6V69h-4z" fill="#463959" />
+    <path d="M58 64h44v2H58zM78 66h2v5h2v6h-2v-4h-2z" fill="#6b5d7a" />
+    {EMBER_STONES.map((s, i) => (
+      <g key={s.warden} transform={`translate(${60 + i * 9} ${54 + (i % 2) * 2})`}>
+        <path d="M-2 4h8v2h-8zM1-3h2v14H1z" fill={s.color} opacity="0.25" />
+        <path d="M1 0h2v1h1v2h1v2H4v2H3v1H1V7H0V5h-1V3h1V1h1z" fill={s.color} />
+        <path d="M1 1h1v3H1z" fill="#ffffff" opacity="0.8" />
+      </g>
+    ))}
+  </svg>
+);
+
 interface IntroModalProps {
+  panels?: readonly IntroPanelDef[];
   replayOnly?: boolean;
   onBlip?: (voice: DialogueVoice) => void;
   onComplete: () => void;
@@ -168,6 +201,7 @@ interface IntroModalProps {
 }
 
 export const IntroModal: React.FC<IntroModalProps> = ({
+  panels = INTRO_PANELS,
   replayOnly = false,
   onBlip,
   onComplete,
@@ -175,12 +209,13 @@ export const IntroModal: React.FC<IntroModalProps> = ({
 }) => {
   const [panelIdx, setPanelIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({});
-  const panel = INTRO_PANELS[panelIdx];
+  const panel = panels[panelIdx];
+  const single = panels.length === 1;
   const art = INTRO_ART[panel.id];
   const fullText = useMemo(() => panel.lines.join('\n'), [panel]);
   const { shown, done, revealAll } = useTypewriterText(fullText, panelIdx, 'narrator', onBlip, 22);
   const nextBtnRef = useRef<HTMLButtonElement | null>(null);
-  const isLast = panelIdx >= INTRO_PANELS.length - 1;
+  const isLast = panelIdx >= panels.length - 1;
   const isFirst = panelIdx === 0;
 
   useEffect(() => {
@@ -195,7 +230,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
     if (isLast) {
       onComplete();
     } else {
-      setPanelIdx((prev) => Math.min(INTRO_PANELS.length - 1, prev + 1));
+      setPanelIdx((prev) => Math.min(panels.length - 1, prev + 1));
     }
   };
 
@@ -234,13 +269,15 @@ export const IntroModal: React.FC<IntroModalProps> = ({
       role="dialog"
       data-pad-keys
       aria-modal="true"
-      aria-label="Ember Crypt Intro"
+      aria-label={single ? panel.label : 'Ember Crypt Intro'}
       data-testid="intro-modal"
     >
       <div className="pixel-comic-frame w-full max-w-3xl max-h-[94dvh] flex flex-col overflow-hidden">
         {/* Comic Artwork Panel (full-width 16:9 inside thick ink gutter) */}
         <div className="relative w-full aspect-video bg-[#120c1c] overflow-hidden border-b-[4px] border-[#0d0814]">
-          {!imgFailed[panel.id] ? (
+          {panel.id === 'awakening' && (!art || imgFailed[panel.id]) ? (
+            <AwakeningScene />
+          ) : art && !imgFailed[panel.id] ? (
             <img
               key={panel.id}
               src={art.src}
@@ -268,10 +305,10 @@ export const IntroModal: React.FC<IntroModalProps> = ({
 
           {/* Crisp chapter progress bars top-right inside panel */}
           <div
-            className="absolute top-2.5 right-2.5 flex items-center gap-1.5 bg-[#0d0814]/82 px-2 py-1.5 shadow-[0_0_0_2px_#0d0814]"
-            aria-label={`Panel ${panelIdx + 1} of ${INTRO_PANELS.length}`}
+            className={`absolute top-2.5 right-2.5 items-center gap-1.5 bg-[#0d0814]/82 px-2 py-1.5 shadow-[0_0_0_2px_#0d0814] ${single ? 'hidden' : 'flex'}`}
+            aria-label={`Panel ${panelIdx + 1} of ${panels.length}`}
           >
-            {INTRO_PANELS.map((p, i) => (
+            {panels.map((p, i) => (
               <span
                 key={p.id}
                 className="h-2 block transition-colors"
@@ -299,7 +336,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
               {panel.label}
             </span>
             <span className="text-[6px] sm:text-[7px] text-[#6b5a42] tabular-nums shrink-0">
-              {panelIdx + 1} / {INTRO_PANELS.length}
+              {single ? '' : `${panelIdx + 1} / ${panels.length}`}
             </span>
           </div>
           <p
@@ -316,7 +353,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
           <button
             type="button"
             onClick={onSkip}
-            className="pixel-btn-secondary px-3.5 sm:px-4 min-h-[44px] text-[7.5px] sm:text-[9px] whitespace-nowrap shrink-0"
+            className={`pixel-btn-secondary px-3.5 sm:px-4 min-h-[44px] text-[7.5px] sm:text-[9px] whitespace-nowrap shrink-0 ${single ? 'invisible' : ''}`}
           >
             {replayOnly ? 'Close' : 'Skip Intro'}
           </button>
@@ -337,7 +374,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
               onClick={handleAdvance}
               className="pixel-btn px-4 sm:px-5 min-h-[44px] text-[7.5px] sm:text-[9px] whitespace-nowrap shrink-0"
             >
-              {isLast ? (replayOnly ? 'Finish' : 'Descend') : 'Next'}
+              {isLast ? (single ? 'Continue' : replayOnly ? 'Finish' : 'Descend') : 'Next'}
             </button>
           </div>
         </div>

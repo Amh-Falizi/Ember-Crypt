@@ -60,7 +60,7 @@ export interface MerchantBubbleSnapshot {
 }
 
 export interface IntroPanelDef {
-  id: 'vaults' | 'split' | 'descent';
+  id: 'vaults' | 'split' | 'descent' | 'awakening';
   label: string;
   lines: readonly [string, string];
   accent: string;
@@ -173,6 +173,25 @@ export const INTRO_PANELS: readonly IntroPanelDef[] = [
   },
 ];
 
+/** Shown once, when the fifth stone is won. Kept out of the opening so it stays a surprise. */
+export const AWAKENING_PANEL: IntroPanelDef = {
+  id: 'awakening',
+  label: 'IV · THE FIFTH STONE',
+  lines: ['Five shards returned, the flame made whole,', 'And something woke that wants it all.'],
+  accent: '#ff7b3b',
+};
+
+export type WardenKind = Exclude<BossKind, 'ember_tyrant'>;
+
+/** The Ember split into five stones, one per warden, in the order of the intro picture. */
+export const EMBER_STONES: readonly { warden: WardenKind; name: string; color: string }[] = [
+  { warden: 'crypt_knight', name: 'RED STONE', color: '#e5364b' },
+  { warden: 'magma_golem', name: 'ORANGE STONE', color: '#f5812a' },
+  { warden: 'bone_lich', name: 'PURPLE STONE', color: '#b45be6' },
+  { warden: 'frost_warden', name: 'BLUE STONE', color: '#58c8ec' },
+  { warden: 'briar_sovereign', name: 'GREEN STONE', color: '#6de058' },
+];
+
 export interface ClassStoryDef {
   opening: string;
   victory: string;
@@ -195,7 +214,7 @@ export const CLASS_STORY: Record<ClassId, ClassStoryDef> = {
   },
   archer: {
     opening: 'Watch the angles. Keep breathing.',
-    victory: 'One hunt ended. Four left to track.',
+    victory: 'One hunt ended. The trail goes deeper.',
     defeat: 'Missed a shot. Guess it counted.',
     downed: 'Bad luck. Could use a hand.',
   },
@@ -320,6 +339,10 @@ export const BIOME_BANNERS: Record<BiomeId, string> = {
 
 export const STANDARD_VICTORY_LINE =
   'A shard burns again. The crypt shudders, waking deeper vaults below.';
+
+/** Shown after a win over a warden, to point the way to the Ember Tyrant. */
+export const THRONE_LOCKED_HINT = 'Five stones, five locks. Something waits behind the last one.';
+export const THRONE_OPEN_HINT = 'The last stone is lit. Go on: the throne door is open.';
 
 export const TYRANT_VICTORY_LINE =
   'The throne is ash. For the first time in an age, the Ember burns for no one.';

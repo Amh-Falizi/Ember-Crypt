@@ -5,7 +5,6 @@ import { createEmptyProgression, recordProgressionBossDefeated } from './progres
 import {
   BOSS_KINDS,
   buildWavePlan,
-  isFinalBossWave,
   pickBossForWave,
   rollChamberDoors,
 } from './rules';
@@ -45,18 +44,30 @@ function fight(boss: TyrantState, hero: { x: number; y: number }, seconds: numbe
   return { actions, moves };
 }
 
-test('the Ember Tyrant waits only on the winning wave', () => {
-  assert.equal(pickBossForWave(20, 'standard'), 'ember_tyrant');
-  assert.equal(pickBossForWave(5, 'boss_rush'), 'ember_tyrant');
-  assert.equal(BOSS_KINDS.includes('ember_tyrant'), false);
-  for (const wave of [5, 10, 15, 25, 40]) assert.equal(isFinalBossWave(wave), false);
-  assert.deepEqual(buildWavePlan(20).spawns, ['boss']);
+const ALL = { beaten: [...BOSS_KINDS], tyrantSlain: false };
 
-  const [door] = rollChamberDoors(19, 'moss', 'hall', 'south');
+test('the Ember Tyrant waits behind all five wardens, from the winning wave on', () => {
+  assert.equal(BOSS_KINDS.includes('ember_tyrant'), false);
+  assert.equal(pickBossForWave(20, 'standard', Math.random, ALL), 'ember_tyrant');
+  assert.equal(pickBossForWave(30, 'standard', Math.random, ALL), 'ember_tyrant');
+  assert.equal(pickBossForWave(5, 'boss_rush', Math.random, ALL), 'ember_tyrant');
+  assert.notEqual(pickBossForWave(15, 'standard', Math.random, ALL), 'ember_tyrant');
+  // Once per run
+  assert.notEqual(
+    pickBossForWave(25, 'standard', Math.random, { ...ALL, tyrantSlain: true }),
+    'ember_tyrant'
+  );
+  // One warden still standing keeps the door shut, and that is who you meet
+  for (const missing of BOSS_KINDS) {
+    const beaten = BOSS_KINDS.filter((b) => b !== missing);
+    assert.equal(pickBossForWave(20, 'standard', Math.random, { beaten, tyrantSlain: false }), missing);
+  }
+  // Daily runs do not depend on anybody's progress
+  for (let i = 0; i < 40; i++) assert.notEqual(pickBossForWave(20, 'standard'), 'ember_tyrant');
+
+  const [door] = rollChamberDoors(19, 'moss', 'hall', 'south', Math.random, undefined, true, 'standard', ALL);
   assert.equal(door.targetBossKind, 'ember_tyrant');
   assert.equal(door.targetShape, 'ember_throne');
-  const [earlier] = rollChamberDoors(14, 'moss', 'hall', 'south');
-  assert.notEqual(earlier.targetBossKind, 'ember_tyrant');
 });
 
 test('each phase uses its own attacks and never the same one twice in a row', () => {
@@ -94,7 +105,7 @@ test('beating the Tyrant earns its feat but does not stand in for a warden', () 
 });
 
 test('co-op: the Tyrant appears on wave 20, fights through every phase and can be killed', () => {
-  const room: any = new CoopRoom('KING', {});
+  const room: any = new CoopRoom('KING', { beatenBosses: BOSS_KINDS });
   room.addPlayer('p1', 'ONE', 'knight', 0);
   room.addPlayer('p2', 'TWO', 'mage', 1);
   room.setChamberState('magma', 'ember_throne', 'south');
