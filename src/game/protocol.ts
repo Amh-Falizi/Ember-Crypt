@@ -266,7 +266,16 @@ export type NetEvent =
   | { type: 'pedestal_denied'; x: number; y: number }
   | { type: 'shield_block'; x: number; y: number }
   | { type: 'volatile_blast'; x: number; y: number; radius: number }
-  | { type: 'foe_fx'; fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[] }
+  | {
+      type: 'foe_fx';
+      fx: FoeFx;
+      x: number;
+      y: number;
+      radius?: number;
+      healed?: Vec2[];
+      /** Far end of a Lantern Wisp's beam. */
+      to?: Vec2;
+    }
   | { type: 'relic_fx'; relicId: RelicId; x: number; y: number; radius?: number }
   | { type: 'skill_fx'; fx: SkillFx; x: number; y: number; radius?: number }
   | { type: 'gameover' }

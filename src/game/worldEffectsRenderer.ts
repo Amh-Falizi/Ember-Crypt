@@ -24,6 +24,14 @@ import {
   VOLATILE_BLAST_RADIUS,
   VOLATILE_FUSE_SECONDS,
 } from './rules';
+import {
+  BINDER_WINDUP_SECONDS,
+  COLOSSUS_WINDUP_SECONDS,
+  graveSpots,
+  stompRadius,
+  WISP_BEAM_HALF_WIDTH,
+  WISP_LOCK_SECONDS,
+} from './deepFoes';
 import { TYRANT_BLINK_RADIUS, TYRANT_RING_SHOTS, TYRANT_SPORE_RADIUS, TYRANT_WINDUP } from './tyrant';
 
 export interface SlashArcDrawData {
@@ -803,6 +811,44 @@ export function drawFoeWarnings(
       ctx.beginPath();
       ctx.arc(x, y, reach * Math.max(0, Math.min(1, e.stateTimer / SHADE_WINDUP_SECONDS)), 0, Math.PI * 2);
       ctx.stroke();
+    } else if (e.kind === 'gravebinder') {
+      const left = Math.max(0, Math.min(1, e.stateTimer / BINDER_WINDUP_SECONDS));
+      for (const spot of graveSpots(e)) {
+        const x = Math.round(spot.x);
+        const y = Math.round(spot.y);
+        ctx.fillStyle = `rgba(111, 224, 168, ${(0.12 + (1 - left) * 0.3).toFixed(2)})`;
+        ctx.strokeStyle = blink ? '#f4eedc' : '#6fe0a8';
+        ctx.beginPath();
+        ctx.ellipse(x, y + 4, 10, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (e.kind === 'cryptColossus') {
+      const radius = stompRadius(e.isElite);
+      const grow = 1 - Math.max(0, Math.min(1, e.stateTimer / COLOSSUS_WINDUP_SECONDS));
+      ctx.fillStyle = 'rgba(201, 42, 62, 0.22)';
+      ctx.beginPath();
+      ctx.arc(Math.round(e.x), Math.round(e.y), radius * grow, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = blink ? '#f4eedc' : '#c92a3e';
+      ctx.beginPath();
+      ctx.arc(Math.round(e.x), Math.round(e.y), radius, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (e.kind === 'lanternWisp') {
+      const locked = e.stateTimer <= WISP_LOCK_SECONDS;
+      ctx.save();
+      ctx.globalAlpha = locked ? 0.35 : 0.16;
+      ctx.lineWidth = WISP_BEAM_HALF_WIDTH * 2;
+      ctx.strokeStyle = locked ? '#c92a3e' : '#ffe08a';
+      ctx.beginPath();
+      ctx.moveTo(e.x, e.y);
+      ctx.lineTo(e.aimX, e.aimY);
+      ctx.stroke();
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = locked && blink ? '#f4eedc' : locked ? '#c92a3e' : '#ffe08a';
+      ctx.stroke();
+      ctx.restore();
     } else if (e.kind === 'sporecap' || tyrant === 'spore') {
       const radius = tyrant ? TYRANT_SPORE_RADIUS : sporeRadius(e.isElite);
       const grow = 1 - Math.max(0, Math.min(1, e.stateTimer / SPORE_WINDUP_SECONDS));

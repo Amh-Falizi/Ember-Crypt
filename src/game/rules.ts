@@ -23,6 +23,9 @@ export type EnemyKind =
   | 'tombShade'
   | 'sporecap'
   | 'rimeRam'
+  | 'gravebinder'
+  | 'cryptColossus'
+  | 'lanternWisp'
   | 'boss';
 
 export type ClassId = 'knight' | 'rogue' | 'mage' | 'archer';
@@ -1293,6 +1296,7 @@ export function buildWavePlan(
   }
 
   if (biome) addBiomeFoes(spawns, w, BIOME_FOES[biome]);
+  addDeepFoes(spawns, w);
 
   // Promote elite variants starting Wave 2, plus periodic mini-boss Champions
   if (w >= 2 || modifier === 'hyper_gold') {
@@ -1340,6 +1344,30 @@ function addBiomeFoes(spawns: EnemyKind[], wave: number, foe: BiomeFoeKind): voi
       if (spawns[i] !== replaced) continue;
       spawns[i] = foe;
       remaining -= 1;
+    }
+  }
+}
+
+export type DeepFoeKind = 'gravebinder' | 'cryptColossus' | 'lanternWisp';
+
+/** Late-game enemies that turn up in every area. */
+export const DEEP_FOES: readonly DeepFoeKind[] = ['gravebinder', 'cryptColossus', 'lanternWisp'];
+export const DEEP_FOE_WAVE = 10;
+
+export function isDeepFoe(kind: EnemyKind): kind is DeepFoeKind {
+  return (DEEP_FOES as readonly EnemyKind[]).includes(kind);
+}
+
+/** Swaps slimes, then bats and Shieldbearers, for deep foes. More of them the deeper you go. */
+function addDeepFoes(spawns: EnemyKind[], wave: number): void {
+  if (wave < DEEP_FOE_WAVE) return;
+  const count = wave < 14 ? 2 : wave < 20 ? 3 : 4;
+  let added = 0;
+  for (const replaced of ['slime', 'bat', 'shieldbearer'] as const) {
+    for (let i = 0; i < spawns.length && added < count; i++) {
+      if (spawns[i] !== replaced) continue;
+      spawns[i] = DEEP_FOES[(wave + added) % DEEP_FOES.length];
+      added += 1;
     }
   }
 }
@@ -1448,6 +1476,36 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
         xp: 28,
         coins: 3,
         score: 115,
+        damage: 1,
+      };
+    case 'gravebinder':
+      return {
+        hp: Math.round(46 * hpScale),
+        speed: 20 * speedScale,
+        radius: 6,
+        xp: 34,
+        coins: 4,
+        score: 140,
+        damage: 1,
+      };
+    case 'cryptColossus':
+      return {
+        hp: Math.round(78 * hpScale),
+        speed: 16 * speedScale,
+        radius: 8,
+        xp: 40,
+        coins: 5,
+        score: 170,
+        damage: 1,
+      };
+    case 'lanternWisp':
+      return {
+        hp: Math.round(34 * hpScale),
+        speed: 26 * speedScale,
+        radius: 5,
+        xp: 30,
+        coins: 4,
+        score: 130,
         damage: 1,
       };
     case 'boss':
@@ -2059,7 +2117,15 @@ export interface BiomeFoeState {
   chargeFrom?: { x: number; y: number; dt: number };
 }
 
-export type FoeFx = 'strike' | 'puff' | 'bounce' | 'crash' | 'phase';
+export type FoeFx =
+  | 'strike'
+  | 'puff'
+  | 'bounce'
+  | 'crash'
+  | 'phase'
+  | 'raise'
+  | 'stomp'
+  | 'beam';
 
 export interface FoeStep {
   moveX: number;
@@ -2073,7 +2139,7 @@ export interface FoeStep {
 const FOE_STILL: FoeStep = { moveX: 0, moveY: 0, startedAttack: false };
 
 /** Counts down a rest. Returns true while the foe is still resting. */
-function restFoe(foe: BiomeFoeState, dt: number): boolean {
+export function restFoe(foe: BiomeFoeState, dt: number): boolean {
   if (foe.state !== 'recover') return false;
   foe.stateTimer -= dt;
   if (foe.stateTimer <= 0) foe.state = 'idle';
@@ -2452,7 +2518,7 @@ export function createCinderPools(
 
 /** Bats fly over lava and Cinder Toads live in it. */
 export function isLavaProof(kind: EnemyKind): boolean {
-  return kind === 'bat' || kind === 'cinderToad';
+  return kind === 'bat' || kind === 'cinderToad' || kind === 'lanternWisp';
 }
 
 // ---------------------------------------------------------------------------

@@ -75,6 +75,7 @@ import {
   oppositeDoorSide,
   PEDESTAL_BUY_SECONDS,
   PEDESTAL_TRIGGER_RADIUS,
+  isDeepFoe,
   isFreePedestal,
   pickBossForWave,
   Vec2,
@@ -154,6 +155,12 @@ import {
   winterCrownFactor,
 } from './relics';
 import {
+  armouredDamage,
+  isOnBeam,
+  stepDeepFoe,
+  WISP_BEAM_HALF_WIDTH,
+} from './deepFoes';
+import {
   applyExecute,
   chargeAttack,
   FALL_RADIUS,
@@ -220,6 +227,8 @@ interface ServerEnemy {
   tyrantPhase?: number;
   spikeTimer?: number;
   wardTimer?: number;
+  /** The Gravebinder that raised this enemy. */
+  risenBy?: number;
   x: number;
   y: number;
   radius: number;
@@ -2283,6 +2292,11 @@ export class CoopRoom {
     // itself), so never credit a kill for an enemy that is already dead.
     if (e.hp <= 0 || e.dyingTimer > 0) return false;
     if (attacker) amount = applyExecute(amount, e, this.getPlayerUpgrades(attacker));
+    amount = armouredDamage(e, amount);
+    if (e.kind === 'cryptColossus') {
+      kx *= 0.3;
+      ky *= 0.3;
+    }
     e.hp -= amount;
     e.flashTimer = 0.08;
     e.knockX += kx;
@@ -2351,6 +2365,12 @@ export class CoopRoom {
       }
 
       this.pendingEvents.push({ type: 'kill', x: e.x, y: e.y, kind: e.kind });
+
+      if (e.kind === 'gravebinder') {
+        for (const risen of [...this.enemies]) {
+          if (risen.risenBy === e.id) this.damageEnemy(risen, risen.maxHp, 0, 0, undefined, '#f4eedc');
+        }
+      }
 
       if (this.relics.includes('bomb_heart')) {
         this.pendingEvents.push({
@@ -2912,6 +2932,39 @@ export class CoopRoom {
           );
           this.lava.push(...pools);
           if (pools.length > 0) this.pendingEvents.push({ type: 'shoot', style: 'fireball' });
+        }
+      } else if (isDeepFoe(e.kind)) {
+        const step = stepDeepFoe(
+          e,
+          target,
+          flyingObstacles,
+          this.enemies.length + this.pendingSpawns.length,
+          dt,
+          attackTokens < 4
+        );
+        moveX = step.moveX;
+        moveY = step.moveY;
+        if (step.startedAttack) attackTokens += 1;
+        const act = step.action;
+        if (act?.type === 'raise') {
+          for (const spot of act.spots) {
+            this.spawnEnemy('skeleton', spot.x, spot.y);
+            // The raised dead are frail and worth nothing, so a binder cannot be farmed
+            const risen = this.enemies[this.enemies.length - 1];
+            risen.maxHp = Math.max(1, Math.round(risen.maxHp * 0.5));
+            Object.assign(risen, { hp: risen.maxHp, xp: 0, coins: 0, score: 0, risenBy: e.id });
+            this.pendingEvents.push({ type: 'foe_fx', fx: 'raise', x: spot.x, y: spot.y });
+          }
+        } else if (act?.type === 'stomp') {
+          for (const p of this.getLivingPlayers()) {
+            if (Math.hypot(p.x - e.x, p.y - e.y) < act.radius) this.damagePlayer(p, e.damage + 1, e.x, e.y);
+          }
+          this.pendingEvents.push({ type: 'foe_fx', fx: 'stomp', x: e.x, y: e.y, radius: act.radius });
+        } else if (act?.type === 'beam') {
+          for (const p of this.getLivingPlayers()) {
+            if (isOnBeam(p, e, act.to, WISP_BEAM_HALF_WIDTH + p.radius)) this.damagePlayer(p, e.damage, e.x, e.y);
+          }
+          this.pendingEvents.push({ type: 'foe_fx', fx: 'beam', x: e.x, y: e.y, to: act.to });
         }
       } else if (e.kind === 'tombShade' || e.kind === 'sporecap' || e.kind === 'rimeRam') {
         const canAttack = attackTokens < 4;

@@ -342,6 +342,9 @@ export const ENEMY_LORE: Record<Exclude<EnemyKind, 'boss'>, string> = {
   tombShade: 'Never found the door out, so it stopped using doors.',
   sporecap: 'A kind healer, provided you are already a monster.',
   rimeRam: 'Has lost every argument with a wall and remembers none of them.',
+  gravebinder: 'Buried here twice. Took notes both times.',
+  cryptColossus: 'The builders ran out of walls, so they taught one to walk.',
+  lanternWisp: 'It only wants to show you the way out, all at once.',
 };
 
 export interface MerchantGreetingContext {

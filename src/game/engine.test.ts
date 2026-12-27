@@ -579,3 +579,25 @@ test('solo: ward, thorns, charged attack, falling embers and mending work', () =
   for (let t = 0; t < 1.3; t += 0.1) e.updateWaveSpawns(0.1);
   assert.equal(e.stats.hp, 5);
 });
+
+test('solo: deep foes raise the dead, slam, and fire beams', () => {
+  for (const kind of ['gravebinder', 'cryptColossus', 'lanternWisp']) {
+    const e = newRun();
+    Object.assign(e, { pendingSpawns: [], enemies: [], lava: [], spikes: [], pillars: [], props: [], shiftBlocks: [] });
+    Object.assign(e, { px: 160, py: 96, invulnTimer: 0 });
+    e.spawnEnemy(kind, 190, 96);
+    const [foe] = e.enemies;
+    Object.assign(foe, { x: 190, y: 96, speed: 0, cooldown: 0, spawnAnimTimer: 0 });
+    const full = e.stats.hp;
+    for (let t = 0; t < 1.45; t += 1 / 60) e.updateEnemies(1 / 60);
+    if (kind === 'gravebinder') {
+      const dead = e.enemies.filter((o: any) => o.risenBy === foe.id);
+      assert.equal(dead.length, 2);
+      e.damageEnemy(foe, 99999, 0, 0, '#fff');
+      assert.ok(dead.every((o: any) => o.dyingTimer > 0));
+    } else {
+      assert.ok(e.stats.hp < full, kind);
+    }
+    e.render?.();
+  }
+});

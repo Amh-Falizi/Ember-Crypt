@@ -89,6 +89,7 @@ import {
   createCinderPools,
   isLavaProof,
   BiomeFoeKind,
+  DeepFoeKind,
   FoeFx,
   healFromSpores,
   isBiomeFoe,
@@ -161,6 +162,7 @@ import {
   oppositeDoorSide,
   PEDESTAL_BUY_SECONDS,
   PEDESTAL_TRIGGER_RADIUS,
+  isDeepFoe,
   isFreePedestal,
   pickBossForWave,
   pickRandomBossKind,
@@ -258,6 +260,12 @@ import {
   RELIC_DEFS,
 } from './relics';
 import {
+  armouredDamage,
+  isOnBeam,
+  stepDeepFoe,
+  WISP_BEAM_HALF_WIDTH,
+} from './deepFoes';
+import {
   applyExecute,
   chargeAttack,
   FALL_RADIUS,
@@ -311,6 +319,8 @@ interface EnemyEntity {
   tyrantPhase?: number;
   spikeTimer?: number;
   wardTimer?: number;
+  /** The Gravebinder that raised this enemy. */
+  risenBy?: number;
   x: number;
   y: number;
   vx: number;
@@ -665,6 +675,7 @@ export class EmberCryptEngine {
   /** Seconds since the last attack, for Patient Blade. */
   private restTimer = 0;
   private fallTimer = 0;
+  private wispBeams: { x: number; y: number; to: Vec2; timer: number }[] = [];
   private emberStreaks: { x: number; y: number; timer: number }[] = [];
   private combo = 0;
   private maxCombo = 0;
@@ -5102,6 +5113,11 @@ export class EmberCryptEngine {
     // itself), so never credit a kill for an enemy that is already dead.
     if (e.hp <= 0 || e.dyingTimer > 0) return false;
     if (fromPlayerDirect) amount = applyExecute(amount, e, this.stats.upgrades);
+    amount = armouredDamage(e, amount);
+    if (e.kind === 'cryptColossus') {
+      kx *= 0.3;
+      ky *= 0.3;
+    }
     e.hp -= amount;
     e.flashTimer = isCrit ? 0.12 : 0.08;
     e.knockX += kx;
@@ -5234,6 +5250,12 @@ export class EmberCryptEngine {
           this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + 1);
           this.spawnFloatText('+1HP', this.px, this.py - 12, PALETTE_HEX.slime);
         }
+      }
+    }
+
+    if (e.kind === 'gravebinder') {
+      for (const risen of [...this.enemies]) {
+        if (risen.risenBy === e.id) this.damageEnemy(risen, risen.maxHp, 0, 0, PALETTE_HEX.bone, false, false);
       }
     }
 
@@ -5833,6 +5855,36 @@ export class EmberCryptEngine {
           this.lava.push(...pools);
           if (pools.length > 0) this.audio.sfxFireball();
           this.spawnBurst(e.x, e.y - 6, 6, PALETTE_HEX.gold, 34);
+        }
+      } else if (isDeepFoe(e.kind)) {
+        const hero: Vec2 = { x: this.px, y: this.py };
+        const step = stepDeepFoe(
+          e,
+          aimAt,
+          flyingObstacles,
+          this.enemies.length + this.pendingSpawns.length,
+          dt,
+          this.attackTokenCount < 3
+        );
+        moveX = step.moveX;
+        moveY = step.moveY;
+        if (step.startedAttack) this.attackTokenCount += 1;
+        const act = step.action;
+        if (act?.type === 'raise') {
+          for (const spot of act.spots) {
+            this.spawnEnemy('skeleton', spot.x, spot.y);
+            // The raised dead are frail and worth nothing, so a binder cannot be farmed
+            const risen = this.enemies[this.enemies.length - 1];
+            risen.maxHp = Math.max(1, Math.round(risen.maxHp * 0.5));
+            Object.assign(risen, { hp: risen.maxHp, xp: 0, coins: 0, score: 0, risenBy: e.id });
+            this.playFoeFx({ fx: 'raise', x: spot.x, y: spot.y });
+          }
+        } else if (act?.type === 'stomp') {
+          if (Math.hypot(hero.x - e.x, hero.y - e.y) < act.radius) this.damagePlayer(e.damage + 1, e.x, e.y);
+          this.playFoeFx({ fx: 'stomp', x: e.x, y: e.y, radius: act.radius });
+        } else if (act?.type === 'beam') {
+          if (isOnBeam(hero, e, act.to, WISP_BEAM_HALF_WIDTH + this.pRadius)) this.damagePlayer(e.damage, e.x, e.y);
+          this.playFoeFx({ fx: 'beam', x: e.x, y: e.y, to: act.to });
         }
       } else if (e.kind === 'tombShade' || e.kind === 'sporecap' || e.kind === 'rimeRam') {
         const target = aimAt;
@@ -6812,6 +6864,8 @@ export class EmberCryptEngine {
       this.slashes[i].timer -= dt;
       if (this.slashes[i].timer <= 0) this.slashes.splice(i, 1);
     }
+    for (const b of this.wispBeams) b.timer -= dt;
+    this.wispBeams = this.wispBeams.filter((b) => b.timer > 0);
     for (const s of this.emberStreaks) s.timer -= dt;
     this.emberStreaks = this.emberStreaks.filter((s) => s.timer > 0);
     for (let i = this.burstRings.length - 1; i >= 0; i--) {
@@ -7585,6 +7639,23 @@ export class EmberCryptEngine {
 
   private drawBurstRings(ctx: CanvasRenderingContext2D): void {
     drawBurstRingsImpl(ctx, this.burstRings);
+    for (const b of this.wispBeams) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, b.timer / 0.14);
+      for (const [width, color] of [
+        [10, PALETTE_HEX.ember],
+        [6, PALETTE_HEX.gold],
+        [2, PALETTE_HEX.bone],
+      ] as const) {
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(b.x, b.y);
+        ctx.lineTo(b.to.x, b.to.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     for (const s of this.emberStreaks) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, s.timer / 0.22);
@@ -8162,7 +8233,7 @@ export class EmberCryptEngine {
   /** `flash` leaves out the usual attack flicker, as each area enemy has its own warning. */
   private drawBiomeFoe(
     ctx: CanvasRenderingContext2D,
-    kind: BiomeFoeKind,
+    kind: BiomeFoeKind | DeepFoeKind,
     e: Pick<EnemyEntity, 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX'>,
     x: number,
     y: number,
@@ -8182,7 +8253,7 @@ export class EmberCryptEngine {
           : e.state === 'recover'
             ? set.recover
             : set.idle[bobbing ? 0 : 1];
-    const hopHeight = kind === 'cinderToad' ? 3 : kind === 'sporecap' ? 2 : 1;
+    const hopHeight = kind === 'cinderToad' || kind === 'lanternWisp' ? 3 : kind === 'sporecap' ? 2 : 1;
     const hop = bobbing ? Math.round(Math.sin(e.hopPhase) * hopHeight) : 0;
     const shake =
       alive && e.state === 'telegraph' && kind !== 'tombShade'
@@ -8234,8 +8305,28 @@ export class EmberCryptEngine {
     }
   }
 
-  private playFoeFx(ev: { fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[] }): void {
-    if (ev.fx === 'phase') {
+  private playFoeFx(ev: { fx: FoeFx; x: number; y: number; radius?: number; healed?: Vec2[]; to?: Vec2 }): void {
+    if (ev.fx === 'raise') {
+      this.spawnBurst(ev.x, ev.y, 12, '#6fe0a8', 46);
+      this.audio.sfxSummon();
+    } else if (ev.fx === 'stomp') {
+      this.burstRings.push({
+        x: ev.x,
+        y: ev.y,
+        maxRadius: ev.radius ?? 46,
+        timer: 0.3,
+        duration: 0.3,
+        outerColor: PALETTE_HEX.steel,
+        innerColor: PALETTE_HEX.bone,
+      });
+      this.spawnBurst(ev.x, ev.y + 6, 18, PALETTE_HEX.steel, 84, 2);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.4);
+      this.audio.sfxBossSlam();
+    } else if (ev.fx === 'beam' && ev.to) {
+      this.wispBeams.push({ x: ev.x, y: ev.y, to: ev.to, timer: 0.22 });
+      this.spawnBurst(ev.to.x, ev.to.y, 8, PALETTE_HEX.gold, 48);
+      this.audio.sfxCastBolt();
+    } else if (ev.fx === 'phase') {
       this.spawnBurst(ev.x, ev.y, 34, PALETTE_HEX.ember, 120, 2);
       this.spawnBurst(ev.x, ev.y, 20, PALETTE_HEX.gold, 90, 2);
       this.shakeTrauma = 1;
@@ -8377,7 +8468,7 @@ export class EmberCryptEngine {
         Math.round(e.x - 8),
         Math.round(e.y - 10 - hop)
       );
-    } else if (isBiomeFoe(e.kind)) {
+    } else if (isBiomeFoe(e.kind) || isDeepFoe(e.kind)) {
       this.drawBiomeFoe(ctx, e.kind, e, e.x, e.y, dyingProgress, this.hitFlashes && e.flashTimer > 0);
     } else if (e.kind === 'boss') {
       ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
@@ -8975,7 +9066,7 @@ export class EmberCryptEngine {
               Math.round(interp.x - 8),
               Math.round(interp.y - 10 - hop)
             );
-          } else if (isBiomeFoe(e.kind)) {
+          } else if (isBiomeFoe(e.kind) || isDeepFoe(e.kind)) {
             this.drawBiomeFoe(ctx, e.kind, e, interp.x, interp.y, dyingProgress, this.hitFlashes && e.flash);
           } else {
             ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
