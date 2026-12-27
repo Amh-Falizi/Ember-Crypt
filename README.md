@@ -2,6 +2,8 @@
 
 A retro 16-bit pixel-art, top-down action roguelike set in a torch-lit dungeon.
 
+**[Play it in your browser](https://amh-falizi.github.io/Ember-Crypt/)**
+
 ## About
 
 Fight through waves of enemies in procedurally arranged chambers, defeat elite
@@ -73,6 +75,11 @@ npm run dist:win       # Windows desktop builds (install electron + electron-bui
 npm run lint           # type-check with tsc --noEmit
 npm test               # run unit tests
 ```
+
+## Deployment
+
+Every push to `main` that passes the type-check, tests and build is published to
+GitHub Pages by `.github/workflows/ci.yml`.
 
 ## License
 
