@@ -1054,7 +1054,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         </div>
 
         <p className="text-[8px] text-[#9ea2b8] text-center">
-          ESC / P RESUME · M SFX · N MUSIC
+          ESC / P RESUME · R RESTART · M SFX · N MUSIC
         </p>
       </div>
     </div>

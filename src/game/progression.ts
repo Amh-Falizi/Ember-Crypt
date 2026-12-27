@@ -3,6 +3,7 @@ import {
   BIOME_ORDER,
   BossKind,
   BOSS_KINDS,
+  ChamberDoorDef,
   ClassId,
   CURSE_DEFS,
   CURSE_ORDER,
@@ -11,12 +12,15 @@ import {
   EnemyKind,
   LocalScoreEntry,
   MAX_HIGH_SCORES,
+  MerchantPedestal,
+  POWERUP_ORDER,
   RoomShapeId,
   RunModifierId,
   RUN_MODIFIER_DEFS,
   RUN_MODIFIER_ORDER,
   TILE,
   compareHighScores,
+  getDoorGeometry,
   sanitizeClassId,
   sanitizeInitials,
   sanitizeRoomShapeId,
@@ -514,10 +518,85 @@ export interface SavedSoloRun {
   endlessActive: boolean;
   inMerchantRoom?: boolean;
   pendingUpgradeIds?: UpgradeId[];
+  /** Boss rolled for this wave, so resuming cannot re-roll it. */
+  bossKind?: BossKind;
+  /** The wave is already beaten: resume at the open doors instead of replaying it. */
+  waveCleared?: boolean;
+  doors?: ChamberDoorDef[];
+  pedestals?: MerchantPedestal[];
+  merchantRerollCount?: number;
+  merchantBuysInVisit?: number;
 }
 
 const VALID_BIOME_SET = new Set<string>(BIOME_ORDER);
 const VALID_SIDE_SET = new Set<string>(['north', 'south', 'east', 'west']);
+
+const VALID_POWERUP_SET = new Set<string>(POWERUP_ORDER);
+const VALID_PEDESTAL_SET = new Set<string>([
+  'supply_heart',
+  'supply_powerup',
+  'supply_xp',
+  'upgrade',
+  'reroll',
+  'shrine',
+]);
+
+function sanitizeCount(raw: unknown): number {
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
+}
+
+function sanitizeBossKind(raw: unknown): BossKind | undefined {
+  return typeof raw === 'string' && VALID_BOSS_SET.has(raw) ? (raw as BossKind) : undefined;
+}
+
+function sanitizeSavedDoors(raw: unknown): ChamberDoorDef[] {
+  if (!Array.isArray(raw)) return [];
+  const doors: ChamberDoorDef[] = [];
+  for (const d of raw.slice(0, 4)) {
+    if (!d || !VALID_SIDE_SET.has(d.side) || !VALID_BIOME_SET.has(d.targetBiome)) continue;
+    const side = d.side as DoorSide;
+    const targetBossKind = sanitizeBossKind(d.targetBossKind);
+    doors.push({
+      id: doors.length + 1,
+      side,
+      ...getDoorGeometry(side),
+      targetBiome: d.targetBiome as BiomeId,
+      targetShape: sanitizeRoomShapeId(d.targetShape),
+      isBossDoor: Boolean(d.isBossDoor),
+      ...(targetBossKind ? { targetBossKind } : {}),
+      ...(d.isMerchantDoor ? { isMerchantDoor: true } : {}),
+    });
+  }
+  return doors;
+}
+
+function sanitizeSavedPedestals(raw: unknown): MerchantPedestal[] {
+  if (!Array.isArray(raw)) return [];
+  const pedestals: MerchantPedestal[] = [];
+  for (const p of raw.slice(0, 6)) {
+    if (!p || !VALID_PEDESTAL_SET.has(p.kind)) continue;
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.cost)) continue;
+    if (p.kind === 'upgrade' && !VALID_UPGRADE_SET.has(p.upgradeId)) continue;
+    if (p.kind === 'supply_powerup' && !VALID_POWERUP_SET.has(p.powerUpId)) continue;
+    if (p.kind === 'shrine' && !VALID_CURSE_SET.has(p.curseId)) continue;
+    pedestals.push({
+      id: pedestals.length + 1,
+      kind: p.kind,
+      x: p.x,
+      y: p.y,
+      cost: sanitizeCount(p.cost),
+      purchased: Boolean(p.purchased),
+      progress: 0,
+      ...(p.kind === 'upgrade' ? { upgradeId: p.upgradeId } : {}),
+      ...(p.kind === 'supply_powerup' ? { powerUpId: p.powerUpId } : {}),
+      ...(p.kind === 'shrine' ? { curseId: p.curseId } : {}),
+      label: String(p.label ?? '').slice(0, 40),
+      subLabel: String(p.subLabel ?? '').slice(0, 120),
+      accent: /^#[0-9a-f]{3,8}$/i.test(p.accent) ? p.accent : '#f4eedc',
+    });
+  }
+  return pedestals;
+}
 
 export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -551,6 +630,7 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
       : null;
 
   const pendingUpgradeIds = uniqueStrings<UpgradeId>(r.pendingUpgradeIds, VALID_UPGRADE_SET).slice(0, 3);
+  const bossKind = sanitizeBossKind(r.bossKind);
   return {
     version: 1,
     savedAt: typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : Date.now(),
@@ -581,6 +661,12 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
     endlessActive: Boolean(r.endlessActive),
     inMerchantRoom: Boolean(r.inMerchantRoom),
     ...(pendingUpgradeIds.length > 0 ? { pendingUpgradeIds } : {}),
+    ...(bossKind ? { bossKind } : {}),
+    waveCleared: Boolean(r.waveCleared),
+    doors: sanitizeSavedDoors(r.doors),
+    pedestals: sanitizeSavedPedestals(r.pedestals),
+    merchantRerollCount: sanitizeCount(r.merchantRerollCount),
+    merchantBuysInVisit: sanitizeCount(r.merchantBuysInVisit),
   };
 }
 

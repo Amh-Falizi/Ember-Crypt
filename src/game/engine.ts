@@ -23,6 +23,7 @@ import {
 import {
   clearSavedSoloRun,
   createSeededRng,
+  hashStringToSeed,
   DailyRunConfig,
   FeatId,
   getDailyRunConfig,
@@ -540,7 +541,9 @@ export class EmberCryptEngine {
   private dailyConfig: DailyRunConfig;
   private activeDailyDateKey: string | null = null;
   private runSeed = 0;
-  private runRng: () => number = Math.random;
+  /** Run state as it was when the current wave began; see saveCurrentSoloCheckpoint. */
+  private waveCheckpoint: SavedSoloRun | null = null;
+  private waveSpawnIndex = 0;
   private savedSoloRun: SavedSoloRun | null = null;
   private victoryShown = false;
   private victoryModalOpen = false;
@@ -1497,6 +1500,9 @@ export class EmberCryptEngine {
 
     if (e.repeat) return;
 
+    // Leave browser shortcuts (Ctrl+R, Cmd+M, ...) alone
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
     // Global SFX / music mute toggles
     if (key === 'm') {
       this.toggleMute();
@@ -1599,11 +1605,6 @@ export class EmberCryptEngine {
 
     if (this.isLocalCoop) {
       this.audio.unlock();
-      return;
-    }
-
-    if (key === 'r' && !this.isCoop) {
-      this.startNewRun();
       return;
     }
 
@@ -2151,11 +2152,8 @@ export class EmberCryptEngine {
     this.endlessActive = false;
     this.waveTookDamage = false;
     this.lastNearbyPedestalId = null;
-    if (this.activeDailyDateKey) {
-      this.runRng = createSeededRng(this.runSeed);
-    } else {
+    if (!this.activeDailyDateKey) {
       this.runSeed = Math.floor(Math.random() * 0xffffffff) >>> 0;
-      this.runRng = Math.random;
     }
     this.clearCurrentSoloCheckpoint();
     this.clearStoryState();
@@ -2185,7 +2183,6 @@ export class EmberCryptEngine {
     this.selectedModifier = this.dailyConfig.modifier;
     this.selectedClass = this.dailyConfig.featuredClass;
     this.runSeed = this.dailyConfig.seed;
-    this.runRng = createSeededRng(this.dailyConfig.seed);
     this.startNewRun(false);
   }
 
@@ -2195,7 +2192,6 @@ export class EmberCryptEngine {
       this.selectedModifier = this.savedSelectedModifier;
     }
     this.activeDailyDateKey = null;
-    this.runRng = Math.random;
   }
 
   public resumeSavedSoloRun(): void {
@@ -2222,10 +2218,6 @@ export class EmberCryptEngine {
     this.selectedModifier = saved.modifier;
     this.activeDailyDateKey = saved.dailyDateKey;
     this.runSeed = saved.runSeed;
-    this.runRng =
-      saved.dailyDateKey && saved.runSeed
-        ? createSeededRng((saved.runSeed ^ Math.imul(saved.wave, 2654435761)) >>> 0)
-        : Math.random;
 
     this.stats = {
       ...createInitialStats(saved.classId),
@@ -2302,38 +2294,6 @@ export class EmberCryptEngine {
     this.setChamberState(saved.biome, saved.roomShape, saved.entrySide);
     this.savedRunId = null;
     this.lastRunSnapshot = null;
-    if (saved.inMerchantRoom) {
-      this.inMerchantRoom = true;
-      this.merchantRerollCount = 0;
-      this.merchantBuysInVisit = 0;
-      this.enemies = [];
-      this.pendingSpawns = [];
-      this.pendingSpawnModifiers = [];
-      this.pillars = [];
-      this.spikes = [];
-      this.lava = [];
-      this.props = [];
-      this.isBossWave = false;
-      this.activeBossKind = undefined;
-      this.activeBossName = 'CRYPT KNIGHT';
-      this.pedestals = rollMerchantRoomPedestals(
-        this.wave,
-        0,
-        this.stats.upgrades,
-        this.activeCurses,
-        Math.random,
-        () => this.nextId++,
-        this.merchantBuysInVisit,
-        false
-      );
-      this.mode = 'playing';
-      this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
-      this.openSoloDoors(false);
-      this.saveCurrentSoloCheckpoint();
-      this.syncBodyState();
-      this.emitHud();
-      return;
-    }
     const restoredChoices = (saved.pendingUpgradeIds ?? [])
       .map((id) => UPGRADE_POOL.find((u) => u.id === id))
       .filter((u): u is UpgradeDef => Boolean(u));
@@ -2345,9 +2305,83 @@ export class EmberCryptEngine {
       this.mode = 'playing';
     }
     this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
-    this.beginWave(saved.wave);
+    if (saved.inMerchantRoom || saved.waveCleared) {
+      this.restoreClearedRoom(saved);
+    } else {
+      this.pendingForcedBossKind = saved.bossKind;
+      this.beginWave(saved.wave);
+    }
     this.syncBodyState();
     this.emitHud();
+  }
+
+  /** Puts a resumed run back in front of the open doors of a room it had already cleared. */
+  private restoreClearedRoom(saved: SavedSoloRun): void {
+    this.inMerchantRoom = Boolean(saved.inMerchantRoom);
+    this.merchantRerollCount = saved.merchantRerollCount ?? 0;
+    this.merchantBuysInVisit = saved.merchantBuysInVisit ?? 0;
+    this.waveCheckpoint = null;
+    this.pendingSpawns = [];
+    this.pendingSpawnModifiers = [];
+    this.pillars = [];
+    this.spikes = [];
+    this.lava = [];
+    this.props = [];
+    this.isBossWave = false;
+    this.activeBossKind = undefined;
+    this.activeBossName = 'CRYPT KNIGHT';
+
+    this.pedestals = (saved.pedestals ?? []).map((pk) => ({ ...pk, id: this.nextId++ }));
+    if (this.inMerchantRoom && this.pedestals.length === 0) {
+      // Saves from before the shop stock was stored
+      this.pedestals = this.rollShopPedestals();
+    }
+    if (saved.doors && saved.doors.length > 0) {
+      this.doors = saved.doors.map((d) => ({ ...d }));
+      this.doorsOpen = true;
+    } else {
+      this.openSoloDoors(!this.inMerchantRoom);
+    }
+
+    // Stand somewhere that does not immediately trigger a door or a purchase
+    const spots = [getDoorSpawnPoint(this.entrySide), { x: 160, y: 96 }, { x: 160, y: 122 }].map(
+      (pt) => resolveWorldObstacles(pt.x, pt.y, this.pRadius, this.getSolidObstacles())
+    );
+    const spot =
+      spots.find(
+        (pt) =>
+          this.doors.every(
+            (d) => Math.hypot(pt.x - d.triggerX, pt.y - d.triggerY) > DOOR_TRIGGER_RADIUS
+          ) &&
+          this.pedestals.every(
+            (pk) => pk.purchased || Math.hypot(pt.x - pk.x, pt.y - pk.y) > PEDESTAL_TRIGGER_RADIUS
+          )
+      ) ?? spots[0];
+    this.px = spot.x;
+    this.py = spot.y;
+    this.saveCurrentSoloCheckpoint();
+  }
+
+  /**
+   * RNG for one specific decision of this run. Each decision gets its own stream
+   * derived from the run seed, so results never depend on how combat played out
+   * or on whether the run was saved and resumed.
+   */
+  private seededRng(decision: string): () => number {
+    return createSeededRng(hashStringToSeed(`${this.runSeed}:${decision}`));
+  }
+
+  private rollShopPedestals(): MerchantPedestal[] {
+    return rollMerchantRoomPedestals(
+      this.wave,
+      this.merchantRerollCount,
+      this.stats.upgrades,
+      this.activeCurses,
+      this.seededRng(`shop:${this.wave}:${this.merchantRerollCount}`),
+      () => this.nextId++,
+      this.merchantBuysInVisit,
+      false
+    );
   }
 
   public continueEndlessAfterVictory(): void {
@@ -2398,11 +2432,16 @@ export class EmberCryptEngine {
     }
   }
 
+  /**
+   * Resuming mid-wave replays the wave, so mid-wave saves keep the state from the
+   * start of that wave (minus any health lost since). Otherwise the score and loot
+   * of a wave could be collected again and again by quitting and resuming.
+   */
   private saveCurrentSoloCheckpoint(): void {
     if (this.isCoop || this.isLocalCoop || this.defeatActive) return;
     if (this.mode !== 'playing' && this.mode !== 'paused' && this.mode !== 'upgrade') return;
     if (this.stats.hp <= 0) return;
-    const saved: SavedSoloRun = {
+    const live: SavedSoloRun = {
       version: 1,
       savedAt: Date.now(),
       classId: this.selectedClass,
@@ -2430,7 +2469,25 @@ export class EmberCryptEngine {
       ...(this.mode === 'upgrade' && this.upgradeChoices.length > 0
         ? { pendingUpgradeIds: this.upgradeChoices.map((u) => u.id) }
         : {}),
+      ...(this.pendingForcedBossKind ? { bossKind: this.pendingForcedBossKind } : {}),
+      ...(this.doorsOpen
+        ? {
+            waveCleared: true,
+            doors: this.doors.map((d) => ({ ...d })),
+            pedestals: this.pedestals.map((pk) => ({ ...pk })),
+            merchantRerollCount: this.merchantRerollCount,
+            merchantBuysInVisit: this.merchantBuysInVisit,
+          }
+        : {}),
     };
+    const saved: SavedSoloRun =
+      this.waveCheckpoint && !this.doorsOpen
+        ? {
+            ...this.waveCheckpoint,
+            savedAt: live.savedAt,
+            hp: Math.min(this.waveCheckpoint.hp, live.hp),
+          }
+        : live;
     this.savedSoloRun = saved;
     saveSoloRun(saved);
   }
@@ -2525,7 +2582,6 @@ export class EmberCryptEngine {
     this.selectedClass = this.savedSelectedClass;
     this.selectedModifier = this.savedSelectedModifier;
     this.activeDailyDateKey = null;
-    this.runRng = Math.random;
     this.clearStoryState();
     this.titleView = 'main';
     this.mode = 'title';
@@ -3066,7 +3122,7 @@ export class EmberCryptEngine {
     const layout = generateWaveLayout(
       waveNum,
       [{ x: this.px, y: this.py }],
-      this.runRng,
+      this.seededRng(`layout:${waveNum}`),
       this.getExtraBlockedLayoutRects(),
       this.roomShape
     );
@@ -3111,8 +3167,11 @@ export class EmberCryptEngine {
     if (!plan.isBossWave) {
       this.activeBossKind = undefined;
       this.activeBossName = 'CRYPT KNIGHT';
+    } else if (!this.pendingForcedBossKind) {
+      this.pendingForcedBossKind = pickRandomBossKind(this.seededRng(`boss:${plan.wave}`));
     }
     this.syncMusicState();
+    this.waveSpawnIndex = 0;
     this.pendingSpawns = [...plan.spawns];
     this.pendingSpawnModifiers = [...plan.spawnModifiers];
     this.hpScale = plan.hpScale;
@@ -3154,7 +3213,9 @@ export class EmberCryptEngine {
 
     this.waveTookDamage = false;
     this.applyWaveLayout(waveNum);
+    this.waveCheckpoint = null;
     this.saveCurrentSoloCheckpoint();
+    this.waveCheckpoint = this.savedSoloRun;
 
     if (this.wave > this.bestWave) {
       this.bestWave = this.wave;
@@ -3200,7 +3261,7 @@ export class EmberCryptEngine {
   ): void {
     const bossKind =
       kind === 'boss'
-        ? forcedBossKind ?? this.pendingForcedBossKind ?? pickRandomBossKind(this.runRng)
+        ? forcedBossKind ?? this.pendingForcedBossKind ?? pickRandomBossKind()
         : undefined;
     if (kind === 'boss') {
       this.pendingForcedBossKind = undefined;
@@ -3226,7 +3287,12 @@ export class EmberCryptEngine {
         sx = ca.x;
         sy = Math.max(ROOM_TOP + 18, ca.y - 36);
       } else {
-        const pt = pickShapeEnemySpawnPoint(this.roomShape, kind, [{ x: this.px, y: this.py }]);
+        const pt = pickShapeEnemySpawnPoint(
+          this.roomShape,
+          kind,
+          [{ x: this.px, y: this.py }],
+          this.seededRng(`spawn:${this.wave}:${this.waveSpawnIndex++}`)
+        );
         sx = pt.x;
         sy = pt.y;
       }
@@ -3674,7 +3740,7 @@ export class EmberCryptEngine {
       this.biome,
       this.roomShape,
       this.entrySide,
-      this.runRng,
+      this.seededRng(`doors:${this.wave}:${this.inMerchantRoom ? 'shop' : 'room'}`),
       undefined,
       allowMerchantDoor && !this.inMerchantRoom,
       this.selectedModifier
@@ -3689,7 +3755,7 @@ export class EmberCryptEngine {
       this.pedestals = rollPostBossPedestals(
         this.wave,
         this.activeCurses,
-        this.runRng,
+        this.seededRng(`rewards:${this.wave}`),
         () => this.nextId++
       );
       this.pedestalDeniedCooldown.clear();
@@ -3762,16 +3828,7 @@ export class EmberCryptEngine {
       this.isBossWave = false;
       this.activeBossKind = undefined;
       this.activeBossName = 'CRYPT KNIGHT';
-      this.pedestals = rollMerchantRoomPedestals(
-        this.wave,
-        0,
-        this.stats.upgrades,
-        this.activeCurses,
-        Math.random,
-        () => this.nextId++,
-        this.merchantBuysInVisit,
-        false
-      );
+      this.pedestals = this.rollShopPedestals();
       this.whisperedShrineIds.clear();
       this.openSoloDoors(false);
       this.openMerchantBubbleGreeting(this.wave, 1);
@@ -3878,16 +3935,7 @@ export class EmberCryptEngine {
       this.stats.coins -= pk.cost;
       this.merchantRerollCount += 1;
       const keptShrine = this.pedestals.find((p) => p.kind === 'shrine' && !p.purchased);
-      const next = rollMerchantRoomPedestals(
-        this.wave,
-        this.merchantRerollCount,
-        this.stats.upgrades,
-        this.activeCurses,
-        Math.random,
-        () => this.nextId++,
-        this.merchantBuysInVisit,
-        false
-      );
+      const next = this.rollShopPedestals();
       if (!keptShrine && next.length === 4 && next[3].kind === 'shrine') {
         next[3].purchased = true;
       }
@@ -3898,6 +3946,7 @@ export class EmberCryptEngine {
       if (this.inMerchantRoom) {
         this.setMerchantBubbleQuip('restock');
       }
+      this.saveCurrentSoloCheckpoint();
       this.emitHud();
       return true;
     }
@@ -3941,6 +3990,7 @@ export class EmberCryptEngine {
         2.6,
         { kind: 'shrine', entityId: pk.id, fallbackX: pk.x, fallbackY: pk.y, headOffsetY: 16 }
       );
+      this.saveCurrentSoloCheckpoint();
       this.emitHud();
       return false;
     }
@@ -4056,6 +4106,7 @@ export class EmberCryptEngine {
         }
         if (isChamberClearWave(this.wave, this.selectedModifier)) {
           this.openSoloDoors();
+          this.saveCurrentSoloCheckpoint();
         } else {
           this.beginWave(this.wave + 1);
         }
@@ -4697,15 +4748,17 @@ export class EmberCryptEngine {
     isCrit = false,
     fromPlayerDirect = true
   ): boolean {
-    const wasAlive = e.hp > 0 && e.dyingTimer <= 0;
+    // A single attack can land several hits (e.g. Thermal Shock, then the strike
+    // itself), so never credit a kill for an enemy that is already dead.
+    if (e.hp <= 0 || e.dyingTimer > 0) return false;
     e.hp -= amount;
     e.flashTimer = isCrit ? 0.12 : 0.08;
     e.knockX += kx;
     e.knockY += ky;
 
-    if (wasAlive && fromPlayerDirect) {
+    if (fromPlayerDirect) {
       this.incrementCombo(e.hp <= 0 ? 2 : 1);
-    } else if (wasAlive && e.hp <= 0) {
+    } else if (e.hp <= 0) {
       this.incrementCombo(1);
     }
 
@@ -6216,7 +6269,7 @@ export class EmberCryptEngine {
   private triggerLevelUp(): void {
     this.upgradeChoices = rollUpgradeChoices(
       this.stats.upgrades,
-      Math.random,
+      this.seededRng(`levelup:${this.stats.level}`),
       3,
       this.selectedClass,
       this.stats.maxHp
