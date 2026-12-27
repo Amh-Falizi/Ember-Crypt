@@ -177,6 +177,30 @@ export function getUpgradeSynergies(
       active: hasCrit && hasVamp,
       requiresLabel: 'Wrath + Vampiric Blade',
     },
+    {
+      id: 'burning_ward',
+      name: 'BURNING WARD',
+      desc: 'Ember Ward sets every foe it touches on fire.',
+      accent: '#ff9a3d',
+      active: has('ember_ward') && hasBurn,
+      requiresLabel: 'Ember Ward + Burn',
+    },
+    {
+      id: 'frozen_briar',
+      name: 'FROZEN BRIAR',
+      desc: 'Thornmail chills the foes it strikes.',
+      accent: '#7fdcff',
+      active: has('thornmail') && hasFrost,
+      requiresLabel: 'Thornmail + Frostbite/Nova',
+    },
+    {
+      id: 'headsman',
+      name: 'HEADSMAN',
+      desc: 'Executioner works on foes below half health.',
+      accent: '#c92a3e',
+      active: has('executioner') && has('patient_blade'),
+      requiresLabel: 'Executioner + Patient Blade',
+    },
   ];
 }
 

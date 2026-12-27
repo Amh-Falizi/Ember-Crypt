@@ -191,6 +191,24 @@ test('a cleared wave resumes at the same doors with its score intact', () => {
   assert.equal(e.pendingDoorTransition, null);
 });
 
+test('resuming beside boss rewards never lands on one', () => {
+  for (const shape of ['hall', 'octagon', 'diamond', 'cross', 'ember_throne']) {
+    for (const side of ['south', 'north', 'east', 'west']) {
+      let e = newRun();
+      e.setChamberState('crypt', shape, side);
+      e.beginWave(5);
+      clearWave(e);
+      // The layout that used to leave no free spot: relics by the doors, supplies in the middle
+      const relics = e.pedestals.filter((p: any) => p.kind === 'relic');
+      Object.assign(relics[0], { x: 160, y: 126 });
+      Object.assign(relics[1], { x: 160, y: 58 });
+      e = quitAndResume(e);
+      e.updateSoloPedestals(0.1);
+      assert.ok(e.pedestals.every((p: any) => p.progress === 0), `${shape} from the ${side}`);
+    }
+  }
+});
+
 test('post-boss rewards survive a resume and are not bought by accident', () => {
   let e = newRun();
   e.beginWave(5);
@@ -515,4 +533,49 @@ test('solo: decoy, lava, spikes and exploding enemies work', () => {
   e.updateLava(0.01);
   assert.equal(e.stats.hp, 4);
   assert.equal(e.lava.length, 0);
+});
+
+test('solo: ward, thorns, charged attack, falling embers and mending work', () => {
+  const e = newRun();
+  Object.assign(e, { pendingSpawns: [], enemies: [], projectiles: [], lava: [], spikes: [], pillars: [], props: [], shiftBlocks: [] });
+  const foe = (x: number, y: number) => {
+    e.spawnEnemy('skeleton', x, y);
+    return Object.assign(e.enemies.at(-1), { x, y, hp: 500, maxHp: 500, spawnAnimTimer: 0 });
+  };
+  const reset = (upgrades: any) => {
+    e.enemies = [];
+    e.stats.upgrades = upgrades;
+    Object.assign(e, { px: 160, py: 96, invulnTimer: 0, facingAngle: 0 });
+  };
+
+  reset({ ember_ward: 1 });
+  const angle = e.elapsedTime * 3.4;
+  const touched = foe(160 + Math.cos(angle) * 25, 96 + Math.sin(angle) * 25);
+  e.updatePlayer(0.0001);
+  assert.ok(touched.hp < 500);
+
+  reset({ thornmail: 1 });
+  const attacker = foe(180, 96);
+  e.damagePlayer(1, 180, 96);
+  assert.ok(attacker.hp < 500);
+
+  const strike = (rest: number) => {
+    reset({ patient_blade: 1 });
+    const target = foe(172, 96);
+    Object.assign(e, { restTimer: rest, slashBuffer: 0.1, slashCooldown: 0, attackStep: 0, combo: 0 });
+    e.updatePlayer(0.0001);
+    return 500 - target.hp;
+  };
+  assert.ok(strike(2) > strike(0) * 1.6);
+
+  reset({ falling_embers: 1 });
+  const struck = foe(240, 96);
+  e.fallTimer = 99;
+  e.updatePlayer(0.0001);
+  assert.ok(struck.hp < 500);
+
+  reset({ battle_mend: 2 });
+  e.stats.hp = 3;
+  for (let t = 0; t < 1.3; t += 0.1) e.updateWaveSpawns(0.1);
+  assert.equal(e.stats.hp, 5);
 });

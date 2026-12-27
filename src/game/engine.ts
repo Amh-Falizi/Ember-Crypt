@@ -248,7 +248,7 @@ import {
   relicDamageMult,
   RelicId,
   rollRelicPedestals,
-  canEatLava,
+  canHeal,
   isStabbed,
   spendHourglass,
   spikeStabDamage,
@@ -257,6 +257,19 @@ import {
   WINTER_CROWN_RADIUS,
   RELIC_DEFS,
 } from './relics';
+import {
+  applyExecute,
+  chargeAttack,
+  FALL_RADIUS,
+  getSkills,
+  getWardOrbs,
+  HEAVY_REST_SECONDS,
+  skillDamage,
+  SkillFx,
+  THORNS_RADIUS,
+  WARD_HIT_SECONDS,
+  WARD_ORB_RADIUS,
+} from './skills';
 import { getTyrantPhase, stepEmberTyrant } from './tyrant';
 import {
   NetEvent,
@@ -297,6 +310,7 @@ interface EnemyEntity {
   bossAction?: 'slam' | 'charge' | 'ring' | 'erupt' | 'volley' | 'summon' | 'blink' | 'spore';
   tyrantPhase?: number;
   spikeTimer?: number;
+  wardTimer?: number;
   x: number;
   y: number;
   vx: number;
@@ -648,6 +662,10 @@ export class EmberCryptEngine {
   private flameDropTimer = 0;
   private vampKillCounter = 0;
   private comboGuardCharges = 0;
+  /** Seconds since the last attack, for Patient Blade. */
+  private restTimer = 0;
+  private fallTimer = 0;
+  private emberStreaks: { x: number; y: number; timer: number }[] = [];
   private combo = 0;
   private maxCombo = 0;
   private comboTierIndex = 0;
@@ -1464,6 +1482,9 @@ export class EmberCryptEngine {
           this.spawnBurst(ev.x, ev.y, 6, PALETTE_HEX.steel, 44, 1);
           this.spawnFloatText('BLOCK', ev.x, ev.y - 12, PALETTE_HEX.steel);
           this.audio.sfxHit();
+          break;
+        case 'skill_fx':
+          this.playSkillFx(ev);
           break;
         case 'relic_fx':
           this.playRelicFx(ev);
@@ -2429,9 +2450,15 @@ export class EmberCryptEngine {
     }
 
     // Stand somewhere that does not immediately trigger a door or a purchase
-    const spots = [getDoorSpawnPoint(this.entrySide), { x: 160, y: 96 }, { x: 160, y: 122 }].map(
-      (pt) => resolveWorldObstacles(pt.x, pt.y, this.pRadius, this.getSolidObstacles())
-    );
+    const spots = [
+      getDoorSpawnPoint(this.entrySide),
+      { x: 160, y: 96 },
+      { x: 160, y: 122 },
+      { x: 84, y: 108 },
+      { x: 236, y: 108 },
+      { x: 84, y: 76 },
+      { x: 236, y: 76 },
+    ].map((pt) => resolveWorldObstacles(pt.x, pt.y, this.pRadius, this.getSolidObstacles()));
     const spot =
       spots.find(
         (pt) =>
@@ -4296,6 +4323,11 @@ export class EmberCryptEngine {
         if (!this.waveTookDamage) {
           this.announceFeat('unscathed_wave');
         }
+        const mend = this.stats.upgrades.battle_mend ?? 0;
+        if (mend > 0 && canHeal(this.stats, this.selectedModifier)) {
+          this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + mend);
+          this.playSkillFx({ fx: 'mend', x: this.px, y: this.py });
+        }
         if (!this.victoryShown && isVictoryMilestoneWave(this.wave, this.selectedModifier)) {
           this.victoryShown = true;
           this.victoryModalOpen = true;
@@ -4444,11 +4476,17 @@ export class EmberCryptEngine {
       }
     }
 
+    this.updateSkills(derived, dt);
+
     // Attack trigger
     if (this.slashBuffer > 0 && this.slashCooldown <= 0) {
       this.slashBuffer = 0;
       this.slashCooldown = derived.slashCooldown;
-      this.performAttack(derived);
+      const { heavyMult } = getSkills(this.stats.upgrades);
+      const heavy = heavyMult > 1 && this.restTimer >= HEAVY_REST_SECONDS;
+      this.restTimer = 0;
+      if (heavy) this.playSkillFx({ fx: 'heavy', x: this.px, y: this.py, radius: 26 });
+      this.performAttack(heavy ? chargeAttack(derived, heavyMult) : derived);
     }
 
     let vx = 0;
@@ -4506,6 +4544,103 @@ export class EmberCryptEngine {
     );
     this.px = next.x;
     this.py = next.y;
+  }
+
+  /** Upgrades that act on their own: Ember Ward and Falling Embers. */
+  private updateSkills(derived: ReturnType<typeof computeDerivedCombat>, dt: number): void {
+    this.restTimer += dt;
+    const skills = getSkills(this.stats.upgrades, this.activeCurses);
+    const foes = this.enemies.filter((e) => e.dyingTimer <= 0 && !(e.spawnAnimTimer && e.spawnAnimTimer > 0));
+
+    for (const orb of getWardOrbs({ x: this.px, y: this.py }, skills.wardOrbs, this.elapsedTime)) {
+      for (const e of foes) {
+        if (e.dyingTimer > 0 || (e.wardTimer ?? 0) > 0) continue;
+        if (Math.hypot(e.x - orb.x, e.y - orb.y) > e.radius + WARD_ORB_RADIUS) continue;
+        e.wardTimer = WARD_HIT_SECONDS;
+        if (skills.wardIgnites) {
+          e.burnTimer = Math.max(e.burnTimer, 2);
+          e.burnTickDamage = Math.max(e.burnTickDamage, skillDamage(derived, 0.2));
+        }
+        const away = normalizeVector(e.x - orb.x, e.y - orb.y);
+        const push = e.kind === 'boss' ? 0 : 50;
+        this.damageEnemy(e, skillDamage(derived, 0.35), away.x * push, away.y * push, '#ff9a3d', false, false);
+      }
+      this.projectiles = this.projectiles.filter((pr) => {
+        if (pr.owner !== 'enemy') return true;
+        if (Math.hypot(pr.x - orb.x, pr.y - orb.y) > WARD_ORB_RADIUS + 3) return true;
+        this.playSkillFx({ fx: 'block', x: pr.x, y: pr.y });
+        return false;
+      });
+    }
+
+    if (skills.fallSeconds > 0 && foes.length > 0) {
+      this.fallTimer += dt;
+      if (this.fallTimer >= skills.fallSeconds) {
+        this.fallTimer = 0;
+        const { x, y } = foes[Math.floor(Math.random() * foes.length)];
+        this.playSkillFx({ fx: 'fall', x: x, y: y, radius: FALL_RADIUS });
+        for (const e of foes) {
+          if (Math.hypot(e.x - x, e.y - y) > FALL_RADIUS + e.radius) continue;
+          this.damageEnemy(e, skillDamage(derived, skills.fallMult), 0, 0, '#e86a24', false, false);
+        }
+      }
+    }
+  }
+
+  /** Thornmail: being hurt strikes back at everything close. */
+  private triggerThorns(): void {
+    const skills = getSkills(this.stats.upgrades, this.activeCurses);
+    if (skills.thornsMult <= 0) return;
+    const derived = computeDerivedCombat(
+      this.stats.upgrades,
+      this.selectedClass,
+      this.activePowerUp?.id ?? null,
+      this.activeCurses,
+      this.selectedModifier,
+      relicDamageMult(this.relics, this.stats, this.stats.coins)
+    );
+    const at: Vec2 = { x: this.px, y: this.py };
+    this.playSkillFx({ fx: 'thorns', x: at.x, y: at.y, radius: THORNS_RADIUS });
+    for (const e of [...this.enemies]) {
+      if (e.dyingTimer > 0 || Math.hypot(e.x - at.x, e.y - at.y) > THORNS_RADIUS + e.radius) continue;
+      if (skills.thornsChill) {
+        e.slowTimer = Math.max(e.slowTimer, 2);
+        e.slowFactor = Math.min(e.slowFactor, 0.55);
+      }
+      const away = normalizeVector(e.x - at.x, e.y - at.y);
+      const push = e.kind === 'boss' ? 0 : 90;
+      this.damageEnemy(e, skillDamage(derived, skills.thornsMult), away.x * push, away.y * push, '#6de058', false, false);
+    }
+  }
+
+  private playSkillFx(ev: { fx: SkillFx; x: number; y: number; radius?: number }): void {
+    const color = {
+      thorns: PALETTE_HEX.slime,
+      heavy: PALETTE_HEX.gold,
+      fall: PALETTE_HEX.ember,
+      mend: PALETTE_HEX.slime,
+      block: PALETTE_HEX.ember,
+    }[ev.fx];
+    this.spawnBurst(ev.x, ev.y, ev.fx === 'block' ? 5 : 12, color, 56);
+    if (ev.radius) {
+      this.burstRings.push({
+        x: ev.x,
+        y: ev.y,
+        maxRadius: ev.radius,
+        timer: 0.26,
+        duration: 0.26,
+        outerColor: color,
+        innerColor: PALETTE_HEX.gold,
+      });
+    }
+    if (ev.fx === 'fall') {
+      this.emberStreaks.push({ x: ev.x, y: ev.y, timer: 0.22 });
+      this.audio.sfxFireball();
+    } else if (ev.fx === 'heavy') {
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.25);
+    } else if (ev.fx === 'mend') {
+      this.spawnFloatText('MENDED', ev.x, ev.y - 14, color);
+    }
   }
 
   private performAttack(derived: ReturnType<typeof computeDerivedCombat>): void {
@@ -4966,6 +5101,7 @@ export class EmberCryptEngine {
     // A single attack can land several hits (e.g. Thermal Shock, then the strike
     // itself), so never credit a kill for an enemy that is already dead.
     if (e.hp <= 0 || e.dyingTimer > 0) return false;
+    if (fromPlayerDirect) amount = applyExecute(amount, e, this.stats.upgrades);
     e.hp -= amount;
     e.flashTimer = isCrit ? 0.12 : 0.08;
     e.knockX += kx;
@@ -5286,6 +5422,7 @@ export class EmberCryptEngine {
       this.resetCombo();
     }
     this.audio.sfxHurt();
+    this.triggerThorns();
     this.spawnBurst(this.px, this.py, 12, PALETTE_HEX.crimson, 65);
     this.spawnFloatText(`-${amount}`, this.px, this.py - 10, PALETTE_HEX.crimson);
 
@@ -5392,7 +5529,7 @@ export class EmberCryptEngine {
           this.audio.sfxLavaSizzle();
         }
       } else if (this.relics.includes('toad_gullet')) {
-        if (canEatLava(this.stats, this.selectedModifier) && !this.doorsOpen) {
+        if (canHeal(this.stats, this.selectedModifier) && !this.doorsOpen) {
           this.stats.hp += 1;
           this.lava = this.lava.filter((l) => l !== pool);
           this.playRelicFx({ relicId: 'toad_gullet', x: this.px, y: this.py });
@@ -5588,6 +5725,7 @@ export class EmberCryptEngine {
       e.facingLeft = aimAt.x < e.x;
       e.cooldown = Math.max(0, e.cooldown - dt);
       e.spikeTimer = Math.max(0, (e.spikeTimer ?? 0) - dt);
+      e.wardTimer = Math.max(0, (e.wardTimer ?? 0) - dt);
 
       let moveX = 0;
       let moveY = 0;
@@ -6674,6 +6812,8 @@ export class EmberCryptEngine {
       this.slashes[i].timer -= dt;
       if (this.slashes[i].timer <= 0) this.slashes.splice(i, 1);
     }
+    for (const s of this.emberStreaks) s.timer -= dt;
+    this.emberStreaks = this.emberStreaks.filter((s) => s.timer > 0);
     for (let i = this.burstRings.length - 1; i >= 0; i--) {
       this.burstRings[i].timer -= dt;
       if (this.burstRings[i].timer <= 0) this.burstRings.splice(i, 1);
@@ -6889,6 +7029,15 @@ export class EmberCryptEngine {
 
     // 7. Afterimages from dash
     this.drawRelicAura(ctx, this.relics, [{ x: this.px, y: this.py }], this.decoy);
+    if (this.heroDeathTimer <= 0) {
+      this.drawSkillAura(
+        ctx,
+        { x: this.px, y: this.py },
+        this.stats.upgrades,
+        this.elapsedTime,
+        getSkills(this.stats.upgrades).heavyMult > 1 && this.restTimer >= HEAVY_REST_SECONDS
+      );
+    }
     for (const ai of this.afterimages) {
       const alpha = (ai.life / ai.maxLife) * 0.45;
       ctx.save();
@@ -7436,6 +7585,15 @@ export class EmberCryptEngine {
 
   private drawBurstRings(ctx: CanvasRenderingContext2D): void {
     drawBurstRingsImpl(ctx, this.burstRings);
+    for (const s of this.emberStreaks) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, s.timer / 0.22);
+      ctx.fillStyle = PALETTE_HEX.ember;
+      ctx.fillRect(Math.round(s.x) - 2, Math.round(s.y) - 70, 4, 70);
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(Math.round(s.x) - 1, Math.round(s.y) - 70, 2, 72);
+      ctx.restore();
+    }
   }
 
   private drawFinisherPrimedGlint(ctx: CanvasRenderingContext2D, x: number, y: number): void {
@@ -7705,6 +7863,36 @@ export class EmberCryptEngine {
       for (const e of livingEnemies) {
         drawChevron(e.x, e.y, PALETTE_HEX.crimson, 46);
       }
+    }
+  }
+
+  /** Ember Ward's circling embers, and the glint that says Patient Blade is ready. */
+  private drawSkillAura(
+    ctx: CanvasRenderingContext2D,
+    hero: Vec2,
+    upgrades: Partial<Record<UpgradeId, number>>,
+    elapsed: number,
+    heavyReady: boolean
+  ): void {
+    if (heavyReady) {
+      ctx.save();
+      ctx.globalAlpha = 0.55 + Math.sin(this.elapsedTime * 8) * 0.25;
+      ctx.strokeStyle = PALETTE_HEX.gold;
+      ctx.beginPath();
+      ctx.ellipse(Math.round(hero.x), Math.round(hero.y) + 5, 10, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const orb of getWardOrbs(hero, upgrades.ember_ward ?? 0, elapsed)) {
+      const x = Math.round(orb.x);
+      const y = Math.round(orb.y);
+      ctx.fillStyle = PALETTE_HEX.crimson;
+      ctx.fillRect(x - 3, y - 2, 6, 4);
+      ctx.fillRect(x - 2, y - 3, 4, 6);
+      ctx.fillStyle = PALETTE_HEX.ember;
+      ctx.fillRect(x - 2, y - 2, 4, 4);
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(x - 1, y - 1, 2, 2);
     }
   }
 
@@ -8609,6 +8797,16 @@ export class EmberCryptEngine {
 
     // Afterimages
     this.drawRelicAura(ctx, snap.relics ?? [], snap.players.filter((p) => !p.downed), snap.decoy);
+    for (const p of snap.players) {
+      if (p.downed) continue;
+      this.drawSkillAura(
+        ctx,
+        p,
+        p.activeUpgrades ?? snap.activeUpgrades,
+        snap.elapsedTime,
+        Boolean(p.heavyReady)
+      );
+    }
     for (const ai of this.afterimages) {
       ctx.save();
       ctx.globalAlpha = (ai.life / ai.maxLife) * 0.4;

@@ -247,6 +247,57 @@ export const PixelUpgradeIcon: React.FC<{ id: UpgradeId; className?: string }> =
           <path d="M7 2h2v2h2v4H9v2H7V2z" fill="#f4eedc" />
         </svg>
       );
+    case 'ember_ward':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M4 4h4v5H4V4z" fill="#9ea2b8" />
+          <path d="M5 3h2v2H5V3z" fill="#f4eedc" />
+          <path d="M0 5h3v3H0V5zM9 2h3v3H9V2zM8 9h3v3H8V9z" fill="#e86a24" />
+          <path d="M1 6h1v1H1V6zM10 3h1v1h-1V3zM9 10h1v1H9v-1z" fill="#f7cf4f" />
+        </svg>
+      );
+    case 'thornmail':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M2 2h8v5H9v2H8v1H4V9H3V7H2V2z" fill="#3f7a3a" />
+          <path d="M3 3h6v4H8v2H4V7H3V3z" fill="#6de058" />
+          <path d="M0 4h2v1H0V4zM10 4h2v1h-2V4zM5 0h2v2H5V0zM1 9h2v1H1V9zM9 9h2v1H9V9z" fill="#f4eedc" />
+        </svg>
+      );
+    case 'patient_blade':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M8 1h3v3h-1v1H9v1H8v1H7v1H5V6h1V5h1V4h1V1z" fill="#f4eedc" />
+          <path d="M3 6h2v2h2v2H5V9H4V8H3V6z" fill="#f7cf4f" />
+          <path d="M1 9h2v2H1V9z" fill="#8d48c4" />
+          <path d="M1 1h3v1H1V1zM1 3h2v1H1V3z" fill="#f7cf4f" />
+        </svg>
+      );
+    case 'executioner':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M5 1h2v10H5V1z" fill="#7a4a2b" />
+          <path d="M7 2h3v1h1v4h-1v1H7V2z" fill="#9ea2b8" />
+          <path d="M2 3h3v4H2V3z" fill="#6b5d7a" />
+          <path d="M10 3h1v4h-1V3z" fill="#c92a3e" />
+        </svg>
+      );
+    case 'battle_mend':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M2 2h3v1h2V2h3v1h1v3h-1v1H9v1H8v1H7v1H5V9H4V8H3V7H2V6H1V3h1V2z" fill="#ff6b81" />
+          <path d="M5 4h2v1h1v2H7v1H5V7H4V5h1V4z" fill="#f4eedc" />
+        </svg>
+      );
+    case 'falling_embers':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M8 0h3v2h-1v1H9v1H8V0zM4 2h2v2H5v1H4V2z" fill="#e86a24" />
+          <path d="M5 5h3v1h1v3H8v1H4V9H3V7h1V6h1V5z" fill="#c92a3e" />
+          <path d="M5 7h2v2H5V7z" fill="#f7cf4f" />
+          <path d="M1 11h10v1H1v-1z" fill="#463959" />
+        </svg>
+      );
     case 'gilded_greed':
       return (
         <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
