@@ -19,8 +19,11 @@ run is available every day.
   tiers, with lava pools, spike traps, shifting blocks, and environmental
   hazards.
 - **Builds and progression** — character classes, upgrade synergies, curses,
-  merchant pedestals, boss encounters, and feats that unlock classes and
+  relics won from bosses, merchant pedestals, and feats that unlock classes and
   starting upgrades.
+- **Bosses and a final fight** — five wardens guard the crypt, tougher enemies
+  join from wave 10, and the Ember Tyrant waits at wave 20. Endless mode opens
+  once it falls.
 - **Daily runs and leaderboards** — seeded daily runs with daily and
   modifier-based high-score boards, plus saved solo-run progress.
 - **Local couch co-op** — play with multiple local players on remappable

@@ -210,7 +210,7 @@ export function isStabbed(
   e: Vec2 & { kind: EnemyKind; dyingTimer: number; spikeTimer?: number },
   spike: Vec2
 ): boolean {
-  if (e.kind === 'bat' || e.dyingTimer > 0 || (e.spikeTimer ?? 0) > 0) return false;
+  if (e.kind === 'bat' || e.kind === 'lanternWisp' || e.dyingTimer > 0 || (e.spikeTimer ?? 0) > 0) return false;
   return e.x > spike.x - 1 && e.x < spike.x + 17 && e.y > spike.y - 1 && e.y < spike.y + 17;
 }
 

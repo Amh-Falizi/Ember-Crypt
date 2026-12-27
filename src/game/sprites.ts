@@ -1,5 +1,5 @@
 import { PALETTE } from './palette';
-import { BiomeFoeKind, ClassId, PowerUpId } from './rules';
+import { BiomeFoeKind, ClassId, DeepFoeKind, PowerUpId } from './rules';
 
 export interface SpriteVariant {
   canvas: HTMLCanvasElement;
@@ -67,7 +67,7 @@ export interface SpriteBank {
   volatile: SpriteVariant[];
   volatileLunge: SpriteVariant;
   volatileDeath: SpriteVariant[];
-  biomeFoes: Record<BiomeFoeKind, BiomeFoeSprites>;
+  biomeFoes: Record<BiomeFoeKind | DeepFoeKind, BiomeFoeSprites>;
   floors: HTMLCanvasElement[];
   wallTop: HTMLCanvasElement;
   wallFront: HTMLCanvasElement;
@@ -3271,6 +3271,354 @@ const CAP_DEATH_1 = [
 ];
 
 // ============================================================
+// DEEP FOES (16x16) — Gravebinder, Crypt Colossus, Lantern Wisp
+// ============================================================
+const GRAVEBINDER_COLORS: Record<string, string> = { g: '#8dffc4', d: '#2f6b5a', p: '#4f9c80' };
+const COLOSSUS_COLORS: Record<string, string> = { s: '#8f96ad', p: '#c3cbdc', d: '#5c6178' };
+
+const BINDER_0 = [
+  '................',
+  '.....kkkkkk.....',
+  '....kddddddk....',
+  '...kddddddddk...',
+  '...kdkkkkkkdk...',
+  '...kdkgkkgkdk...',
+  '...kdkkkkkkdk...',
+  '...kkddddddkk...',
+  '..kpkddbbddkpk..',
+  '.kppkdbbbbdkppk.',
+  '.kppkddbbddkppk.',
+  '.kbkkddddddkkbk.',
+  '..kkddddddddkk..',
+  '...kdpddddpdk...',
+  '...kdpddddpdk...',
+  '...kkkkkkkkkk...',
+];
+
+const BINDER_1 = [
+  '................',
+  '................',
+  '.....kkkkkk.....',
+  '....kddddddk....',
+  '...kddddddddk...',
+  '...kdkkkkkkdk...',
+  '...kdkgkkgkdk...',
+  '...kdkkkkkkdk...',
+  '..kpkddddddkpk..',
+  '.kppkdbbbbdkppk.',
+  '.kppkddbbddkppk.',
+  '.kbkkddddddkkbk.',
+  '..kkddddddddkk..',
+  '...kdpddddpdk...',
+  '..kddpddddpddk..',
+  '..kkkkkkkkkkkk..',
+];
+
+const BINDER_WINDUP = [
+  '................',
+  '.g...kkkkkk...g.',
+  'ggg.kddddddk.ggg',
+  '.g.kddddddddk.g.',
+  '.kbkdkkkkkkdkbk.',
+  '.kpkdkggggkdkpk.',
+  '.kpkdkkkkkkdkpk.',
+  '.kppkddddddkppk.',
+  '..kpkddbbddkpk..',
+  '...kkdbbbbdkk...',
+  '...kkddbbddkk...',
+  '...kkddddddkk...',
+  '...kddddddddk...',
+  '...kdpddddpdk...',
+  '...kdpddddpdk...',
+  '...kkkkkkkkkk...',
+];
+
+const BINDER_REST = [
+  '................',
+  '.....kkkkkk.....',
+  '....kddddddk....',
+  '...kddddddddk...',
+  '...kdkkkkkkdk...',
+  '...kdkpkkpkdk...',
+  '...kdkkkkkkdk...',
+  '...kkddddddkk...',
+  '...kkddbbddkk...',
+  '..kpkdbbbbdkpk..',
+  '..kpkddbbddkpk..',
+  '..kpkddddddkpk..',
+  '..kbkddddddkbk..',
+  '...kkpddddpkk...',
+  '...kdpddddpdk...',
+  '...kkkkkkkkkk...',
+];
+
+const BINDER_D0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '....kkkkkkkk....',
+  '...kddddddddk...',
+  '...kdkkkkkkdk...',
+  '...kdkpkkpkdk...',
+  '..kkddddddddkk..',
+  '.kppkddbbddkppk.',
+  '.kbkddddddddkbk.',
+  '..kkkkkkkkkkkk..',
+];
+
+const BINDER_D1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '...kkkkkkkkkk...',
+  '..kddbddddbddk..',
+  '.kkkkkkkkkkkkkk.',
+];
+
+const COLOSSUS_0 = [
+  '....kkkkkkkk....',
+  '...kssssssssk...',
+  '...kskksskksk...',
+  '...ksoksskosk...',
+  '...kssssssssk...',
+  '.kkkkkkkkkkkkkk.',
+  'kssskssssssksssk',
+  'ksspksskksskpssk',
+  'kspdkskookskdpsk',
+  'ksskksskksskkssk',
+  'kpdkksssssskkdpk',
+  'ksskkkppppkkkssk',
+  'kssk.kpkkpk.kssk',
+  '.kk.ksskkssk.kk.',
+  '....kspkkpsk....',
+  '...kkkkkkkkkk...',
+];
+
+const COLOSSUS_1 = [
+  '................',
+  '....kkkkkkkk....',
+  '...kssssssssk...',
+  '...kskksskksk...',
+  '...ksoksskosk...',
+  '...kssssssssk...',
+  '.kkkkkkkkkkkkkk.',
+  'kssskssssssksssk',
+  'ksspksskksskpssk',
+  'kspdkskookskdpsk',
+  'ksskksskksskkssk',
+  'kpdkksssssskkdpk',
+  'ksskkkppppkkkssk',
+  'ksskksskksskkssk',
+  '.kkkksskksskkkk.',
+  '..kkkkkkkkkkkk..',
+];
+
+const COLOSSUS_WINDUP = [
+  '.kkkkkkkkkkkkkk.',
+  'kssksssssssskssk',
+  'ksskskksskkskssk',
+  'kspksoksskoskpsk',
+  'kpdksssssssskdpk',
+  'ksskkkkkkkkkkssk',
+  '.kskssskksssksk.',
+  '..kksskooksskk..',
+  '...ksskookssk...',
+  '...kssskksssk...',
+  '...kssssssssk...',
+  '...kkkppppkkk...',
+  '...kskpkkpksk...',
+  '...kssk..kssk...',
+  '...ksspkkpssk...',
+  '...kkkkkkkkkk...',
+];
+
+const COLOSSUS_REST = [
+  '................',
+  '................',
+  '................',
+  '....kkkkkkkk....',
+  '...kssssssssk...',
+  '...kskksskksk...',
+  '...kskksskksk...',
+  '.kkksssssssskkk.',
+  'ksskkkkkkkkkkssk',
+  'ksskskyyyykskssk',
+  'kspkksyooyskkpsk',
+  'kpdkksyyyyskkdpk',
+  'ksskksssssskkssk',
+  'ksskkkppppkkkssk',
+  'ksssksskkssksssk',
+  '.kkkkkkkkkkkkkk.',
+];
+
+const COLOSSUS_D0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '...kkkkkkkkkk...',
+  '..kssskkkksssk..',
+  '..kskksssskksk..',
+  '.kksssskksssskk.',
+  'ksskkkyooykkkssk',
+  'ksspkssyysskpssk',
+  'kpskksssssskkspk',
+  '.kkkkkkkkkkkkkk.',
+];
+
+const COLOSSUS_D1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '..kk.kkkkkk.kk..',
+  '.ksskksssskkssk.',
+  'kspskspsspskspsk',
+  'kkkkkkkkkkkkkkkk',
+];
+
+const WISP_0 = [
+  '................',
+  '......kkkk......',
+  '.....kpkkpk.....',
+  '......kkkk......',
+  '....kkppppkk....',
+  '...kppppppppk...',
+  '...kkkkkkkkkk...',
+  '...kooyyyyook...',
+  '...koyybbyyok...',
+  '...koybbbbyok...',
+  '...koyybbyyok...',
+  '...kooyyyyook...',
+  '...kkkkkkkkkk...',
+  '....kppppppk....',
+  '.....kkkkkk.....',
+  '......kook......',
+];
+
+const WISP_1 = [
+  '................',
+  '......kkkk......',
+  '.....kpkkpk.....',
+  '......kkkk......',
+  '....kkppppkk....',
+  '...kppppppppk...',
+  '...kkkkkkkkkk...',
+  '...koooyyoook...',
+  '...kooyyyyook...',
+  '...koyybbyyok...',
+  '...kooyyyyook...',
+  '...koooyyoook...',
+  '...kkkkkkkkkk...',
+  '....kppppppk....',
+  '.....kkkkkk.....',
+  '.......kk.......',
+];
+
+const WISP_WINDUP = [
+  '................',
+  '......kkkk......',
+  '.y...kpkkpk...y.',
+  '......kkkk......',
+  '.y..kkppppkk..y.',
+  '...kppppppppk...',
+  '..kkkkkkkkkkkk..',
+  'y.kyybbbbbbyyk.y',
+  '..kybbbbbbbbyk..',
+  'y.kbbbbbbbbbbk.y',
+  '..kybbbbbbbbyk..',
+  'y.kyybbbbbbyyk.y',
+  '..kkkkkkkkkkkk..',
+  '.y..kppppppk..y.',
+  '.....kkkkkk.....',
+  '.y....kook....y.',
+];
+
+const WISP_REST = [
+  '................',
+  '......kkkk......',
+  '.....kpkkpk.....',
+  '......kkkk......',
+  '....kkppppkk....',
+  '...kppppppppk...',
+  '...kkkkkkkkkk...',
+  '...krrrrrrrrk...',
+  '...krroooorrk...',
+  '...kroooooork...',
+  '...krroooorrk...',
+  '...krrrrrrrrk...',
+  '...kkkkkkkkkk...',
+  '....kppppppk....',
+  '.....kkkkkk.....',
+  '.......kk.......',
+];
+
+const WISP_D0 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '......kkkk......',
+  '....kkppppkk....',
+  '...kkpkppkpkk...',
+  '..krkrroorrkrk..',
+  '..kkrkooookrkk..',
+  '...krrkrrkrrk...',
+  '...kkkkkkkkkk...',
+];
+
+const WISP_D1 = [
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '................',
+  '...k..kkkk..k...',
+  '..kp.kppppk.pk..',
+  '..kkrkkrrkkrkk..',
+  '.kpkkkpkkpkkkpk.',
+];
+
+// ============================================================
 // RIME RAM (16x16, facing right)
 // ============================================================
 const RAM_0 = [
@@ -3593,6 +3941,42 @@ export function getSpriteBank(): SpriteBank {
           death1: RAM_DEATH_1,
         },
         RIME_RAM_COLORS
+      ),
+      gravebinder: buildFoeSet(
+        {
+          idle0: BINDER_0,
+          idle1: BINDER_1,
+          windup: BINDER_WINDUP,
+          attack: BINDER_REST,
+          recover: BINDER_REST,
+          death0: BINDER_D0,
+          death1: BINDER_D1,
+        },
+        GRAVEBINDER_COLORS
+      ),
+      cryptColossus: buildFoeSet(
+        {
+          idle0: COLOSSUS_0,
+          idle1: COLOSSUS_1,
+          windup: COLOSSUS_WINDUP,
+          attack: COLOSSUS_REST,
+          recover: COLOSSUS_REST,
+          death0: COLOSSUS_D0,
+          death1: COLOSSUS_D1,
+        },
+        COLOSSUS_COLORS
+      ),
+      lanternWisp: buildFoeSet(
+        {
+          idle0: WISP_0,
+          idle1: WISP_1,
+          windup: WISP_WINDUP,
+          attack: WISP_REST,
+          recover: WISP_REST,
+          death0: WISP_D0,
+          death1: WISP_D1,
+        },
+        {}
       ),
     },
     floors: [

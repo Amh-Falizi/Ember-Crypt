@@ -269,6 +269,9 @@ export const CODEX_ENEMIES: readonly CodexEnemyDef[] = [
   { kind: 'tombShade', name: 'TOMB SHADE', trait: 'Crypt only. Fades away and strikes from the marked spot.', accent: '#b79bf0' },
   { kind: 'sporecap', name: 'SPORECAP', trait: 'Moss only. Its spore cloud hurts you and heals foes.', accent: '#e0668c' },
   { kind: 'rimeRam', name: 'RIME RAM', trait: 'Frost only. Charges, bounces off walls, then gets dizzy.', accent: '#8fd3f0' },
+  { kind: 'gravebinder', name: 'GRAVEBINDER', trait: 'Wave 10+. Raises the dead, who fall when it does.', accent: '#6fe0a8' },
+  { kind: 'cryptColossus', name: 'CRYPT COLOSSUS', trait: 'Wave 10+. Armour halves damage until it slams and rests.', accent: '#c3cbdc' },
+  { kind: 'lanternWisp', name: 'LANTERN WISP', trait: 'Wave 10+. Marks a line, then burns it. Walls stop the beam.', accent: '#ffe08a' },
 ];
 
 export interface CodexBossDef {
