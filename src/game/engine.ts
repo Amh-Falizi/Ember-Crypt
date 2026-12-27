@@ -40,6 +40,8 @@ import {
   SavedSoloRun,
   saveProgression,
   saveSoloRun,
+  getUnlockedStartingUpgrades,
+  isClassUnlocked,
   unlockFeat,
 } from './progression';
 import {
@@ -552,6 +554,7 @@ export class EmberCryptEngine {
   private waveTookDamage = false;
   private recentFeat: FeatId | null = null;
   private recentFeatTimer = 0;
+  private featToastQueue: FeatId[] = [];
   private lastNearbyPedestalId: number | null = null;
 
   private nextId = 1;
@@ -729,7 +732,14 @@ export class EmberCryptEngine {
     this.localInput = new LocalInputManager(this.localControlSettings);
     this.localRoster = loadLocalRoster();
     this.localConnectedPads = this.localInput.getConnectedPads();
-    this.progression = loadProgression();
+    this.progression = loadProgression(records.highScore > 0 || records.bestWave > 0);
+    // Saved right away so later co-op scores don't look like an older save
+    saveProgression(this.progression);
+    if (!isClassUnlocked(this.progression, this.selectedClass)) {
+      this.selectedClass = 'knight';
+      this.savedSelectedClass = 'knight';
+      this.stats = createInitialStats('knight');
+    }
     this.dailyConfig = getDailyRunConfig();
     this.savedSoloRun = loadSavedSoloRun();
 
@@ -2076,6 +2086,10 @@ export class EmberCryptEngine {
     this.keysHeld.clear();
     this.clearVirtualInputs();
 
+    // Daily runs lend out their featured class, locked or not
+    if (!this.activeDailyDateKey && !isClassUnlocked(this.progression, this.selectedClass)) {
+      this.selectedClass = 'knight';
+    }
     this.stats = createInitialStats(this.selectedClass);
     if (this.selectedModifier === 'glass_cannon') {
       this.stats.maxHp = computeGlassCannonMaxHp(this.stats.maxHp);
@@ -2168,6 +2182,7 @@ export class EmberCryptEngine {
     }
     this.clearCurrentSoloCheckpoint();
     this.clearStoryState();
+    this.applyStartingUpgrade();
     this.progression.totalRuns += 1;
     saveProgression(this.progression);
     this.mode = 'playing';
@@ -2421,10 +2436,40 @@ export class EmberCryptEngine {
     this.emitHud();
   }
 
-  private announceFeat(id: FeatId): void {
-    if (!unlockFeat(this.progression, id)) return;
+  /** Daily runs skip this so that everyone plays the same run. */
+  private applyStartingUpgrade(): void {
+    const id = this.progression.startingUpgrade;
+    if (!id || this.activeDailyDateKey) return;
+    this.stats = applyUpgrade(this.stats, id, this.selectedClass);
+    if (id === 'combo_guard') this.comboGuardCharges += 1;
+    if (!this.progression.discoveredUpgrades.includes(id)) {
+      this.progression.discoveredUpgrades.push(id);
+    }
+  }
+
+  public setStartingUpgrade(id: UpgradeId | null): void {
+    if (id && !getUnlockedStartingUpgrades(this.progression).includes(id)) return;
+    if (this.progression.startingUpgrade === id) return;
+    this.progression.startingUpgrade = id;
+    saveProgression(this.progression);
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
+  /** Feats earned together are shown one after another, as each names a reward. */
+  private showFeatToast(id: FeatId): void {
+    if (this.recentFeat !== null) {
+      this.featToastQueue.push(id);
+      return;
+    }
     this.recentFeat = id;
     this.recentFeatTimer = 3.4;
+  }
+
+  private announceFeat(id: FeatId): void {
+    if (!unlockFeat(this.progression, id)) return;
+    this.showFeatToast(id);
     saveProgression(this.progression);
     this.audio.sfxPowerUp?.();
   }
@@ -2734,7 +2779,7 @@ export class EmberCryptEngine {
 
   public setSelectedClass(classId: ClassId): void {
     const next = sanitizeClassId(classId);
-    if (this.selectedClass === next) return;
+    if (this.selectedClass === next || !isClassUnlocked(this.progression, next)) return;
     this.selectedClass = next;
     this.savedSelectedClass = next;
     this.stats = createInitialStats(next);
@@ -3645,7 +3690,9 @@ export class EmberCryptEngine {
     if (this.recentFeatTimer > 0) {
       this.recentFeatTimer = Math.max(0, this.recentFeatTimer - dt);
       if (this.recentFeatTimer <= 0 && this.recentFeat !== null) {
+        const nextFeat = this.featToastQueue.shift();
         this.recentFeat = null;
+        if (nextFeat) this.showFeatToast(nextFeat);
         this.emitHud();
       }
     }
@@ -4920,10 +4967,7 @@ export class EmberCryptEngine {
         { kind: 'boss', fallbackX: e.x, fallbackY: e.y, headOffsetY: 18 }
       );
       const unlocked = recordProgressionBossDefeated(this.progression, e.bossKind);
-      if (unlocked.length > 0) {
-        this.recentFeat = unlocked[unlocked.length - 1];
-        this.recentFeatTimer = 3.4;
-      }
+      for (const id of unlocked) this.showFeatToast(id);
       saveProgression(this.progression);
     }
     const modScoreMult = RUN_MODIFIER_DEFS[this.selectedModifier].scoreMult;

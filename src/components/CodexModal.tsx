@@ -5,6 +5,7 @@ import {
   CURSE_DEFS,
   CURSE_ORDER,
   FEAT_DEFS,
+  getFeatRewardLabel,
   ProgressionData,
   createEmptyProgression,
 } from '../game/progression';
@@ -141,6 +142,9 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                       </div>
                       <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
                         {feat.desc}
+                      </p>
+                      <p className="text-[6px] sm:text-[7px] leading-relaxed" style={{ color: earned ? '#6de058' : '#9ea2b8' }}>
+                        {earned ? 'UNLOCKED' : 'UNLOCKS'} · {getFeatRewardLabel(feat)}
                       </p>
                     </div>
                   </div>

@@ -5,6 +5,9 @@ import {
   STANDARD_VICTORY_WAVE,
   createEmptyProgression,
   createSeededRng,
+  FEAT_DEFS,
+  getAdjacentUnlockedClass,
+  getFeatRewardLabel,
   getDailyRunConfig,
   getDailyScoresForDate,
   getUpgradeSynergies,
@@ -19,7 +22,7 @@ import {
   sanitizeSavedSoloRun,
   unlockFeat,
 } from './progression';
-import { BOSS_KINDS } from './rules';
+import { BOSS_KINDS, CLASS_ORDER } from './rules';
 
 test('seeded RNG is deterministic for the same seed and bounded to [0, 1)', () => {
   const s1 = hashStringToSeed('ember-crypt-daily:2026-12-22');
@@ -306,4 +309,20 @@ test('sanitizeSavedSoloRun validates fields and rejects invalid versions', () =>
   });
   assert.equal(merchantAndUpgrades?.inMerchantRoom, true);
   assert.deepEqual(merchantAndUpgrades?.pendingUpgradeIds, ['frostbite', 'wrath', 'iron_edge']);
+});
+
+test('every feat has its own reward, and every class but the Knight is behind one', () => {
+  const labels = FEAT_DEFS.map(getFeatRewardLabel);
+  assert.equal(new Set(labels).size, FEAT_DEFS.length);
+  const classes = FEAT_DEFS.flatMap((f) => (f.reward.kind === 'class' ? [f.reward.classId] : []));
+  assert.deepEqual([...classes].sort(), CLASS_ORDER.filter((c) => c !== 'knight').sort());
+});
+
+test('keyboard class selection skips locked classes in both directions', () => {
+  const prog = createEmptyProgression();
+  assert.equal(getAdjacentUnlockedClass(prog, 'knight', 1), 'knight');
+  unlockFeat(prog, 'boss_slayer');
+  assert.equal(getAdjacentUnlockedClass(prog, 'knight', 1), 'mage');
+  assert.equal(getAdjacentUnlockedClass(prog, 'knight', -1), 'mage');
+  assert.equal(getAdjacentUnlockedClass(prog, 'mage', 1), 'knight');
 });

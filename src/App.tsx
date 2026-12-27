@@ -31,11 +31,13 @@ import {
 } from './game/localInput';
 import {
   CURSE_DEFS,
+  createEmptyProgression,
   FEAT_DEFS,
+  getAdjacentUnlockedClass,
+  getFeatRewardLabel,
 } from './game/progression';
 import {
   CLASS_DEFS,
-  CLASS_ORDER,
   COMBO_BREAK_CUE_MIN,
   COMBO_TIERS,
   createEmptyModifierScores,
@@ -46,6 +48,7 @@ import {
   POWERUP_EXPIRE_WARN_SECONDS,
 } from './game/rules';
 
+const EMPTY_PROGRESSION = createEmptyProgression();
 const INITIAL_RECORDS = loadRecords();
 
 const INITIAL_HUD: HudSnapshot = {
@@ -157,6 +160,8 @@ export default function App() {
     }
   };
 
+  const progression = hud.progression ?? EMPTY_PROGRESSION;
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -259,14 +264,10 @@ export default function App() {
         setTitleStep('main');
       } else if (code === 'ArrowLeft' || key === 'a') {
         e.preventDefault();
-        const cur = CLASS_ORDER.indexOf(hud.selectedClass);
-        const next = CLASS_ORDER[(cur + CLASS_ORDER.length - 1) % CLASS_ORDER.length];
-        engineRef.current?.setSelectedClass(next);
+        engineRef.current?.setSelectedClass(getAdjacentUnlockedClass(progression, hud.selectedClass, -1));
       } else if (code === 'ArrowRight' || key === 'd') {
         e.preventDefault();
-        const cur = CLASS_ORDER.indexOf(hud.selectedClass);
-        const next = CLASS_ORDER[(cur + 1) % CLASS_ORDER.length];
-        engineRef.current?.setSelectedClass(next);
+        engineRef.current?.setSelectedClass(getAdjacentUnlockedClass(progression, hud.selectedClass, 1));
       } else if ((code === 'Enter' || code === 'Space') && !(target instanceof HTMLButtonElement)) {
         e.preventDefault();
         requestNewRunWithIntro('solo');
@@ -275,7 +276,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.mode, hud.selectedClass, hud.storyText, introMode, showCodexModal, showCoopLobby, showControlsModal, showOptionsModal, showScoresModal, titleStep]);
+  }, [hud.mode, hud.selectedClass, hud.storyText, introMode, showCodexModal, showCoopLobby, showControlsModal, showOptionsModal, showScoresModal, titleStep, progression]);
 
   const prevComboRef = useRef(0);
   const prevModeRef = useRef(hud.mode);
@@ -747,6 +748,11 @@ export default function App() {
                   <span className="text-[7px] sm:text-[8px] pixel-text-shadow leading-none" style={{ color: feat.accent }}>
                     {feat.name}
                   </span>
+                  {!(feat.reward.kind === 'class' && progression.allClassesUnlocked) && (
+                    <span className="text-[6px] sm:text-[7px] text-[#6de058] leading-none">
+                      NEW · {getFeatRewardLabel(feat)}
+                    </span>
+                  )}
                 </div>
               </div>
             );
@@ -830,7 +836,9 @@ export default function App() {
             <ClassSelectModal
               selectedClass={hud.selectedClass}
               activeModifier={hud.activeModifier}
+              progression={progression}
               onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
+              onSelectStartingUpgrade={(id) => engineRef.current?.setStartingUpgrade(id)}
               onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
               onStartRun={() => {
                 requestNewRunWithIntro('solo');

@@ -336,3 +336,68 @@ test('losing window focus pauses a run and never unpauses it', () => {
   window.dispatchEvent(new Event('blur'));
   assert.equal(title.mode, 'title');
 });
+
+const PROGRESSION_KEY = 'ember_crypt_progression_v1';
+const RECORDS_KEY = 'ember_crypt_records_v1';
+
+test('unlocks: a new player starts with the Knight and earns the other classes', () => {
+  const e = newEngine();
+  for (const id of ['rogue', 'archer', 'mage']) {
+    e.setSelectedClass(id);
+    assert.equal(e.selectedClass, 'knight', `${id} is locked`);
+  }
+  e.announceFeat('unscathed_wave');
+  e.setSelectedClass('rogue');
+  assert.equal(e.selectedClass, 'rogue');
+  assert.equal(newEngine().selectedClass, 'rogue', 'the unlock is saved');
+});
+
+test('unlocks: players from before unlocks existed keep every class', () => {
+  store.set(PROGRESSION_KEY, JSON.stringify({ totalRuns: 3, unlockedFeats: [] }));
+  store.set(RECORDS_KEY, JSON.stringify({ selectedClass: 'mage' }));
+  assert.equal(newEngine().selectedClass, 'mage');
+  assert.equal(newEngine().selectedClass, 'mage', 'still open after the save is upgraded');
+
+  store.clear();
+  store.set(RECORDS_KEY, JSON.stringify({ selectedClass: 'archer', bestWave: 4 }));
+  assert.equal(newEngine().selectedClass, 'archer', 'scores without progression count too');
+});
+
+test('unlocks: the daily run lends its class but does not unlock it', () => {
+  const e = newEngine();
+  e.startDailyRun();
+  assert.equal(e.selectedClass, e.dailyConfig.featuredClass);
+  e.returnToTitle();
+  assert.equal(e.selectedClass, 'knight');
+
+  e.selectedClass = 'mage';
+  e.startNewRun();
+  assert.equal(e.selectedClass, 'knight');
+});
+
+test('unlocks: a starting upgrade needs its feat, applies each run, and skips dailies', () => {
+  const e = newEngine();
+  e.setStartingUpgrade('combo_guard');
+  assert.equal(e.progression.startingUpgrade, null);
+
+  e.announceFeat('combo_legend');
+  e.setStartingUpgrade('combo_guard');
+  for (let run = 0; run < 2; run++) {
+    e.startNewRun();
+    assert.deepEqual(e.stats.upgrades, { combo_guard: 1 });
+    assert.equal(e.comboGuardCharges, 1);
+  }
+  assert.deepEqual(quitAndResume(e).stats.upgrades, { combo_guard: 1 }, 'not applied twice on resume');
+
+  e.startDailyRun();
+  assert.deepEqual(e.stats.upgrades, {});
+});
+
+test('unlocks: feats earned together are each announced', () => {
+  const e = newRun();
+  e.announceFeat('first_blood');
+  e.announceFeat('boss_slayer');
+  assert.equal(e.recentFeat, 'first_blood');
+  for (let i = 0; i < 80 && e.recentFeat === 'first_blood'; i++) e.update(0.05);
+  assert.equal(e.recentFeat, 'boss_slayer');
+});
