@@ -1,0 +1,2 @@
+# The offline build is generated, so leave it out of the language stats
+release/ember-crypt-offline.html linguist-generated
