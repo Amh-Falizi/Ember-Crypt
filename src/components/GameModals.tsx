@@ -654,7 +654,7 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
         {/* Live Animated Hero Spotlight + Unboxed Stat Readout */}
         <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6 px-2 py-1">
           <div className="w-24 h-24 shrink-0 flex items-center justify-center bg-[#120c1c] shadow-[inset_0_0_0_2px_#463959]">
-            <HeroPreviewCanvas classId={selectedClass} className="w-20 h-20" />
+            <HeroPreviewCanvas classId={selectedClass} className="w-24 h-24" />
           </div>
 
           <div className="flex-1 flex flex-col items-center sm:items-start gap-2.5 text-center sm:text-left min-w-0">

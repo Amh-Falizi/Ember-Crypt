@@ -403,10 +403,10 @@ export const PixelClassIcon: React.FC<{ id: ClassId; className?: string }> = ({
       return (
         <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
           <path d="M1 3h2l3 3-1 1-3-3H1V3z" fill="#f4eedc" />
-          <rect x="1" y="5" width="2" height="1" fill="#6de058" />
+          <rect x="1" y="5" width="2" height="1" fill="#f7cf4f" />
           <rect x="0" y="6" width="2" height="2" fill="#6e3c24" />
           <path d="M11 3H9L6 6l1 1 3-3h1V3z" fill="#f4eedc" />
-          <rect x="9" y="5" width="2" height="1" fill="#6de058" />
+          <rect x="9" y="5" width="2" height="1" fill="#f7cf4f" />
           <rect x="10" y="6" width="2" height="2" fill="#6e3c24" />
         </svg>
       );

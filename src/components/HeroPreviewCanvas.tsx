@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { ClassId } from '../game/rules';
-import { getHeroSpritesForClassAndSlot } from '../game/sprites';
+import { getHeroSpritesForClassAndSlot, HERO_FRAME_SIZE } from '../game/heroSprites';
 
 interface HeroPreviewCanvasProps {
   classId: ClassId;
@@ -42,16 +42,16 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
 
     const drawFrame = () => {
       ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, 24, 24);
+      ctx.clearRect(0, 0, HERO_FRAME_SIZE, HERO_FRAME_SIZE);
 
       // Subtle grounded pedestal glow & contact shadow
       ctx.save();
       ctx.fillStyle = glowColor ?? '#e86a24';
       ctx.globalAlpha = 0.22;
-      ctx.fillRect(4, 17, 16, 4);
+      ctx.fillRect(4, 24, 24, 5);
       ctx.restore();
       ctx.fillStyle = 'rgba(13, 8, 20, 0.65)';
-      ctx.fillRect(7, 18, 10, 3);
+      ctx.fillRect(9, 25, 14, 3);
 
       let variant;
       if (attackTimer > 0 && !reducedMotion) {
@@ -64,10 +64,7 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
         variant = heroSet.downIdle[idleFrame];
       }
 
-      const pad = variant.height > 16 ? (variant.height - 16) / 2 : 0;
-      const dx = Math.round(12 - variant.width / 2);
-      const dy = Math.round(20 - variant.height + pad);
-      ctx.drawImage(variant.canvas, dx, dy);
+      ctx.drawImage(variant.canvas, 0, 3);
     };
 
     const loop = (now: number) => {
@@ -106,8 +103,8 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
   return (
     <canvas
       ref={canvasRef}
-      width={24}
-      height={24}
+      width={HERO_FRAME_SIZE}
+      height={HERO_FRAME_SIZE}
       aria-label={`${classId} animated preview`}
       className={`pixel-canvas block ${className}`}
     />
