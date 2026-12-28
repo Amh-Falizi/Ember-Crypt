@@ -17,6 +17,10 @@ function createWindow() {
     },
   });
 
+  // The window only ever shows the game: no pop-ups, no other pages
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+
   Menu.setApplicationMenu(null);
   win.loadFile(path.join(__dirname, '..', 'release', 'ember-crypt-offline.html'));
 }
