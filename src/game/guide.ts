@@ -1,4 +1,10 @@
-import { formatPadButton, PadBindings } from './localInput';
+import {
+  formatKeyCode,
+  formatPadButton,
+  formatSoloMoveKeys,
+  KeyBindings,
+  PadBindings,
+} from './localInput';
 
 // ============================================================
 // FIRST-RUN GUIDE: one short hint at a time, each shown once
@@ -108,19 +114,23 @@ export function sanitizeGuideSeen(raw: unknown, hasPlayedBefore: boolean): Guide
 export function getGuideText(
   step: GuideStepId,
   input: GuideInput,
-  pad: Pick<PadBindings, 'attack' | 'dash'>
+  pad: Pick<PadBindings, 'attack' | 'dash'>,
+  keys: KeyBindings
 ): string {
   switch (step) {
-    case 'move':
+    case 'move': {
       if (input === 'touch') return 'Use the arrow buttons to move';
-      return input === 'pad' ? 'Left stick to move' : 'WASD or arrow keys to move';
+      if (input === 'pad') return 'Left stick to move';
+      const move = formatSoloMoveKeys(keys);
+      return move === 'ARROWS' ? 'Arrow keys to move' : `${move} or arrow keys to move`;
+    }
     case 'attack':
       if (input === 'touch') return 'Tap A to attack';
-      return input === 'pad' ? `${formatPadButton(pad.attack)} to attack` : 'Space to attack';
+      return `${input === 'pad' ? formatPadButton(pad.attack) : formatKeyCode(keys.attack)} to attack`;
     case 'dash': {
       const tail = 'to dash. Nothing can hurt you during a dash';
       if (input === 'touch') return `Tap B ${tail}`;
-      return input === 'pad' ? `${formatPadButton(pad.dash)} ${tail}` : `Shift ${tail}`;
+      return `${input === 'pad' ? formatPadButton(pad.dash) : formatKeyCode(keys.dash)} ${tail}`;
     }
     case 'pedestal':
       return 'Stand on a pedestal to take what it holds. The price is in gold';

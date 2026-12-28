@@ -12,6 +12,7 @@ import {
   MAX_INITIALS_LEN,
   qualifiesForHighScores,
   RUN_MODIFIER_DEFS,
+  applyModifierMaxHp,
   RUN_MODIFIER_ORDER,
   RunModifierId,
   sanitizeInitials,
@@ -42,6 +43,8 @@ import {
 } from './PixelIcons';
 import {
   ConnectedPadInfo,
+  getSoloKeyHelp,
+  KeyBindings,
   LocalControlSettings,
   LocalRosterSlot,
 } from '../game/localInput';
@@ -51,10 +54,11 @@ const ClassSelectorRow: React.FC<{
   selected: ClassId;
   progression: ProgressionData;
   onSelect: (id: ClassId) => void;
+  modifier: RunModifierId;
   compact?: boolean;
-}> = ({ selected, progression, onSelect, compact = false }) => (
+}> = ({ selected, progression, onSelect, modifier, compact = false }) => (
   <div
-    className={`grid grid-cols-4 w-full ${compact ? 'gap-1.5' : 'gap-2 sm:gap-2.5 max-w-xl'}`}
+    className={`grid grid-cols-4 w-full ${compact ? 'gap-1.5' : 'gap-2 sm:gap-2.5'}`}
     role="radiogroup"
     aria-label="Choose character class"
   >
@@ -62,7 +66,8 @@ const ClassSelectorRow: React.FC<{
       const def = CLASS_DEFS[id];
       const active = selected === id;
       const unlockFeat = isClassUnlocked(progression, id) ? null : getClassUnlockFeat(id);
-      const fullSlots = Math.ceil(def.maxHp / 2);
+      const maxHp = applyModifierMaxHp(def.maxHp, modifier);
+      const fullSlots = Math.ceil(maxHp / 2);
       return (
         <button
           key={id}
@@ -108,9 +113,9 @@ const ClassSelectorRow: React.FC<{
               {def.weapon}
             </span>
           )}
-          <div className="flex items-center gap-0.5 mt-0.5" aria-label={`${def.maxHp / 2} hearts`}>
+          <div className="flex items-center gap-0.5 mt-0.5" aria-label={`${maxHp / 2} hearts`}>
             {Array.from({ length: fullSlots }).map((_, i) => {
-              const rem = def.maxHp - i * 2;
+              const rem = maxHp - i * 2;
               const heartState = rem >= 2 ? 'full' : rem === 1 ? 'half' : 'empty';
               return (
                 <PixelHeart
@@ -188,13 +193,13 @@ const RunModifierRow: React.FC<{
         <span className="text-[#9ea2b8] tracking-wide">
           MODIFIER · <strong className="font-normal" style={{ color: activeDef.accent }}>{activeDef.name}</strong>
         </span>
-        <span className="text-[#d6cfe3] truncate text-right">
+        <span className="text-[#d6cfe3] sm:truncate text-right">
           {activeDef.desc}
-          {activeDef.scoreMult > 1 ? ` · ${activeDef.scoreMult.toFixed(2).replace(/\.?0+$/, '')}× SCORE` : ''}
+          {activeDef.scoreMult !== 1 ? ` · ${activeDef.scoreMult.toFixed(2).replace(/\.?0+$/, '')}× SCORE` : ''}
         </span>
       </div>
       <div
-        className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 w-full"
+        className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 w-full"
         role="radiogroup"
         aria-label="Run modifier"
       >
@@ -275,7 +280,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
       </div>
 
       <div
-        className="grid grid-cols-4 sm:grid-cols-7 gap-1"
+        className="grid grid-cols-4 sm:grid-cols-8 gap-1"
         role="tablist"
         aria-label="High score modifier mode"
       >
@@ -420,6 +425,7 @@ interface TitleOverlayProps {
   hud: HudSnapshot;
   onPlay: () => void;
   onResumeRun?: () => void;
+  soloKeys: KeyBindings;
   onResumeCoop?: () => void;
   onStartDaily?: () => void;
   onOpenCodex?: () => void;
@@ -431,6 +437,7 @@ interface TitleOverlayProps {
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hud,
   onPlay,
+  soloKeys,
   onResumeRun,
   onResumeCoop,
   onStartDaily,
@@ -444,6 +451,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const featCount = hud.progression?.unlockedFeats.length ?? 0;
   const savedRun = hud.savedSoloRun ?? null;
   const savedCoop = hud.savedCoopRun ?? null;
+  const keyHelp = getSoloKeyHelp(soloKeys);
   const dailyConfig = hud.dailyConfig ?? null;
 
   return (
@@ -576,7 +584,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
       {/* Single flat borderless control hint line */}
       <div className="hidden sm:block text-ui-9 text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
-        WASD/ARROWS MOVE · SPACE/Z/J ATTACK · SHIFT/X/K DASH · C/L AIM · ESC PAUSE · M SFX · N MUSIC
+        {keyHelp.move} MOVE · {keyHelp.attack} ATTACK · {keyHelp.dash} DASH · {keyHelp.aim} AIM · ESC PAUSE ·
+        M SFX · N MUSIC
       </div>
       <div className="sm:hidden text-ui-7 text-[#9ea2b8] pixel-text-shadow text-center tracking-wide">
         TOUCH CONTROLS ENABLE IN RUN
@@ -607,7 +616,8 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
   onBack,
 }) => {
   const def = CLASS_DEFS[selectedClass];
-  const fullSlots = Math.ceil(def.maxHp / 2);
+  const maxHp = applyModifierMaxHp(def.maxHp, activeModifier);
+  const fullSlots = Math.ceil(maxHp / 2);
   const speedPct = Math.round(def.speedMult * 100);
   const atkLabel = def.attackStyle === 'melee' ? 'MELEE' : 'RANGED';
 
@@ -619,10 +629,19 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
       aria-label="Choose Hero Class"
     >
       <div className="pixel-panel-gold w-full max-w-2xl max-h-full overflow-y-auto p-4 sm:p-5 flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="text-xs sm:text-base text-[#f7cf4f] pixel-text-shadow">
+        <div className="flex items-center justify-between gap-4 short:sticky short:-top-5 short:z-10 short:-mt-2 short:py-2 short:bg-[#1a1226]">
+          <h2 className="mr-auto text-xs sm:text-base text-[#f7cf4f] pixel-text-shadow">
             CHOOSE HERO
           </h2>
+          <div className="hidden short:block shrink-0">
+            <button
+              type="button"
+              onClick={onStartRun}
+              className="pixel-btn px-5 py-2 text-ui-10 uppercase whitespace-nowrap"
+            >
+              Start Run
+            </button>
+          </div>
           <button
             type="button"
             onClick={onBack}
@@ -651,9 +670,9 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-1" aria-label={`${def.maxHp / 2} starting hearts`}>
+            <div className="flex items-center gap-1" aria-label={`${maxHp / 2} starting hearts`}>
               {Array.from({ length: fullSlots }).map((_, i) => {
-                const rem = def.maxHp - i * 2;
+                const rem = maxHp - i * 2;
                 const heartState = rem >= 2 ? 'full' : rem === 1 ? 'half' : 'empty';
                 return (
                   <PixelHeart
@@ -686,7 +705,12 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
         </div>
 
         {/* 4-Class Selection Strip */}
-        <ClassSelectorRow selected={selectedClass} progression={progression} onSelect={onSelectClass} />
+        <ClassSelectorRow
+          selected={selectedClass}
+          progression={progression}
+          onSelect={onSelectClass}
+          modifier={activeModifier}
+        />
 
         <StartingUpgradeRow progression={progression} onSelect={onSelectStartingUpgrade} />
 
@@ -694,7 +718,7 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
         <RunModifierRow selected={activeModifier} onSelect={onSelectModifier} compact />
 
         {/* Start Action & Quiet Control Hint, kept in view when the panel scrolls */}
-        <div className="sticky -bottom-4 sm:-bottom-5 -mb-4 sm:-mb-5 pb-4 pt-2 bg-[#1a1226] flex flex-col items-center gap-2">
+        <div className="short:hidden sticky -bottom-4 sm:-bottom-5 -mb-4 sm:-mb-5 pb-4 pt-2 bg-[#1a1226] flex flex-col items-center gap-2">
           <button
             type="button"
             data-start="true"

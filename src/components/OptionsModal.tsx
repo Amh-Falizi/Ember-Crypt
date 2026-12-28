@@ -10,6 +10,7 @@ import {
   restoreBackup,
 } from '../game/backup';
 import { GUIDE_STEPS } from '../game/guide';
+import { getSoloKeyHelp, KeyBindings } from '../game/localInput';
 import { ScreenShakeMode, TextSize, TouchControlsMode } from '../game/rules';
 import { PWAInstallButton } from './PWAStatus';
 
@@ -17,6 +18,7 @@ export type OptionsTab = 'audio' | 'display' | 'controls' | 'data';
 
 interface OptionsModalProps {
   hud: HudSnapshot;
+  soloKeys: KeyBindings;
   activeTab?: OptionsTab;
   onTabChange?: (tab: OptionsTab) => void;
   onToggleSfx: () => void;
@@ -224,6 +226,7 @@ function SegmentedRow<T extends string>({
 
 export const OptionsModal: React.FC<OptionsModalProps> = ({
   hud,
+  soloKeys,
   activeTab,
   onTabChange,
   onToggleSfx,
@@ -279,6 +282,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [confirmClear, onClose]);
 
+  const keyHelp = getSoloKeyHelp(soloKeys);
   const musicPct = Math.round((hud.musicVolume ?? 1) * 100);
   const sfxPct = Math.round((hud.sfxVolume ?? 1) * 100);
 
@@ -512,13 +516,13 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
             <div className="flex flex-col gap-3">
               <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-ui-7 sm:text-ui-8">
                 <span className="text-[#9ea2b8]">MOVE</span>
-                <span className="text-[#f4eedc] text-right">WASD / ARROWS</span>
+                <span className="text-[#f4eedc] text-right">{keyHelp.move}</span>
                 <span className="text-[#9ea2b8]">ATTACK</span>
-                <span className="text-[#f4eedc] text-right">SPACE / Z / J</span>
+                <span className="text-[#f4eedc] text-right">{keyHelp.attack}</span>
                 <span className="text-[#9ea2b8]">DASH</span>
-                <span className="text-[#f4eedc] text-right">SHIFT / X / K</span>
+                <span className="text-[#f4eedc] text-right">{keyHelp.dash}</span>
                 <span className="text-[#9ea2b8]">AIM</span>
-                <span className="text-[#f4eedc] text-right">C / L (HOLD)</span>
+                <span className="text-[#f4eedc] text-right">{keyHelp.aim} (HOLD)</span>
                 <span className="text-[#9ea2b8]">PAUSE</span>
                 <span className="text-[#f4eedc] text-right">ESC / P</span>
                 <span className="text-[#9ea2b8]">AUDIO</span>
@@ -527,7 +531,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
 
               <div className="pt-2 border-t border-[#2e223d] flex flex-col gap-2">
                 <p className="text-ui-6 sm:text-ui-7 text-[#9ea2b8] leading-relaxed">
-                  Customize couch co-op keyboards & gamepads:
+                  Change the keys and gamepad buttons:
                 </p>
                 <button
                   type="button"

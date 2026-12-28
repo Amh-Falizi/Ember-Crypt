@@ -961,12 +961,13 @@ export function rollUpgradeChoices(
   count = 3,
   classId?: ClassId,
   currentMaxHp?: number,
-  excludeIds?: ReadonlySet<UpgradeId>
+  excludeIds?: ReadonlySet<UpgradeId>,
+  modifier: RunModifierId = 'standard'
 ): UpgradeDef[] {
   const heartCapped =
     classId !== undefined &&
     currentMaxHp !== undefined &&
-    currentMaxHp >= CLASS_DEFS[classId].maxHpCap;
+    currentMaxHp >= applyModifierMaxHp(CLASS_DEFS[classId].maxHpCap, modifier);
 
   const eligible = UPGRADE_POOL.filter((u) => {
     if (u.id === 'max_heart' && heartCapped) return false;
@@ -1264,7 +1265,7 @@ export function buildWavePlan(
   const isBossWave = modifier === 'boss_rush' ? true : w % 5 === 0;
   const spawns: EnemyKind[] = [];
   const spawnModifiers: SpawnModifier[] = [];
-  const hpScale = computeEnemyHpScale(w, playerLevel, false);
+  const hpScale = computeEnemyHpScale(w, playerLevel, false) * getModifierEnemyHpMult(modifier);
   const rawSpeedScale = Math.min(1.55, 1 + (w - 1) * 0.045);
   const speedScale = modifier === 'fast_waves' ? Math.min(1.85, rawSpeedScale * 1.22) : rawSpeedScale;
 
@@ -3589,6 +3590,7 @@ export function createEmptyModifierScores(): Record<RunModifierId, LocalScoreEnt
     no_hearts: [],
     hyper_gold: [],
     glass_cannon: [],
+    easy: [],
   };
 }
 
@@ -4150,6 +4152,7 @@ export function rollMerchantRoomPedestals(
 // ============================================================
 
 export type RunModifierId =
+  | 'easy'
   | 'standard'
   | 'fast_waves'
   | 'boss_rush'
@@ -4168,6 +4171,7 @@ export interface RunModifierDef {
 
 export const RUN_MODIFIER_ORDER: readonly RunModifierId[] = [
   'standard',
+  'easy',
   'fast_waves',
   'boss_rush',
   'no_hearts',
@@ -4183,6 +4187,14 @@ export const RUN_MODIFIER_DEFS: Record<RunModifierId, RunModifierDef> = {
     desc: 'Classic crypt run',
     scoreMult: 1.0,
     accent: '#f7cf4f',
+  },
+  easy: {
+    id: 'easy',
+    name: 'EASY',
+    shortLabel: 'EASY',
+    desc: 'More hearts, softer hits',
+    scoreMult: 0.5,
+    accent: '#6de058',
   },
   fast_waves: {
     id: 'fast_waves',
@@ -4229,6 +4241,7 @@ export const RUN_MODIFIER_DEFS: Record<RunModifierId, RunModifierDef> = {
 export function sanitizeRunModifier(raw: unknown): RunModifierId {
   if (
     raw === 'standard' ||
+    raw === 'easy' ||
     raw === 'fast_waves' ||
     raw === 'boss_rush' ||
     raw === 'no_hearts' ||
@@ -4242,6 +4255,29 @@ export function sanitizeRunModifier(raw: unknown): RunModifierId {
 
 export function computeGlassCannonMaxHp(baseMaxHp: number): number {
   return Math.max(2, Math.floor(baseMaxHp / 2));
+}
+
+/** Easy gives two more hearts, on top of a class's usual limit. */
+const EASY_BONUS_HP = 4;
+const EASY_ENEMY_HP_MULT = 0.8;
+
+export function applyModifierMaxHp(baseMaxHp: number, modifier: RunModifierId): number {
+  if (modifier === 'glass_cannon') return computeGlassCannonMaxHp(baseMaxHp);
+  return modifier === 'easy' ? baseMaxHp + EASY_BONUS_HP : baseMaxHp;
+}
+
+export function getModifierEnemyHpMult(modifier: RunModifierId): number {
+  return modifier === 'easy' ? EASY_ENEMY_HP_MULT : 1;
+}
+
+/** On Easy no single hit takes more than half a heart. */
+export function getHitDamage(amount: number, modifier: RunModifierId): number {
+  return modifier === 'easy' ? Math.min(1, amount) : amount;
+}
+
+/** How long a hero cannot be hurt again after a hit. */
+export function getHitInvulnSeconds(modifier: RunModifierId): number {
+  return modifier === 'easy' ? 1.4 : 0.85;
 }
 
 export const SHIELDBEARER_BLOCK_HALF_ARC = Math.PI * 0.42;

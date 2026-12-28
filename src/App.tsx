@@ -821,6 +821,7 @@ export default function App() {
           {/* Screens & Modals */}
           {hud.mode === 'title' && !hud.startingRun && !showCoopLobby && titleStep === 'main' && !showCodexModal && !showScoresModal && (
             <TitleOverlay
+              soloKeys={localControls.solo}
               hud={hud}
               onPlay={() => {
                 engineRef.current?.playMenuClick();
@@ -1058,6 +1059,7 @@ export default function App() {
 
       {showControlsModal && (
         <ControlsRemapModal
+          initialTab={showCoopLobby || hud.isLocalCoop ? 'kb' : 'solo'}
           settings={localControls}
           connectedPads={hud.localConnectedPads ?? []}
           onSave={(next) => {
@@ -1077,6 +1079,7 @@ export default function App() {
 
       {showOptionsModal && !showControlsModal && (
         <OptionsModal
+          soloKeys={localControls.solo}
           hud={hud}
           activeTab={optionsTab}
           onTabChange={setOptionsTab}

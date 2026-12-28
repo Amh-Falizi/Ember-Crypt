@@ -36,7 +36,10 @@ import {
   COMBO_TIERS,
   computeDerivedCombat,
   computeEnemyHpScale,
-  computeGlassCannonMaxHp,
+  applyModifierMaxHp,
+  getHitDamage,
+  getHitInvulnSeconds,
+  getModifierEnemyHpMult,
   computeShatterDamage,
   computeThermalShockDamage,
   computeWildfireDamage,
@@ -446,7 +449,7 @@ export class CoopRoom {
 
   private getEffectiveMaxHp(classId: ClassId, bonusMaxHp: number, cursePenalty = 0): number {
     const raw = Math.min(CLASS_DEFS[classId].maxHpCap, CLASS_DEFS[classId].maxHp + bonusMaxHp);
-    const modBase = this.modifier === 'glass_cannon' ? computeGlassCannonMaxHp(raw) : raw;
+    const modBase = applyModifierMaxHp(raw, this.modifier);
     return Math.max(2, modBase - cursePenalty);
   }
 
@@ -645,7 +648,8 @@ export class CoopRoom {
         3,
         p.classId,
         p.maxHp,
-        claimedIds
+        claimedIds,
+        this.modifier
       );
       this.playerUpgradeChoices.set(p.id, choices);
       for (const c of choices) {
@@ -1654,7 +1658,8 @@ export class CoopRoom {
         const allPlayersAtHpCap =
           this.players.size > 0 &&
           Array.from(this.players.values()).every(
-            (pl) => pl.maxHp >= CLASS_DEFS[pl.classId].maxHpCap
+            (pl) =>
+              pl.maxHp >= applyModifierMaxHp(CLASS_DEFS[pl.classId].maxHpCap, this.modifier)
           );
         this.upgradeBannerChoices = allPlayersAtHpCap
           ? rollUpgradeChoices(
@@ -1764,7 +1769,9 @@ export class CoopRoom {
     const playerScale = 1 + Math.max(0, this.players.size - 1) * 0.45;
     const effectiveHpScale =
       kind === 'boss'
-        ? computeEnemyHpScale(this.wave, this.stats.level, true) * playerScale
+        ? computeEnemyHpScale(this.wave, this.stats.level, true) *
+          getModifierEnemyHpMult(this.modifier) *
+          playerScale
         : this.hpScale;
     const baseStats = getEnemyBaseStats(kind, effectiveHpScale, this.speedScale);
     const stats = kind === 'boss' ? baseStats : applyEliteModifiers(baseStats, isElite, isChampion);
@@ -2695,6 +2702,7 @@ export class CoopRoom {
 
   private damagePlayer(p: ServerPlayer, amount: number, fromX: number, fromY: number): void {
     if (p.invulnTimer > 0 || p.downed || this.phase !== 'playing') return;
+    amount = getHitDamage(amount, this.modifier);
     if (p.hp <= amount && spendHourglass(this.relics)) {
       p.hp = Math.min(p.maxHp, HOURGLASS_HP);
       p.flashTimer = 0.18;
@@ -2710,7 +2718,7 @@ export class CoopRoom {
     }
     p.hp = Math.max(0, p.hp - amount);
     p.flashTimer = 0.18;
-    p.invulnTimer = 0.85;
+    p.invulnTimer = getHitInvulnSeconds(this.modifier);
 
     const dir = normalizeVector(p.x - fromX, p.y - fromY);
     p.knockX = dir.x * 135;

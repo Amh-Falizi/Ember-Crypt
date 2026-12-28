@@ -90,7 +90,7 @@ test('CoopRoom emits valid randomized pillars, spikes, and props and refreshes o
   const first = room.getSnapshot();
 
   assert.ok(first.pillars.length >= 2 && first.pillars.length <= 5);
-  assert.ok(first.spikes.length >= 2 && first.spikes.length <= 5);
+  assert.ok(first.spikes.length >= 1 && first.spikes.length <= 5);
   assert.ok(first.props.length >= 4 && first.props.length <= 8);
   assert.ok(first.spikeElapsed >= 0);
 

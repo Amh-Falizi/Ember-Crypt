@@ -112,7 +112,10 @@ import {
   ComboTierId,
   computeDerivedCombat,
   computeEnemyHpScale,
-  computeGlassCannonMaxHp,
+  applyModifierMaxHp,
+  getHitDamage,
+  getHitInvulnSeconds,
+  getModifierEnemyHpMult,
   computeShatterDamage,
   computeThermalShockDamage,
   computeWildfireDamage,
@@ -304,6 +307,10 @@ import { handlePadMenuInput } from './padMenu';
 import {
   ConnectedPadInfo,
   createDefaultLocalControlSettings,
+  getChosenSoloAction,
+  getSoloAction,
+  loadKeyLabels,
+  LocalAction,
   LocalControlSettings,
   LocalDeviceId,
   LocalInputManager,
@@ -855,6 +862,7 @@ export class EmberCryptEngine {
       sanitizeVolume(records.musicVolume, 1)
     );
     this.localControlSettings = loadLocalControlSettings();
+    void loadKeyLabels().then(() => this.emitHud());
     this.localInput = new LocalInputManager(this.localControlSettings);
     this.localRoster = loadLocalRoster();
     this.localConnectedPads = this.localInput.getConnectedPads();
@@ -1727,7 +1735,17 @@ export class EmberCryptEngine {
 
     const code = e.code;
     const key = e.key.toLowerCase();
+    // In a solo fight the player's own keys come before M, N and P
+    const chosen =
+      this.mode === 'playing' &&
+      !this.isCoop &&
+      !this.bossIntro &&
+      !this.defeatActive &&
+      !this.victoryModalOpen &&
+      !this.awakeningOpen &&
+      getChosenSoloAction(code, this.localControlSettings.solo) !== null;
 
+    if (chosen && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
     if (
       [
         'ArrowUp',
@@ -1746,11 +1764,11 @@ export class EmberCryptEngine {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
 
     // Global SFX / music mute toggles
-    if (key === 'm') {
+    if (key === 'm' && !chosen) {
       this.toggleMute();
       return;
     }
-    if (key === 'n') {
+    if (key === 'n' && !chosen) {
       this.toggleMusicMute();
       return;
     }
@@ -1796,6 +1814,7 @@ export class EmberCryptEngine {
       if (this.isCoop && !this.isCoopHost()) {
         return;
       }
+      const menuAction = getSoloAction(code, this.localControlSettings.solo);
       if (key === '1') {
         this.chooseUpgrade(0);
         return;
@@ -1808,7 +1827,7 @@ export class EmberCryptEngine {
         this.chooseUpgrade(2);
         return;
       }
-      if (code === 'ArrowLeft' || key === 'a') {
+      if (menuAction === 'left') {
         this.selectedUpgradeIndex =
           (this.selectedUpgradeIndex + this.upgradeChoices.length - 1) %
           Math.max(1, this.upgradeChoices.length);
@@ -1816,7 +1835,7 @@ export class EmberCryptEngine {
         this.emitHud();
         return;
       }
-      if (code === 'ArrowRight' || key === 'd') {
+      if (menuAction === 'right') {
         this.selectedUpgradeIndex =
           (this.selectedUpgradeIndex + 1) % Math.max(1, this.upgradeChoices.length);
         this.audio.sfxMenuClick();
@@ -1840,7 +1859,7 @@ export class EmberCryptEngine {
     }
 
     // Active play controls
-    if (code === 'Escape' || key === 'p') {
+    if (code === 'Escape' || (key === 'p' && !chosen)) {
       this.togglePause();
       return;
     }
@@ -1853,17 +1872,13 @@ export class EmberCryptEngine {
     this.lastInput = 'keys';
     this.keysHeld.add(code);
 
-    if (code === 'Space' || key === 'z' || key === 'j') {
+    const action = getSoloAction(code, this.localControlSettings.solo);
+    if (action === 'attack') {
       this.audio.unlock();
       this.slashBuffer = 0.14;
     }
 
-    if (
-      code === 'ShiftLeft' ||
-      code === 'ShiftRight' ||
-      key === 'x' ||
-      key === 'k'
-    ) {
+    if (action === 'dash') {
       this.audio.unlock();
       this.dashBuffer = 0.14;
     }
@@ -2321,10 +2336,8 @@ export class EmberCryptEngine {
       this.selectedClass = 'knight';
     }
     this.stats = createInitialStats(this.selectedClass);
-    if (this.selectedModifier === 'glass_cannon') {
-      this.stats.maxHp = computeGlassCannonMaxHp(this.stats.maxHp);
-      this.stats.hp = this.stats.maxHp;
-    }
+    this.stats.maxHp = applyModifierMaxHp(this.stats.maxHp, this.selectedModifier);
+    this.stats.hp = this.stats.maxHp;
     this.wave = 1;
     this.activeBossKind = undefined;
     this.activeBossName = 'CRYPT KNIGHT';
@@ -3006,7 +3019,12 @@ export class EmberCryptEngine {
   private getGuideText(): string | null {
     const { step } = this.guide;
     if (!step) return null;
-    return getGuideText(step, this.lastInput, this.localInput.getPadBindings(this.lastPad));
+    return getGuideText(
+      step,
+      this.lastInput,
+      this.localInput.getPadBindings(this.lastPad),
+      this.localControlSettings.solo
+    );
   }
 
   private updateGuide(dt: number): void {
@@ -3113,8 +3131,7 @@ export class EmberCryptEngine {
     if (picked.id === 'max_heart') {
       const cls = CLASS_DEFS[this.selectedClass];
       const rawMax = Math.min(cls.maxHpCap, cls.maxHp + (this.stats.upgrades.max_heart ?? 0) * 2);
-      const modMax =
-        this.selectedModifier === 'glass_cannon' ? computeGlassCannonMaxHp(rawMax) : rawMax;
+      const modMax = applyModifierMaxHp(rawMax, this.selectedModifier);
       const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
       const nextMax = Math.max(2, modMax - cursePenalty);
       const grew = nextMax > prevMaxHp;
@@ -3215,12 +3232,7 @@ export class EmberCryptEngine {
       };
     }
 
-    if (this.lastRunSnapshot.score > this.highScore) {
-      this.highScore = this.lastRunSnapshot.score;
-    }
-    if (this.lastRunSnapshot.wave > this.bestWave) {
-      this.bestWave = this.lastRunSnapshot.wave;
-    }
+    this.raiseRecords(this.lastRunSnapshot);
     if (!this.isCoop) {
       this.clearCurrentSoloCheckpoint();
     }
@@ -3306,12 +3318,7 @@ export class EmberCryptEngine {
     }
     this.lastInitials = initials;
     this.savedRunId = snap.runId;
-    if (snap.score > this.highScore) {
-      this.highScore = snap.score;
-    }
-    if (snap.wave > this.bestWave) {
-      this.bestWave = snap.wave;
-    }
+    this.raiseRecords(snap);
     if (this.activeDailyDateKey && qualifiesDaily) {
       this.progression = insertDailyHighScore(this.progression, entry, this.activeDailyDateKey);
       saveProgression(this.progression);
@@ -3321,6 +3328,20 @@ export class EmberCryptEngine {
     this.audio.sfxCoin();
     this.emitHud();
     return entry;
+  }
+
+  /** Easy runs keep to their own score board and leave the overall bests alone. */
+  private raiseRecords(run: { score: number; wave: number; modifier: RunModifierId }): boolean {
+    if (run.modifier === 'easy') return false;
+    if (run.score <= this.highScore && run.wave <= this.bestWave) return false;
+    this.highScore = Math.max(this.highScore, run.score);
+    this.bestWave = Math.max(this.bestWave, run.wave);
+    return true;
+  }
+
+  private raiseSoloRecords(): void {
+    const run = { score: this.stats.score, wave: this.wave, modifier: this.selectedModifier };
+    if (this.raiseRecords(run)) this.persistRecords();
   }
 
   private persistRecords(): void {
@@ -3646,10 +3667,7 @@ export class EmberCryptEngine {
     this.saveCurrentSoloCheckpoint();
     this.waveCheckpoint = this.savedSoloRun;
 
-    if (this.wave > this.bestWave) {
-      this.bestWave = this.wave;
-      this.persistRecords();
-    }
+    this.raiseSoloRecords();
 
     this.emitHud();
   }
@@ -3701,7 +3719,8 @@ export class EmberCryptEngine {
     const bossDef = bossKind ? getBossDef(bossKind) : undefined;
     const effectiveHpScale =
       kind === 'boss'
-        ? computeEnemyHpScale(this.wave, this.stats.level, true)
+        ? computeEnemyHpScale(this.wave, this.stats.level, true) *
+          getModifierEnemyHpMult(this.selectedModifier)
         : this.hpScale;
     const baseStats = getEnemyBaseStats(kind, effectiveHpScale, this.speedScale);
     const stats = kind === 'boss' ? baseStats : applyEliteModifiers(baseStats, isElite, isChampion);
@@ -4555,8 +4574,7 @@ export class EmberCryptEngine {
       if (pk.upgradeId === 'max_heart') {
         const cls = CLASS_DEFS[this.selectedClass];
         const rawMax = Math.min(cls.maxHpCap, cls.maxHp + (this.stats.upgrades.max_heart ?? 0) * 2);
-        const modMax =
-          this.selectedModifier === 'glass_cannon' ? computeGlassCannonMaxHp(rawMax) : rawMax;
+        const modMax = applyModifierMaxHp(rawMax, this.selectedModifier);
         const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
         const nextMax = Math.max(2, modMax - cursePenalty);
         const grew = nextMax > prevMaxHp;
@@ -4660,20 +4678,22 @@ export class EmberCryptEngine {
   private getInputVector(): { x: number; y: number } {
     let dx = this.virtualMoveX + this.padMoveX;
     let dy = this.virtualMoveY + this.padMoveY;
-    if (this.keysHeld.has('ArrowLeft') || this.keysHeld.has('KeyA')) dx -= 1;
-    if (this.keysHeld.has('ArrowRight') || this.keysHeld.has('KeyD')) dx += 1;
-    if (this.keysHeld.has('ArrowUp') || this.keysHeld.has('KeyW')) dy -= 1;
-    if (this.keysHeld.has('ArrowDown') || this.keysHeld.has('KeyS')) dy += 1;
+    if (this.isActionHeld('left')) dx -= 1;
+    if (this.isActionHeld('right')) dx += 1;
+    if (this.isActionHeld('up')) dy -= 1;
+    if (this.isActionHeld('down')) dy += 1;
     return normalizeVector(dx, dy);
   }
 
   private isAimLocked(): boolean {
-    return (
-      this.virtualAimLock ||
-      this.padAimLock ||
-      this.keysHeld.has('KeyC') ||
-      this.keysHeld.has('KeyL')
-    );
+    return this.virtualAimLock || this.padAimLock || this.isActionHeld('aim');
+  }
+
+  private isActionHeld(action: LocalAction): boolean {
+    for (const code of this.keysHeld) {
+      if (getSoloAction(code, this.localControlSettings.solo) === action) return true;
+    }
+    return false;
   }
 
   private updatePlayer(dt: number): void {
@@ -5522,10 +5542,7 @@ export class EmberCryptEngine {
     }
     const modScoreMult = RUN_MODIFIER_DEFS[this.selectedModifier].scoreMult;
     this.stats.score += Math.round(applyComboScoreBonus(e.score, this.combo) * modScoreMult);
-    if (this.stats.score > this.highScore) {
-      this.highScore = this.stats.score;
-      this.persistRecords();
-    }
+    this.raiseSoloRecords();
 
     // Vampiric Blade healing check
     const derived = computeDerivedCombat(
@@ -5700,6 +5717,7 @@ export class EmberCryptEngine {
   private damagePlayer(amount: number, fromX: number, fromY: number): void {
     if (this.defeatActive || this.invulnTimer > 0 || this.mode !== 'playing') return;
 
+    amount = getHitDamage(amount, this.selectedModifier);
     this.waveTookDamage = true;
     if (this.stats.hp <= amount && spendHourglass(this.relics)) {
       this.stats.hp = Math.min(this.stats.maxHp, HOURGLASS_HP);
@@ -5713,7 +5731,7 @@ export class EmberCryptEngine {
     }
     this.stats.hp = Math.max(0, this.stats.hp - amount);
     this.pFlashTimer = 0.18;
-    this.invulnTimer = 0.85;
+    this.invulnTimer = getHitInvulnSeconds(this.selectedModifier);
     this.hitstopTimer = 0.045;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
 
@@ -7092,10 +7110,7 @@ export class EmberCryptEngine {
           const coinGain = scaleCoinValue(pk.value, mult);
           this.stats.coins += coinGain;
           this.stats.score += coinGain * 10;
-          if (this.stats.score > this.highScore) {
-            this.highScore = this.stats.score;
-            this.persistRecords();
-          }
+          this.raiseSoloRecords();
           this.audio.sfxCoin();
           this.spawnBurst(pk.x, pk.y, 4, PALETTE_HEX.gold, 34);
         } else if (pk.kind === 'xp') {
@@ -7133,7 +7148,9 @@ export class EmberCryptEngine {
       this.seededRng(`levelup:${this.stats.level}`),
       3,
       this.selectedClass,
-      this.stats.maxHp
+      this.stats.maxHp,
+      undefined,
+      this.selectedModifier
     );
     this.selectedUpgradeIndex = 0;
     this.mode = 'upgrade';
@@ -9674,8 +9691,8 @@ export class EmberCryptEngine {
         coins: snap.teamCoins,
         kills: snap.teamKills,
         score: snap.teamScore,
-        highScore: Math.max(this.highScore, snap.teamScore),
-        bestWave: Math.max(this.bestWave, snap.wave),
+        highScore: snap.modifier === 'easy' ? this.highScore : Math.max(this.highScore, snap.teamScore),
+        bestWave: snap.modifier === 'easy' ? this.bestWave : Math.max(this.bestWave, snap.wave),
         combo: snap.teamCombo ?? 0,
         maxCombo: snap.teamMaxCombo ?? 0,
         comboTier: coopTier.id,
