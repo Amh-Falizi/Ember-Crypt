@@ -214,6 +214,7 @@ import {
   ScreenShakeMode,
   SHATTER_RADIUS,
   SHIELDBEARER_BLOCK_MULT,
+  SHIELDBEARER_SWING_SECONDS,
   SHIFT_INTERVAL_MAX,
   TextSize,
   TouchControlsMode,
@@ -335,8 +336,11 @@ const GAMEOVER_REVEAL_SECONDS = 0.55;
 /** What the renderer needs to know about an enemy, from the solo world or a co-op snapshot. */
 type FoeDrawData = Pick<
   EnemyEntity,
-  'id' | 'kind' | 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX' | 'shieldAngle' | 'fuseTimer'
+  'id' | 'kind' | 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX' | 'shieldAngle' | 'swingTimer' | 'fuseTimer'
 > & { lunging: boolean };
+
+/** How long the shieldbearer's cut mark shows, from the moment he hits. */
+const FOE_CUT_SECONDS = 0.2;
 
 /** Puts a boss's speech bubble above its head. */
 const BOSS_SPEECH_OFFSET = 50;
@@ -400,6 +404,7 @@ interface EnemyEntity {
   isElite?: boolean;
   isChampion?: boolean;
   shieldAngle?: number;
+  swingTimer?: number;
   fuseTimer?: number;
   detonated?: boolean;
   chain?: number;
@@ -6086,6 +6091,7 @@ export class EmberCryptEngine {
       e.cooldown = Math.max(0, e.cooldown - dt);
       e.spikeTimer = Math.max(0, (e.spikeTimer ?? 0) - dt);
       e.wardTimer = Math.max(0, (e.wardTimer ?? 0) - dt);
+      e.swingTimer = Math.max(0, (e.swingTimer ?? 0) - dt);
 
       let moveX = 0;
       let moveY = 0;
@@ -6702,6 +6708,7 @@ export class EmberCryptEngine {
 
       // Contact damage against hero
       if (Math.hypot(e.x - this.px, e.y - this.py) < e.radius + this.pRadius) {
+        if (e.kind === 'shieldbearer' && this.invulnTimer <= 0) e.swingTimer = SHIELDBEARER_SWING_SECONDS;
         this.damagePlayer(e.damage, e.x, e.y);
       }
     }
@@ -7614,6 +7621,7 @@ export class EmberCryptEngine {
     for (const sl of this.slashes) {
       this.drawSlashArc(ctx, sl);
     }
+    for (const e of this.enemies) if (e.dyingTimer <= 0) this.drawFoeCut(ctx, e, e.x, e.y);
 
     // 11. Chain lightning bolts
     for (const b of this.bolts) {
@@ -8555,8 +8563,14 @@ export class EmberCryptEngine {
         return e.lunging ? 'windup' : Math.sin(e.hopPhase) > 0.15 ? 'idle0' : 'idle1';
       case 'volatile':
         return (e.fuseTimer ?? 0) > 0 ? 'windup' : Math.sin(e.hopPhase) > 0.1 ? 'idle0' : 'idle1';
-      case 'shieldbearer':
+      case 'shieldbearer': {
+        const left = (e.swingTimer ?? 0) / SHIELDBEARER_SWING_SECONDS;
+        if (left > 0) return left > 0.9 ? 'windup' : left > 0.4 ? 'attack' : 'recover';
         return Math.floor(this.elapsedTime * 5 + e.id) % 2 === 0 ? 'idle0' : 'idle1';
+      }
+      case 'rimeRam':
+        if (e.state === 'telegraph') return Math.floor(this.elapsedTime * 8) % 2 === 0 ? 'windup' : 'windup1';
+        if (e.state === 'attack') return Math.floor(this.elapsedTime * 11) % 2 === 0 ? 'attack' : 'attack1';
     }
     if (e.state === 'telegraph') return 'windup';
     if (e.state !== 'idle') return e.state;
@@ -8565,6 +8579,29 @@ export class EmberCryptEngine {
       return Math.floor(this.elapsedTime * speed + e.id) % 2 === 0 ? 'idle0' : 'idle1';
     }
     return Math.sin(e.hopPhase) > 0 ? 'idle0' : 'idle1';
+  }
+
+  /** The mark of the shieldbearer's sword, on top of everyone so the hero does not hide it. */
+  private drawFoeCut(
+    ctx: CanvasRenderingContext2D,
+    e: { swingTimer?: number; facingLeft: boolean },
+    x: number,
+    y: number
+  ): void {
+    const timer = (e.swingTimer ?? 0) - (SHIELDBEARER_SWING_SECONDS - FOE_CUT_SECONDS);
+    if (timer <= 0) return;
+    this.drawSlashArc(ctx, {
+      x,
+      y: y - 6,
+      angle: e.facingLeft ? Math.PI : 0,
+      radius: 21,
+      timer,
+      duration: FOE_CUT_SECONDS,
+      color: PALETTE_HEX.crimson,
+      sweep: Math.PI * 0.6,
+      // Always from above downwards, like the sword
+      handIndex: e.facingLeft ? 0 : 1,
+    });
   }
 
   /** Draws any enemy except a boss, for solo and co-op alike. `hit` is the white blink when hurt. */
@@ -8609,6 +8646,16 @@ export class EmberCryptEngine {
     const faceLeft = look === 'rimeRam' && e.state === 'attack' ? e.aimX < 0 : e.facingLeft;
     if (turns && faceLeft) ctx.scale(-1, 1);
     ctx.drawImage(flash ? v.flash : v.canvas, -FOE_FRAME.size / 2, -FOE_FRAME.feet);
+    if (look === 'rimeRam' && alive && e.state === 'attack') {
+      // Snow kicked up behind the hooves
+      for (let i = 0; i < 4; i++) {
+        const t = (this.elapsedTime * 4 + i / 4) % 1;
+        const size = t < 0.5 ? 3 : 2;
+        ctx.globalAlpha = 0.8 * (1 - t);
+        ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#9be4ff';
+        ctx.fillRect(Math.round(-15 - t * 14), Math.round(-3 - t * (3 + i * 2)), size, size);
+      }
+    }
     if (look === 'rimeRam' && alive && e.state === 'recover') {
       for (let i = 0; i < 3; i++) {
         const a = this.elapsedTime * 6 + (i * Math.PI * 2) / 3;
@@ -8751,7 +8798,7 @@ export class EmberCryptEngine {
     ctx.globalAlpha = 1;
   }
 
-  private drawSlashArc(ctx: CanvasRenderingContext2D, sl: SlashArcEffect): void {
+  private drawSlashArc(ctx: CanvasRenderingContext2D, sl: Omit<SlashArcEffect, 'id'>): void {
     drawSlashArcImpl(ctx, sl);
   }
 
@@ -9354,6 +9401,11 @@ export class EmberCryptEngine {
 
     // Slash arcs, lightning, bone arrows
     for (const sl of this.slashes) this.drawSlashArc(ctx, sl);
+    for (const e of snap.enemies) {
+      if (e.dying) continue;
+      const at = this.interpEnemies.get(e.id) ?? e;
+      this.drawFoeCut(ctx, e, at.x, at.y);
+    }
     for (const b of this.bolts) {
       ctx.strokeStyle = PALETTE_HEX.cyan;
       ctx.lineWidth = 2;

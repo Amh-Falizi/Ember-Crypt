@@ -117,6 +117,7 @@ import {
   ScheduledMeleeStrike,
   SHATTER_RADIUS,
   SHIELDBEARER_BLOCK_MULT,
+  SHIELDBEARER_SWING_SECONDS,
   SHIFT_INTERVAL_MAX,
   SHIFT_INTERVAL_MIN,
   ShiftBlockDef,
@@ -268,6 +269,7 @@ interface ServerEnemy {
   isElite?: boolean;
   isChampion?: boolean;
   shieldAngle?: number;
+  swingTimer?: number;
   fuseTimer?: number;
   detonated?: boolean;
   chain?: number;
@@ -3038,6 +3040,7 @@ export class CoopRoom {
       e.cooldown = Math.max(0, e.cooldown - dt);
       e.spikeTimer = Math.max(0, (e.spikeTimer ?? 0) - dt);
       e.wardTimer = Math.max(0, (e.wardTimer ?? 0) - dt);
+      e.swingTimer = Math.max(0, (e.swingTimer ?? 0) - dt);
 
       let moveX = 0;
       let moveY = 0;
@@ -3645,6 +3648,7 @@ export class CoopRoom {
       for (const p of this.players.values()) {
         if (p.downed) continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) < e.radius + p.radius) {
+          if (e.kind === 'shieldbearer' && p.invulnTimer <= 0) e.swingTimer = SHIELDBEARER_SWING_SECONDS;
           this.damagePlayer(p, e.damage, e.x, e.y);
         }
       }
@@ -4178,6 +4182,7 @@ export class CoopRoom {
         ...(e.kind === 'shieldbearer' && e.shieldAngle !== undefined
           ? { shieldAngle: Math.round(e.shieldAngle * 100) / 100 }
           : {}),
+        ...((e.swingTimer ?? 0) > 0 ? { swingTimer: Math.round((e.swingTimer ?? 0) * 100) / 100 } : {}),
         ...(e.bossKind === 'ember_tyrant' && e.bossAction ? { bossAction: e.bossAction } : {}),
         ...(e.kind === 'volatile' && (e.fuseTimer ?? 0) > 0
           ? { fuseTimer: Math.round((e.fuseTimer ?? 0) * 100) / 100 }

@@ -97,6 +97,8 @@ export interface NetEnemyState {
   burning?: boolean;
   chilled?: boolean;
   shieldAngle?: number;
+  /** Left of the shieldbearer's sword swing, for drawing. */
+  swingTimer?: number;
   fuseTimer?: number;
   /** Which attack the Ember Tyrant is winding up, for its ground marks. */
   bossAction?: string;

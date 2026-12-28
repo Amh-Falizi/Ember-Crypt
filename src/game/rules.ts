@@ -4287,6 +4287,8 @@ export function getHitInvulnSeconds(modifier: RunModifierId): number {
 
 export const SHIELDBEARER_BLOCK_HALF_ARC = Math.PI * 0.42;
 export const SHIELDBEARER_BLOCK_MULT = 0.2;
+/** How long his sword swing shows after he hurts someone by touch. Looks only. */
+export const SHIELDBEARER_SWING_SECONDS = 0.34;
 
 export function isShieldBlockingHit(
   shieldAngle: number,

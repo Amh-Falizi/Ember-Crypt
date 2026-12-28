@@ -7,7 +7,8 @@ import type { SpriteVariant } from './sprites';
  * later parts read as standing in front of earlier ones.
  */
 
-export type FoePose = 'idle0' | 'idle1' | 'windup' | 'attack' | 'recover';
+/** Only the ram uses the second wind-up and attack pictures. */
+export type FoePose = 'idle0' | 'idle1' | 'windup' | 'windup1' | 'attack' | 'attack1' | 'recover';
 export type FoeLook = Exclude<EnemyKind, 'boss'> | BossKind;
 
 type Point = readonly [number, number];
@@ -292,8 +293,18 @@ const drawSkeleton: Drawer = (p, pose) => {
   p.part(() => p.map(9, 1 + dy, SKULL, skull('#ff4d5e'), true));
 };
 
+/** The sword while he strikes: up, across, then low. */
+const SWORD_SWING: Partial<Record<FoePose, { hand: Point; tip: Point }>> = {
+  windup: { hand: [28, 8], tip: [30, -4] },
+  attack: { hand: [25, 15], tip: [33, 17] },
+  recover: { hand: [26, 19], tip: [31, 27] },
+};
+
 const drawShieldbearer: Drawer = (p, pose) => {
-  const dy = pose === 'idle1' ? 1 : 0;
+  const swing = SWORD_SWING[pose];
+  const dy = pose === 'idle1' || pose === 'attack' || pose === 'recover' ? 1 : 0;
+  // Leans into the blow
+  const dx = pose === 'windup' ? -1 : pose === 'attack' ? 2 : pose === 'recover' ? 1 : 0;
   p.part(() => p.poly([[10, 12 + dy], [22, 12 + dy], [25, 21], [7, 21]], ramp('#5a3b86')));
   p.part(() => {
     for (const x of [11, 18]) {
@@ -308,18 +319,26 @@ const drawShieldbearer: Drawer = (p, pose) => {
     p.px(12, 18 + dy, WOOD[2], 9);
   });
   // Sword arm
-  p.part(() => {
+  if (!swing) p.part(() => {
     p.line([[25, 17 + dy], [27, 6 + dy]], STEEL[4], 2);
     p.line([[26, 16 + dy], [28, 6 + dy]], STEEL[2]);
     p.px(23, 16 + dy, GOLD[3], 5);
   });
-  p.part(() => p.limb([[21, 14 + dy], [24, 18 + dy]], 3.4, 3, STEEL));
-  p.part(() => p.ball(10, 14 + dy, 3, 3, STEEL));
-  p.part(() => p.ball(22, 14 + dy, 3, 3, STEEL));
-  for (const side of [-1, 1]) {
-    p.part(() => p.limb([[16 + side * 6, 6 + dy], [16 + side * 10, 5 + dy], [16 + side * 10, 1 + dy]], 3, 1, BONE));
+  p.part(() => p.limb([[21 + dx, 14 + dy], swing?.hand ?? [24, 18 + dy]], 3.4, 3, STEEL));
+  p.part(() => p.ball(10 + dx, 14 + dy, 3, 3, STEEL));
+  p.part(() => p.ball(22 + dx, 14 + dy, 3, 3, STEEL));
+  if (swing) {
+    const { hand: [x, y], tip } = swing;
+    p.part(() => {
+      p.line([[x, y], tip], STEEL[4], 2);
+      p.line([[x + 1, y + 1], [tip[0], tip[1] + 1]], STEEL[2]);
+    });
+    p.part(() => p.ball(x, y, 1.5, 1.5, GOLD));
   }
-  p.part(() => p.map(9, 1 + dy, [
+  for (const side of [-1, 1]) {
+    p.part(() => p.limb([[16 + dx + side * 6, 6 + dy], [16 + dx + side * 10, 5 + dy], [16 + dx + side * 10, 1 + dy]], 3, 1, BONE));
+  }
+  p.part(() => p.map(9 + dx, 1 + dy, [
     '...3344', '.234433', '.233333', 'YyyyyyY', '2kkkbb3', '2kekkb3', '2bkkba3', '12bbbak', '.2abbbb', '..akbkb', '...aaaa',
   ], { ...skull('#6fe3ff'), '1': STEEL[0], '2': STEEL[1], '3': STEEL[3], '4': STEEL[4], y: GOLD[3], Y: GOLD[1] }, true));
 };
@@ -459,42 +478,77 @@ const drawSporecap: Drawer = (p, pose) => {
   }
 };
 
+interface RamPose {
+  /** How far the body and the head move from standing still. */
+  body: Point;
+  head: Point;
+  /** Per leg: where it leaves the body, where the hoof is, and the hoof's height. */
+  legs: readonly (readonly [number, number, number])[];
+}
+const RAM_STANDING: RamPose['legs'] = [[7, 7, 22], [11, 11, 22], [17, 17, 22], [20, 20, 22]];
+const RAM_POSES: Record<FoePose, RamPose> = {
+  idle0: { body: [0, 0], head: [0, 0], legs: RAM_STANDING },
+  idle1: { body: [0, 0], head: [0, 1], legs: RAM_STANDING },
+  // Leans back with the horns down and scrapes the floor with a front hoof
+  windup: { body: [-3, 1], head: [-3, 4], legs: [[5, 2, 22], [9, 7, 22], [15, 17, 22], [19, 26, 21]] },
+  windup1: { body: [-3, 1], head: [-3, 4], legs: [[5, 2, 22], [9, 7, 22], [15, 17, 22], [19, 21, 22]] },
+  // Gallop: stretched out, then legs gathered under the body
+  attack: { body: [1, 0], head: [4, 3], legs: [[6, -1, 19], [10, 3, 21], [19, 25, 22], [22, 31, 21]] },
+  attack1: { body: [1, -2], head: [4, 1], legs: [[7, 12, 20], [11, 15, 22], [17, 12, 22], [20, 17, 20]] },
+  // Dizzy: legs apart, sunk down, head hanging
+  recover: { body: [0, 2], head: [0, 6], legs: [[6, 3, 22], [11, 8, 22], [17, 20, 22], [20, 26, 22]] },
+};
+
 const drawRam: Drawer = (p, pose) => {
   const wool = ramp('#a9cfe6', '#ffffff');
   const face = ramp('#4c5b86');
   const horn = ramp('#c08a4d');
-  const run = pose === 'attack';
-  const low = pose === 'windup' || run ? 3 : pose === 'recover' ? 4 : pose === 'idle1' ? 1 : 0;
-  const legs = run ? [[6, 3, 21], [11, 8, 22], [16, 19, 22], [20, 25, 21]] : [[7, 7, 22], [11, 11, 22], [17, 17, 22], [20, 20, 22]];
+  const { body: [bx, by], head: [hx, hy], legs } = RAM_POSES[pose];
   p.part(() => {
     for (const [top, foot, y] of legs) {
-      p.line([[top, 17], [foot, y - 1]], face[2], 2);
+      p.line([[top, 17 + by], [foot, y - 1]], face[2], 2);
       p.px(foot - 1, y, INK, 3);
     }
   });
-  p.part(() => p.ball(3, 13, 1.8, 2, wool));
+  p.part(() => p.ball(3 + bx, 13 + by, 1.8, 2, wool));
   p.part(() => {
-    for (const [x, y, r] of [[7, 14, 4.5], [18, 15, 4.5], [12, 16, 5], [9, 10, 4], [14, 9, 4.3], [18, 11, 4]]) p.ball(x, y, r, r, wool);
+    for (const [x, y, r] of [[7, 14, 4.5], [18, 15, 4.5], [12, 16, 5], [9, 10, 4], [14, 9, 4.3], [18, 11, 4]]) p.ball(x + bx, y + by, r, r, wool);
     // Curls and frost
     for (const [x, y] of [[8, 11], [13, 12], [17, 14], [6, 15], [12, 17]]) {
-      p.px(x, y, wool[1], 2);
-      p.px(x + 2, y - 1, wool[1]);
+      p.px(x + bx, y + by, wool[1], 2);
+      p.px(x + 2 + bx, y - 1 + by, wool[1]);
     }
   });
   p.part(() => {
-    for (const [x, h] of [[6, 5], [11, 7], [16, 5]]) p.poly([[x, 8], [x + 1.5, 8 - h], [x + 3, 8]], ['#3f8fc4', '#62b8e0', '#9be4ff', '#d8f8ff', '#ffffff']);
+    for (const [sx, h] of [[6, 5], [11, 7], [16, 5]]) {
+      const x = sx + bx;
+      p.poly([[x, 8 + by], [x + 1.5, 8 - h + by], [x + 3, 8 + by]], ['#3f8fc4', '#62b8e0', '#9be4ff', '#d8f8ff', '#ffffff']);
+    }
   });
   p.part(() => {
-    p.ball(23, 12 + low, 4, 3.6, face);
-    p.ball(26, 14.5 + low, 2.8, 2.4, ramp('#7486b4'));
-    p.px(27, 14 + low, INK);
-    p.px(24, 11 + low, '#ff4d5e', 2, 1);
-    p.px(24, 10 + low, INK, 3);
+    p.ball(23 + hx, 12 + hy, 4, 3.6, face);
+    p.ball(26 + hx, 14.5 + hy, 2.8, 2.4, ramp('#7486b4'));
+    p.px(27 + hx, 14 + hy, INK);
+    if (pose === 'recover') {
+      // Crossed-out eye
+      for (const [x, y] of [[23, 10], [25, 10], [24, 11], [23, 12], [25, 12]]) p.px(x + hx, y + hy, '#ffffff');
+    } else {
+      p.px(24 + hx, 11 + hy, '#ff4d5e', 2, 1);
+      p.px(24 + hx, 10 + hy, INK, 3);
+    }
   });
   p.part(() => {
-    p.limb([[21, 8 + low], [17, 9 + low], [16, 13 + low], [19, 16 + low], [22, 14 + low], [21, 12 + low]], 4.2, 1.6, horn);
-    for (const [x, y] of [[18, 8], [16, 11], [17, 15], [20, 16]]) p.px(x, y + low, horn[0]);
+    const at = (x: number, y: number): Point => [x + hx, y + hy];
+    p.limb([at(21, 8), at(17, 9), at(16, 13), at(19, 16), at(22, 14), at(21, 12)], 4.2, 1.6, horn);
+    for (const [x, y] of [[18, 8], [16, 11], [17, 15], [20, 16]]) p.px(x + hx, y + hy, horn[0]);
   });
+  // Angry breath
+  if (pose === 'windup1') {
+    p.part(() => {
+      p.px(28, 20, '#ffffff', 2, 2);
+      p.px(31, 18, '#d8f8ff', 2, 2);
+    }, null);
+  }
 };
 
 const drawGravebinder: Drawer = (p, pose) => {
