@@ -461,6 +461,10 @@ export class LocalInputManager {
     this.keyJustPressed.clear();
   }
 
+  public getPadBindings(deviceId: ConnectedPadInfo['deviceId']): PadBindings {
+    return this.settings.pad[deviceId];
+  }
+
   public getConnectedPads(): ConnectedPadInfo[] {
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
       return [];

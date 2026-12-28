@@ -8,6 +8,7 @@ import {
   LocalScoreEntry,
   RunModifierId,
   ScreenShakeMode,
+  TextSize,
   TouchControlsMode,
   UpgradeDef,
   UpgradeId,
@@ -72,6 +73,9 @@ export interface HudSnapshot {
   directionalPointers: boolean;
   storyText: boolean;
   touchControlsMode: TouchControlsMode;
+  textSize: TextSize;
+  /** The first-run hint on screen, if any. */
+  guideText?: string | null;
   storyBanner?: StoryBannerSnapshot | null;
   bossIntro?: BossIntroSnapshot | null;
   merchantBubble?: MerchantBubbleSnapshot | null;

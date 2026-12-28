@@ -306,7 +306,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
               }}
             >
               <span
-                className="text-[10px] sm:text-xs tracking-widest pixel-text-shadow"
+                className="text-ui-10 sm:text-xs tracking-widest pixel-text-shadow"
                 style={{ color: panel.accent }}
               >
                 {panel.label}
@@ -341,17 +341,17 @@ export const IntroModal: React.FC<IntroModalProps> = ({
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <span
-              className="text-[7px] sm:text-[9px] tracking-widest"
+              className="text-ui-7 sm:text-ui-9 tracking-widest"
               style={{ color: kickerInk }}
             >
               {panel.label}
             </span>
-            <span className="text-[6px] sm:text-[7px] text-[#6b5a42] tabular-nums shrink-0">
+            <span className="text-ui-6 sm:text-ui-7 text-[#6b5a42] tabular-nums shrink-0">
               {single ? '' : `${panelIdx + 1} / ${panels.length}`}
             </span>
           </div>
           <p
-            className="text-[8px] sm:text-[11px] text-[#1a1226] leading-[1.95] min-h-[3.9em] whitespace-pre-line"
+            className="text-ui-8 sm:text-ui-11 text-[#1a1226] leading-[1.95] min-h-[3.9em] whitespace-pre-line"
             data-testid="intro-lines"
           >
             {shown}
@@ -364,7 +364,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
           <button
             type="button"
             onClick={onSkip}
-            className={`pixel-btn-secondary px-3.5 sm:px-4 min-h-[44px] text-[7.5px] sm:text-[9px] whitespace-nowrap shrink-0 ${single ? 'invisible' : ''}`}
+            className={`pixel-btn-secondary px-3.5 sm:px-4 min-h-[44px] text-[7.5px] sm:text-ui-9 whitespace-nowrap shrink-0 ${single ? 'invisible' : ''}`}
           >
             {replayOnly ? 'Close' : 'Skip Intro'}
           </button>
@@ -374,7 +374,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
               <button
                 type="button"
                 onClick={handleBack}
-                className="pixel-btn-secondary px-3.5 sm:px-4 min-h-[44px] text-[7.5px] sm:text-[9px] whitespace-nowrap shrink-0"
+                className="pixel-btn-secondary px-3.5 sm:px-4 min-h-[44px] text-[7.5px] sm:text-ui-9 whitespace-nowrap shrink-0"
               >
                 Back
               </button>
@@ -383,7 +383,7 @@ export const IntroModal: React.FC<IntroModalProps> = ({
               ref={nextBtnRef}
               type="button"
               onClick={handleAdvance}
-              className="pixel-btn px-4 sm:px-5 min-h-[44px] text-[7.5px] sm:text-[9px] whitespace-nowrap shrink-0"
+              className="pixel-btn px-4 sm:px-5 min-h-[44px] text-[7.5px] sm:text-ui-9 whitespace-nowrap shrink-0"
             >
               {isLast ? (single ? 'Continue' : replayOnly ? 'Finish' : 'Descend') : 'Next'}
             </button>
@@ -520,16 +520,16 @@ const AnchoredSpeechBubble: React.FC<{
     <>
       <div className="flex items-center justify-between gap-2 mb-1">
         <span
-          className="text-[6px] sm:text-[7px] tracking-wider uppercase truncate"
+          className="text-ui-6 sm:text-ui-7 tracking-wider uppercase truncate"
           style={{ color: ink }}
         >
           {speaker}
         </span>
         {interactiveSkip && (
-          <span className="text-[5.5px] sm:text-[6px] text-[#6b5a42] shrink-0">SKIP</span>
+          <span className="text-[5.5px] sm:text-ui-6 text-[#6b5a42] shrink-0">SKIP</span>
         )}
       </div>
-      <p className="text-[7px] sm:text-[8.5px] text-[#1a1226] leading-[1.65] text-left">
+      <p className="text-ui-7 sm:text-[8.5px] text-[#1a1226] leading-[1.65] text-left">
         &ldquo;{shown}&rdquo;
         {!done && <span style={{ color: ink }}>_</span>}
       </p>
@@ -600,12 +600,12 @@ const BiomeCaptionPlaque: React.FC<{
     >
       <div className="pixel-cream-bubble max-w-sm px-3.5 py-1.5 text-center animate-bubble-pop">
         <div
-          className="text-[6px] sm:text-[7px] tracking-widest mb-0.5 uppercase"
+          className="text-ui-6 sm:text-ui-7 tracking-widest mb-0.5 uppercase"
           style={{ color: ink }}
         >
           {banner.speaker}
         </div>
-        <p className="text-[7px] sm:text-[8px] text-[#1a1226] leading-relaxed">{shown}</p>
+        <p className="text-ui-7 sm:text-ui-8 text-[#1a1226] leading-relaxed">{shown}</p>
       </div>
     </div>
   );

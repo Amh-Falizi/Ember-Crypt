@@ -27,8 +27,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         }}
         className={
           compact
-            ? `text-[8px] sm:text-[10px] text-[#f7cf4f] hover:text-[#fff3b0] underline underline-offset-2 cursor-pointer whitespace-nowrap ${className}`
-            : `pixel-btn-secondary px-3 py-2 text-[7px] sm:text-[8px] text-[#f7cf4f] whitespace-nowrap shrink-0 ${className}`
+            ? `text-ui-8 sm:text-ui-10 text-[#f7cf4f] hover:text-[#fff3b0] underline underline-offset-2 cursor-pointer whitespace-nowrap ${className}`
+            : `pixel-btn-secondary px-3 py-2 text-ui-7 sm:text-ui-8 text-[#f7cf4f] whitespace-nowrap shrink-0 ${className}`
         }
       >
         {compact ? 'INSTALL' : 'Install App'}
@@ -45,8 +45,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           onClick={() => setShowIOSGuide(true)}
           className={
             compact
-              ? `text-[8px] sm:text-[10px] text-[#f7cf4f] hover:text-[#fff3b0] underline underline-offset-2 cursor-pointer whitespace-nowrap ${className}`
-              : `pixel-btn-secondary px-3 py-2 text-[7px] sm:text-[8px] text-[#f7cf4f] whitespace-nowrap shrink-0 ${className}`
+              ? `text-ui-8 sm:text-ui-10 text-[#f7cf4f] hover:text-[#fff3b0] underline underline-offset-2 cursor-pointer whitespace-nowrap ${className}`
+              : `pixel-btn-secondary px-3 py-2 text-ui-7 sm:text-ui-8 text-[#f7cf4f] whitespace-nowrap shrink-0 ${className}`
           }
         >
           {compact ? 'INSTALL' : 'Install on iOS'}
@@ -63,10 +63,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             }}
           >
             <div className="pixel-panel-gold w-full max-w-xs p-5 flex flex-col gap-3 text-center">
-              <h3 className="text-[11px] text-[#f7cf4f] pixel-text-shadow">
+              <h3 className="text-ui-11 text-[#f7cf4f] pixel-text-shadow">
                 INSTALL ON iOS
               </h3>
-              <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
+              <p className="text-ui-7 sm:text-ui-8 text-[#d6cfe3] leading-relaxed">
                 1. Tap the <strong className="text-[#f4eedc] font-normal">Share</strong> button in Safari.
                 <br />
                 2. Tap <strong className="text-[#f7cf4f] font-normal">Add to Home Screen</strong>.
@@ -74,7 +74,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="pixel-btn w-full py-2.5 text-[9px]"
+                className="pixel-btn w-full py-2.5 text-ui-9"
               >
                 Got It
               </button>
@@ -101,7 +101,7 @@ export const OfflineIndicator: React.FC = () => {
       data-testid="offline-indicator"
     >
       <span className="inline-block w-2 h-2 bg-[#e86a24] animate-pixel-blink" aria-hidden="true" />
-      <span className="text-[6px] sm:text-[7px] text-[#f7cf4f] pixel-text-shadow">
+      <span className="text-ui-6 sm:text-ui-7 text-[#f7cf4f] pixel-text-shadow">
         OFFLINE · SOLO &amp; LOCAL PLAY READY
       </span>
     </div>

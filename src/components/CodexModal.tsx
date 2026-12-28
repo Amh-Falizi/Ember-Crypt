@@ -59,7 +59,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
             <h2 className="text-xs sm:text-base text-[#f7cf4f] pixel-text-shadow">
               CRYPT CODEX
             </h2>
-            <p className="text-[6px] sm:text-[7px] text-[#9ea2b8] tabular-nums">
+            <p className="text-ui-6 sm:text-ui-7 text-[#9ea2b8] tabular-nums">
               RUNS {data.totalRuns} · KILLS {data.totalKills} · WINS {data.victories} · BEST COMBO {data.bestCombo}
             </p>
           </div>
@@ -68,7 +68,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
               <button
                 type="button"
                 onClick={onReplayIntro}
-                className="pixel-btn-secondary px-2.5 py-1.5 text-[7px] sm:text-[8px] text-[#f7cf4f] whitespace-nowrap"
+                className="pixel-btn-secondary px-2.5 py-1.5 text-ui-7 sm:text-ui-8 text-[#f7cf4f] whitespace-nowrap"
               >
                 Replay Intro
               </button>
@@ -76,14 +76,14 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
             <button
               type="button"
               onClick={onClose}
-              className="pixel-btn-secondary px-3 py-1.5 text-[8px] sm:text-[9px] whitespace-nowrap"
+              className="pixel-btn-secondary px-3 py-1.5 text-ui-8 sm:text-ui-9 whitespace-nowrap"
             >
               Close
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-5 gap-1" role="tablist" aria-label="Codex sections">
+        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1" role="tablist" aria-label="Codex sections">
           {tabs.map((t) => {
             const active = tab === t.id;
             return (
@@ -100,8 +100,8 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                     : 'bg-[#120c1c] text-[#9ea2b8] hover:text-[#f4eedc]'
                 }`}
               >
-                <span className="text-[6px] sm:text-[8px] leading-none">{t.label}</span>
-                <span className="text-[6px] text-[#d6cfe3]/80 tabular-nums leading-none">{t.count}</span>
+                <span className="text-ui-6 sm:text-ui-8 leading-none">{t.label}</span>
+                <span className="text-ui-6 text-[#d6cfe3]/80 tabular-nums leading-none">{t.count}</span>
               </button>
             );
           })}
@@ -122,7 +122,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                     }`}
                   >
                     <div
-                      className="w-6 h-6 shrink-0 flex items-center justify-center text-[9px] font-bold bg-[#0d0814]"
+                      className="w-6 h-6 shrink-0 flex items-center justify-center text-ui-9 font-bold bg-[#0d0814]"
                       style={{
                         color: earned ? feat.accent : '#463959',
                         boxShadow: `inset 0 0 0 1px ${earned ? feat.accent : '#2e223d'}`,
@@ -134,19 +134,19 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                     <div className="flex flex-col gap-1 min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span
-                          className="text-[7px] sm:text-[8px] pixel-text-shadow truncate"
+                          className="text-ui-7 sm:text-ui-8 pixel-text-shadow truncate"
                           style={{ color: earned ? feat.accent : '#9ea2b8' }}
                         >
                           {feat.name}
                         </span>
                         {earned && (
-                          <span className="text-[6px] text-[#6de058] shrink-0">DONE</span>
+                          <span className="text-ui-6 text-[#6de058] shrink-0">DONE</span>
                         )}
                       </div>
-                      <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                      <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3]/85 leading-relaxed">
                         {feat.desc}
                       </p>
-                      <p className="text-[6px] sm:text-[7px] leading-relaxed" style={{ color: earned ? '#6de058' : '#9ea2b8' }}>
+                      <p className="text-ui-6 sm:text-ui-7 leading-relaxed" style={{ color: earned ? '#6de058' : '#9ea2b8' }}>
                         {earned ? 'UNLOCKED' : 'UNLOCKS'} · {getFeatRewardLabel(feat)}
                       </p>
                     </div>
@@ -159,7 +159,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
           {tab === 'bestiary' && (
             <div className="flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
-                <span className="text-[7px] text-[#9ea2b8] tracking-wide px-0.5">
+                <span className="text-ui-7 text-[#9ea2b8] tracking-wide px-0.5">
                   CRYPT FOES ({data.discoveredEnemies.length}/{CODEX_ENEMIES.length})
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -176,20 +176,20 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span
-                            className="text-[7px] sm:text-[8px] pixel-text-shadow"
+                            className="text-ui-7 sm:text-ui-8 pixel-text-shadow"
                             style={{ color: seen ? enemy.accent : '#6b5d7a' }}
                           >
                             {seen ? enemy.name : '???'}
                           </span>
-                          <span className="text-[6px] text-[#9ea2b8]">
+                          <span className="text-ui-6 text-[#9ea2b8]">
                             {seen ? 'DISCOVERED' : 'UNSEEN'}
                           </span>
                         </div>
-                        <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                        <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3]/85 leading-relaxed">
                           {seen ? enemy.trait : 'Encounter this creature inside the crypt.'}
                         </p>
                         {seen && (
-                          <p className="text-[6px] text-[#b8adc9]/85 italic leading-relaxed border-t border-[#2e223d]/70 pt-1">
+                          <p className="text-ui-6 text-[#b8adc9]/85 italic leading-relaxed border-t border-[#2e223d]/70 pt-1">
                             {ENEMY_LORE[enemy.kind]}
                           </p>
                         )}
@@ -200,7 +200,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <span className="text-[7px] text-[#9ea2b8] tracking-wide px-0.5">
+                <span className="text-ui-7 text-[#9ea2b8] tracking-wide px-0.5">
                   BOSSES ({data.defeatedBosses.length}/{CODEX_BOSSES.length} SLAIN)
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -221,7 +221,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span
-                            className="text-[7px] sm:text-[8px] pixel-text-shadow flex items-center gap-1"
+                            className="text-ui-7 sm:text-ui-8 pixel-text-shadow flex items-center gap-1"
                             style={{ color: seen ? boss.accent : '#6b5d7a' }}
                           >
                             {slain &&
@@ -233,17 +233,17 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                             <span>{seen ? boss.name : '???'}</span>
                           </span>
                           <span
-                            className="text-[6px]"
+                            className="text-ui-6"
                             style={{ color: slain ? '#f7cf4f' : '#9ea2b8' }}
                           >
                             {slain ? 'SLAIN' : seen ? 'SEEN' : 'UNSEEN'}
                           </span>
                         </div>
-                        <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                        <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3]/85 leading-relaxed">
                           {seen ? boss.trait : 'Face this warden on a boss wave.'}
                         </p>
                         {seen && (
-                          <p className="text-[6px] text-[#b8adc9]/85 italic leading-relaxed border-t border-[#2e223d]/70 pt-1">
+                          <p className="text-ui-6 text-[#b8adc9]/85 italic leading-relaxed border-t border-[#2e223d]/70 pt-1">
                             {BOSS_STORY[boss.kind].lore}
                           </p>
                         )}
@@ -272,17 +272,17 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                       {seen ? (
                         <PixelUpgradeIcon id={u.id} className="w-5 h-5" />
                       ) : (
-                        <span className="text-[8px] text-[#463959]">?</span>
+                        <span className="text-ui-8 text-[#463959]">?</span>
                       )}
                     </div>
                     <div className="flex flex-col gap-0.5 min-w-0">
                       <span
-                        className="text-[7px] sm:text-[8px] pixel-text-shadow truncate"
+                        className="text-ui-7 sm:text-ui-8 pixel-text-shadow truncate"
                         style={{ color: seen ? u.accent : '#6b5d7a' }}
                       >
                         {seen ? u.name : 'UNDISCOVERED'}
                       </span>
-                      <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                      <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3]/85 leading-relaxed">
                         {seen ? u.desc : 'Claim this upgrade on a level-up or merchant pedestal.'}
                       </p>
                     </div>
@@ -308,7 +308,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                     }`}
                   >
                     <div
-                      className="w-7 h-7 shrink-0 flex items-center justify-center bg-[#0d0814] text-[12px]"
+                      className="w-7 h-7 shrink-0 flex items-center justify-center bg-[#0d0814] text-ui-12"
                       style={{
                         color: seen ? r.accent : '#463959',
                         boxShadow: `inset 0 0 0 1px ${seen ? r.accent : '#2e223d'}`,
@@ -319,12 +319,12 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                     </div>
                     <div className="flex flex-col gap-0.5 min-w-0">
                       <span
-                        className="text-[7px] sm:text-[8px] pixel-text-shadow truncate"
+                        className="text-ui-7 sm:text-ui-8 pixel-text-shadow truncate"
                         style={{ color: seen ? r.accent : '#6b5d7a' }}
                       >
                         {seen ? r.name : 'UNDISCOVERED'}
                       </span>
-                      <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 leading-relaxed">
+                      <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3]/85 leading-relaxed">
                         {seen ? r.desc : 'Beat a boss and choose this relic to reveal its power.'}
                       </p>
                     </div>
@@ -350,27 +350,27 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className="text-[8px] sm:text-[9px] pixel-text-shadow"
+                        className="text-ui-8 sm:text-ui-9 pixel-text-shadow"
                         style={{ color: seen ? c.accent : '#6b5d7a' }}
                       >
                         {seen ? c.name : 'SEALED SHRINE PACT'}
                       </span>
-                      <span className="text-[6px] text-[#9ea2b8]">
+                      <span className="text-ui-6 text-[#9ea2b8]">
                         {seen ? 'ACCEPTED' : 'LOCKED'}
                       </span>
                     </div>
                     {seen ? (
                       <>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[7px]">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-7">
                           <span className="text-[#6de058]">GIFT: {c.gift}</span>
                           <span className="text-[#ff6b7a]">COST: {c.curse}</span>
                         </div>
-                        <p className="text-[6px] sm:text-[7px] text-[#d6cfe3]/85 italic leading-relaxed border-t border-[#463959]/70 pt-1.5">
+                        <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3]/85 italic leading-relaxed border-t border-[#463959]/70 pt-1.5">
                           {SHRINE_STORY[id].lore}
                         </p>
                       </>
                     ) : (
-                      <p className="text-[6px] sm:text-[7px] text-[#9ea2b8]">
+                      <p className="text-ui-6 sm:text-ui-7 text-[#9ea2b8]">
                         Accept this pact at a merchant shrine to reveal its power.
                       </p>
                     )}

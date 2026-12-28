@@ -1,6 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { HudSnapshot } from '../game/engine';
-import { ScreenShakeMode, TouchControlsMode } from '../game/rules';
+import {
+  createBackup,
+  describeBackup,
+  getBackupFileName,
+  MAX_BACKUP_BYTES,
+  parseBackup,
+  ProgressBackup,
+  restoreBackup,
+} from '../game/backup';
+import { GUIDE_STEPS } from '../game/guide';
+import { ScreenShakeMode, TextSize, TouchControlsMode } from '../game/rules';
 import { PWAInstallButton } from './PWAStatus';
 
 export type OptionsTab = 'audio' | 'display' | 'controls' | 'data';
@@ -19,12 +29,117 @@ interface OptionsModalProps {
   onToggleDamageNumbers: () => void;
   onToggleDirectionalPointers: () => void;
   onToggleStoryText: () => void;
+  onChangeTextSize: (size: TextSize) => void;
+  onToggleGuide: (enabled: boolean) => void;
   onChangeTouchControlsMode: (mode: TouchControlsMode) => void;
   onOpenControlsRemap: () => void;
   onResetSettings: () => void;
   onClearHighScores: () => void;
   onClose: () => void;
 }
+
+/** Saves everything to a file, and loads such a file in place of the current progress. */
+const BackupSection: React.FC<{ canLoad: boolean }> = ({ canLoad }) => {
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [pending, setPending] = useState<ProgressBackup | null>(null);
+  const [message, setMessage] = useState('');
+
+  const saveToFile = () => {
+    const url = URL.createObjectURL(new Blob([createBackup()], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = getBackupFileName();
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setMessage('Backup file created');
+  };
+
+  const readFile = async (file: File | undefined) => {
+    if (!file) return;
+    const text = file.size <= MAX_BACKUP_BYTES ? await file.text().catch(() => '') : '';
+    const backup = parseBackup(text);
+    setPending(backup);
+    setMessage(backup ? '' : 'That is not an Ember Crypt backup');
+  };
+
+  const load = () => {
+    if (pending && restoreBackup(pending)) window.location.reload();
+    else setMessage('Could not load it. Your progress is unchanged');
+    setPending(null);
+  };
+
+  return (
+    <div className="flex flex-col gap-2 pb-3 border-b border-[#2e223d]/80">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-ui-8 sm:text-ui-9 text-[#f4eedc]">BACK UP PROGRESS</span>
+        <span className="text-ui-6 sm:text-ui-7 text-[#9ea2b8] leading-relaxed">
+          {canLoad
+            ? 'Keep a copy, or move to another device'
+            : 'To load a backup, open this from the title screen'}
+        </span>
+      </div>
+      {pending ? (
+        <>
+          <p className="text-ui-7 sm:text-ui-8 text-[#f7cf4f] leading-relaxed" role="alert">
+            Replace all progress here with this backup? {describeBackup(pending)}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-backup-confirm="true"
+              onClick={load}
+              className="pixel-btn flex-1 py-2 text-ui-8"
+            >
+              Replace
+            </button>
+            <button
+              type="button"
+              onClick={() => setPending(null)}
+              className="pixel-btn-secondary px-3 py-2 text-ui-8"
+            >
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            data-backup-save="true"
+            onClick={saveToFile}
+            className="pixel-btn-secondary py-2 text-ui-8 text-[#6de058]"
+          >
+            Save to file
+          </button>
+          <button
+            type="button"
+            disabled={!canLoad}
+            onClick={() => fileRef.current?.click()}
+            className="pixel-btn-secondary py-2 text-ui-8 text-[#38b6d6] disabled:opacity-50"
+          >
+            Load file
+          </button>
+        </div>
+      )}
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".json,application/json"
+        aria-label="Backup file"
+        className="hidden"
+        onChange={(e) => {
+          void readFile(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+      {message && (
+        <p className="text-ui-7 sm:text-ui-8 text-[#f7cf4f]" role="status">
+          {message}
+        </p>
+      )}
+    </div>
+  );
+};
 
 const TAB_LIST: Array<{ id: OptionsTab; label: string }> = [
   { id: 'audio', label: 'AUDIO' },
@@ -42,8 +157,8 @@ const ToggleButton: React.FC<{
 }> = ({ label, desc, checked, onToggle, dataAttr }) => (
   <div className="flex items-center justify-between gap-3 py-1.5 border-b border-[#2e223d]/70 last:border-b-0">
     <div className="flex flex-col gap-0.5 min-w-0">
-      <span className="text-[8px] sm:text-[9px] text-[#f4eedc]">{label}</span>
-      {desc && <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">{desc}</span>}
+      <span className="text-ui-8 sm:text-ui-9 text-[#f4eedc]">{label}</span>
+      {desc && <span className="text-ui-6 sm:text-ui-7 text-[#9ea2b8]">{desc}</span>}
     </div>
     <button
       type="button"
@@ -52,7 +167,7 @@ const ToggleButton: React.FC<{
       aria-label={label}
       data-option={dataAttr}
       onClick={onToggle}
-      className={`px-2.5 py-1.5 text-[7px] sm:text-[8px] min-w-[3.25rem] cursor-pointer shrink-0 transition-colors ${
+      className={`px-2.5 py-1.5 text-ui-7 sm:text-ui-8 min-w-[3.25rem] cursor-pointer shrink-0 transition-colors ${
         checked
           ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#0d0814,inset_0_0_0_1px_#f7cf4f]'
           : 'bg-[#1a1226] text-[#9ea2b8] shadow-[0_0_0_1px_#463959] hover:text-[#f4eedc]'
@@ -79,8 +194,8 @@ function SegmentedRow<T extends string>({
   return (
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-1.5 border-b border-[#2e223d]/70 last:border-b-0">
       <div className="flex flex-col gap-0.5 min-w-0">
-        <span className="text-[8px] sm:text-[9px] text-[#f4eedc]">{label}</span>
-        {desc && <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">{desc}</span>}
+        <span className="text-ui-8 sm:text-ui-9 text-[#f4eedc]">{label}</span>
+        {desc && <span className="text-ui-6 sm:text-ui-7 text-[#9ea2b8]">{desc}</span>}
       </div>
       <div className="flex items-center gap-1 shrink-0" role="radiogroup" aria-label={label}>
         {options.map((opt) => {
@@ -92,7 +207,7 @@ function SegmentedRow<T extends string>({
               role="radio"
               aria-checked={active}
               onClick={() => onChange(opt.id)}
-              className={`px-2 py-1.5 text-[7px] cursor-pointer whitespace-nowrap transition-colors ${
+              className={`px-2 py-1.5 text-ui-7 cursor-pointer whitespace-nowrap transition-colors ${
                 active
                   ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#0d0814,inset_0_0_0_1px_#f7cf4f]'
                   : 'bg-[#1a1226] text-[#9ea2b8] shadow-[0_0_0_1px_#463959] hover:text-[#f4eedc]'
@@ -121,6 +236,8 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
   onToggleDamageNumbers,
   onToggleDirectionalPointers,
   onToggleStoryText,
+  onChangeTextSize,
+  onToggleGuide,
   onChangeTouchControlsMode,
   onOpenControlsRemap,
   onResetSettings,
@@ -184,7 +301,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="pixel-btn-secondary px-3 py-1.5 text-[8px] sm:text-[9px] whitespace-nowrap shrink-0"
+            className="pixel-btn-secondary px-3 py-1.5 text-ui-8 sm:text-ui-9 whitespace-nowrap shrink-0"
           >
             Close
           </button>
@@ -192,7 +309,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
 
         {/* 4-Tab Bar */}
         <div
-          className="grid grid-cols-4 gap-1"
+          className="grid grid-cols-[repeat(4,auto)] gap-1 shrink-0"
           role="tablist"
           aria-label="Options categories"
         >
@@ -206,7 +323,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                 aria-selected={active}
                 data-options-tab={t.id}
                 onClick={() => setTab(t.id)}
-                className={`py-2 text-[7px] sm:text-[8px] cursor-pointer whitespace-nowrap transition-colors ${
+                className={`py-2 text-ui-7 sm:text-ui-8 cursor-pointer whitespace-nowrap transition-colors ${
                   active
                     ? 'bg-[#36254b] text-[#f7cf4f] shadow-[inset_0_-2px_0_0_#f7cf4f]'
                     : 'bg-[#120c1c] text-[#9ea2b8] hover:text-[#f4eedc]'
@@ -219,17 +336,17 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
         </div>
 
         {/* Tab Body */}
-        <div className="bg-[#120c1c]/85 px-3 py-2.5 shadow-[inset_0_0_0_1px_#463959] min-h-[205px] flex flex-col justify-center">
+        <div className="bg-[#120c1c]/85 px-3 py-2.5 shadow-[inset_0_0_0_1px_#463959] min-h-[205px] shrink-0 flex flex-col justify-center">
           {tab === 'audio' && (
             <div className="flex flex-col gap-3">
               {/* Music */}
               <div className="flex flex-col gap-2 pb-3 border-b border-[#2e223d]/80">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[8px] sm:text-[9px] text-[#f4eedc]">
+                  <span className="text-ui-8 sm:text-ui-9 text-[#f4eedc]">
                     MUSIC
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="text-[8px] text-[#f7cf4f] tabular-nums w-9 text-right">
+                    <span className="text-ui-8 text-[#f7cf4f] tabular-nums min-w-9 text-right">
                       {hud.musicMuted ? 'OFF' : `${musicPct}%`}
                     </span>
                     <button
@@ -238,7 +355,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                       aria-checked={!hud.musicMuted}
                       aria-label="Toggle music"
                       onClick={onToggleMusic}
-                      className={`px-2 py-1 text-[7px] cursor-pointer ${
+                      className={`px-2 py-1 text-ui-7 cursor-pointer ${
                         !hud.musicMuted
                           ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_1px_#f7cf4f]'
                           : 'bg-[#1a1226] text-[#ff6b81] shadow-[0_0_0_1px_#c92a3e]'
@@ -263,11 +380,11 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
               {/* SFX */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[8px] sm:text-[9px] text-[#f4eedc]">
+                  <span className="text-ui-8 sm:text-ui-9 text-[#f4eedc]">
                     SFX
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="text-[8px] text-[#f7cf4f] tabular-nums w-9 text-right">
+                    <span className="text-ui-8 text-[#f7cf4f] tabular-nums min-w-9 text-right">
                       {hud.muted ? 'OFF' : `${sfxPct}%`}
                     </span>
                     <button
@@ -276,7 +393,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                       aria-checked={!hud.muted}
                       aria-label="Toggle sound effects"
                       onClick={onToggleSfx}
-                      className={`px-2 py-1 text-[7px] cursor-pointer ${
+                      className={`px-2 py-1 text-ui-7 cursor-pointer ${
                         !hud.muted
                           ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_1px_#f7cf4f]'
                           : 'bg-[#1a1226] text-[#ff6b81] shadow-[0_0_0_1px_#c92a3e]'
@@ -304,7 +421,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                 />
               </div>
 
-              <p className="text-[6px] sm:text-[7px] text-[#9ea2b8] pt-1">
+              <p className="text-ui-6 sm:text-ui-7 text-[#9ea2b8] pt-1">
                 SHORTCUTS: [N] MUSIC · [M] SFX
               </p>
             </div>
@@ -312,6 +429,16 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
 
           {tab === 'display' && (
             <div className="flex flex-col">
+              <SegmentedRow<TextSize>
+                label="TEXT SIZE"
+                desc="Menus & on-screen info"
+                value={hud.textSize}
+                options={[
+                  { id: 'normal', label: 'NORMAL' },
+                  { id: 'large', label: 'LARGE' },
+                ]}
+                onChange={onChangeTextSize}
+              />
               <ToggleButton
                 label="CRT SCANLINES"
                 desc="Retro screen lines & vignette"
@@ -358,6 +485,15 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                 onToggle={onToggleStoryText}
                 dataAttr="storyText"
               />
+              <ToggleButton
+                label="HINTS"
+                desc="How-to-play tips, each shown once"
+                checked={(hud.progression?.guideSeen.length ?? 0) < GUIDE_STEPS.length}
+                onToggle={() =>
+                  onToggleGuide((hud.progression?.guideSeen.length ?? 0) >= GUIDE_STEPS.length)
+                }
+                dataAttr="hints"
+              />
               <SegmentedRow<TouchControlsMode>
                 label="TOUCH UI"
                 desc="On-screen D-pad & buttons"
@@ -374,7 +510,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
 
           {tab === 'controls' && (
             <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[7px] sm:text-[8px]">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-ui-7 sm:text-ui-8">
                 <span className="text-[#9ea2b8]">MOVE</span>
                 <span className="text-[#f4eedc] text-right">WASD / ARROWS</span>
                 <span className="text-[#9ea2b8]">ATTACK</span>
@@ -390,13 +526,13 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
               </div>
 
               <div className="pt-2 border-t border-[#2e223d] flex flex-col gap-2">
-                <p className="text-[6px] sm:text-[7px] text-[#9ea2b8] leading-relaxed">
+                <p className="text-ui-6 sm:text-ui-7 text-[#9ea2b8] leading-relaxed">
                   Customize couch co-op keyboards & gamepads:
                 </p>
                 <button
                   type="button"
                   onClick={onOpenControlsRemap}
-                  className="pixel-btn-secondary w-full py-2.5 text-[9px] text-[#38b6d6]"
+                  className="pixel-btn-secondary w-full py-2.5 text-ui-9 text-[#38b6d6]"
                 >
                   Controls & Remap
                 </button>
@@ -406,13 +542,14 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
 
           {tab === 'data' && (
             <div className="flex flex-col gap-3">
+              <BackupSection canLoad={hud.mode === 'title'} />
               <div className="flex flex-col gap-1.5 pb-3 border-b border-[#2e223d]/80">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex flex-col gap-0.5">
-                    <span className="text-[8px] sm:text-[9px] text-[#f4eedc]">
+                    <span className="text-ui-8 sm:text-ui-9 text-[#f4eedc]">
                       RESET SETTINGS
                     </span>
-                    <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">
+                    <span className="text-ui-6 sm:text-ui-7 text-[#9ea2b8]">
                       Restore defaults (keeps scores)
                     </span>
                   </div>
@@ -422,7 +559,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                       onResetSettings();
                       setNotice('SETTINGS RESET');
                     }}
-                    className="pixel-btn-secondary px-3 py-2 text-[7px] sm:text-[8px] whitespace-nowrap shrink-0"
+                    className="pixel-btn-secondary px-3 py-2 text-ui-7 sm:text-ui-8 whitespace-nowrap shrink-0"
                   >
                     Reset
                   </button>
@@ -431,10 +568,10 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
 
               <div className="flex flex-col gap-2">
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-[8px] sm:text-[9px] text-[#ff6b81]">
+                  <span className="text-ui-8 sm:text-ui-9 text-[#ff6b81]">
                     CLEAR HIGH SCORES
                   </span>
-                  <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">
+                  <span className="text-ui-6 sm:text-ui-7 text-[#9ea2b8]">
                     Empties modifier, daily boards &amp; best wave
                   </span>
                 </div>
@@ -443,7 +580,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmClear(true)}
-                    className="px-3 py-2 text-[8px] bg-[#2a121a] text-[#ff6b81] shadow-[0_0_0_2px_#0d0814,inset_0_0_0_1px_#c92a3e] hover:bg-[#3f1924] cursor-pointer"
+                    className="px-3 py-2 text-ui-8 bg-[#2a121a] text-[#ff6b81] shadow-[0_0_0_2px_#0d0814,inset_0_0_0_1px_#c92a3e] hover:bg-[#3f1924] cursor-pointer"
                   >
                     Clear All Scores
                   </button>
@@ -456,14 +593,14 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                         setConfirmClear(false);
                         setNotice('SCORES CLEARED');
                       }}
-                      className="flex-1 py-2 text-[8px] bg-[#c92a3e] text-[#fff8e7] shadow-[0_0_0_2px_#0d0814] hover:bg-[#df374d] cursor-pointer"
+                      className="flex-1 py-2 text-ui-8 bg-[#c92a3e] text-[#fff8e7] shadow-[0_0_0_2px_#0d0814] hover:bg-[#df374d] cursor-pointer"
                     >
                       Confirm Clear
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmClear(false)}
-                      className="pixel-btn-secondary px-3 py-2 text-[8px]"
+                      className="pixel-btn-secondary px-3 py-2 text-ui-8"
                     >
                       Cancel
                     </button>
@@ -476,7 +613,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
               </div>
 
               {notice && (
-                <p className="text-[7px] sm:text-[8px] text-[#f7cf4f] text-center pt-1">
+                <p className="text-ui-7 sm:text-ui-8 text-[#f7cf4f] text-center pt-1">
                   {notice}
                 </p>
               )}
@@ -484,7 +621,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
           )}
         </div>
 
-        <p className="text-[7px] text-[#9ea2b8] text-center">
+        <p className="text-ui-7 text-[#9ea2b8] text-center">
           CHANGES SAVE AUTOMATICALLY · ESC TO CLOSE
         </p>
       </div>

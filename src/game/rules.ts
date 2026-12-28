@@ -3468,6 +3468,7 @@ export interface LocalScoreEntry {
 
 export type ScreenShakeMode = 'off' | 'low' | 'full';
 export type TouchControlsMode = 'auto' | 'on' | 'off';
+export type TextSize = 'normal' | 'large';
 
 export interface UserSettings {
   muted: boolean;
@@ -3481,6 +3482,7 @@ export interface UserSettings {
   directionalPointers: boolean;
   storyText: boolean;
   touchControlsMode: TouchControlsMode;
+  textSize: TextSize;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -3495,6 +3497,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   directionalPointers: true,
   storyText: true,
   touchControlsMode: 'auto',
+  textSize: 'normal',
 };
 
 export function sanitizeVolume(raw: unknown, fallback = 1): number {
@@ -3532,6 +3535,7 @@ export interface PersistedRecords {
   directionalPointers?: boolean;
   storyText?: boolean;
   touchControlsMode?: TouchControlsMode;
+  textSize?: TextSize;
   selectedClass: ClassId;
   lastInitials: string;
   highScores: LocalScoreEntry[];
@@ -3700,6 +3704,7 @@ export function loadRecords(): PersistedRecords {
         parsed.directionalPointers === undefined ? true : Boolean(parsed.directionalPointers),
       storyText: parsed.storyText === undefined ? true : Boolean(parsed.storyText),
       touchControlsMode: sanitizeTouchControlsMode(parsed.touchControlsMode),
+      textSize: parsed.textSize === 'large' ? 'large' : 'normal',
       selectedClass: sanitizeClassId(parsed.selectedClass),
       lastInitials: sanitizeInitials(parsed.lastInitials),
       highScores: byModifier.standard,

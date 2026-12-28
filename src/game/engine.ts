@@ -214,6 +214,7 @@ import {
   SHATTER_RADIUS,
   SHIELDBEARER_BLOCK_MULT,
   SHIFT_INTERVAL_MAX,
+  TextSize,
   TouchControlsMode,
   SHIFT_INTERVAL_MIN,
   SHIFT_TELEGRAPH_SECONDS,
@@ -287,6 +288,7 @@ import {
   NetRoomSnapshot,
   PLAYER_SLOT_COLORS,
 } from './protocol';
+import { getGuideText, Guide, GUIDE_STEPS, GuideInput } from './guide';
 import {
   areDevicesReady,
   clearSavedCoopRun,
@@ -610,6 +612,7 @@ export class EmberCryptEngine {
   private directionalPointers = DEFAULT_USER_SETTINGS.directionalPointers;
   private storyText = DEFAULT_USER_SETTINGS.storyText;
   private touchControlsMode: TouchControlsMode = DEFAULT_USER_SETTINGS.touchControlsMode;
+  private textSize = DEFAULT_USER_SETTINGS.textSize;
   private optionsModalOpen = false;
   private wasPausedBeforeOptions = false;
   private storySeq = 1;
@@ -650,6 +653,11 @@ export class EmberCryptEngine {
   private waveSpawnIndex = 0;
   private savedSoloRun: SavedSoloRun | null = null;
   private savedCoopRun: SavedCoopRun | null = null;
+  private guide = new Guide([]);
+  private guideX = 0;
+  private guideY = 0;
+  private lastInput: GuideInput = 'keys';
+  private lastPad: ConnectedPadInfo['deviceId'] = 'pad0';
   /** The co-op run as it was when the current wave began. */
   private coopWaveStart: CoopRunState | null = null;
   private coopSaveTimer = 0;
@@ -838,6 +846,7 @@ export class EmberCryptEngine {
       records.directionalPointers ?? DEFAULT_USER_SETTINGS.directionalPointers;
     this.storyText = records.storyText ?? DEFAULT_USER_SETTINGS.storyText;
     this.touchControlsMode = sanitizeTouchControlsMode(records.touchControlsMode);
+    this.textSize = records.textSize ?? DEFAULT_USER_SETTINGS.textSize;
     this.selectedClass = records.selectedClass;
     this.savedSelectedClass = records.selectedClass;
     this.stats = createInitialStats(this.selectedClass);
@@ -860,6 +869,8 @@ export class EmberCryptEngine {
       this.stats = createInitialStats('knight');
     }
     this.dailyConfig = getDailyRunConfig();
+    this.guide = new Guide(this.progression.guideSeen);
+    if (window.matchMedia?.('(pointer: coarse)').matches) this.lastInput = 'touch';
     this.savedSoloRun = loadSavedSoloRun();
     this.savedCoopRun = loadSavedCoopRun();
 
@@ -1841,6 +1852,7 @@ export class EmberCryptEngine {
       return;
     }
 
+    this.lastInput = 'keys';
     this.keysHeld.add(code);
 
     if (code === 'Space' || key === 'z' || key === 'j') {
@@ -2975,6 +2987,53 @@ export class EmberCryptEngine {
     this.emitHud();
   }
 
+  public setTextSize(size: TextSize): void {
+    this.textSize = size;
+    this.persistRecords();
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
+  /** Turning the hints back on starts the guide over; turning them off ends it. */
+  public setGuideEnabled(enabled: boolean): void {
+    this.progression.guideSeen = enabled ? [] : [...GUIDE_STEPS];
+    this.guide = new Guide(this.progression.guideSeen);
+    saveProgression(this.progression);
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
+  private getGuideText(): string | null {
+    const { step } = this.guide;
+    if (!step) return null;
+    return getGuideText(step, this.lastInput, this.localInput.getPadBindings(this.lastPad));
+  }
+
+  private updateGuide(dt: number): void {
+    // A pedestal's card takes the hint's place on screen, so the hint waits
+    if (this.getNearbyPedestalInfo()) return;
+    const doorsOpen = this.isCoop ? Boolean(this.netSnapshot?.doorsOpen) : this.doorsOpen;
+    const pedestals = (this.isCoop ? this.netSnapshot?.pedestals : this.pedestals) ?? [];
+    const unsold = pedestals.filter((pk) => !pk.purchased);
+    const step = this.guide.step;
+    const saw = this.guide.tick(dt, {
+      teachControls: !this.isCoop && !this.wipeActive,
+      doorsOpen,
+      hasPedestal: unsold.some((pk) => pk.kind !== 'shrine'),
+      hasCurse: unsold.some((pk) => pk.kind === 'shrine'),
+      moved: Math.hypot(this.px - this.guideX, this.py - this.guideY) > 0.2,
+      attacked: this.slashCooldown > 0,
+      dashed: this.dashTimer > 0,
+      bought: doorsOpen && unsold.length < pedestals.length,
+    });
+    this.guideX = this.px;
+    this.guideY = this.py;
+    if (saw) saveProgression(this.progression);
+    if (this.guide.step !== step) this.emitHud();
+  }
+
   public setStoryText(enabled: boolean): void {
     this.storyText = Boolean(enabled);
     if (!this.storyText) {
@@ -3009,6 +3068,7 @@ export class EmberCryptEngine {
     this.directionalPointers = DEFAULT_USER_SETTINGS.directionalPointers;
     this.storyText = DEFAULT_USER_SETTINGS.storyText;
     this.touchControlsMode = DEFAULT_USER_SETTINGS.touchControlsMode;
+    this.textSize = DEFAULT_USER_SETTINGS.textSize;
     this.persistRecords();
     this.audio.sfxMenuClick();
     this.emitHud();
@@ -3092,6 +3152,7 @@ export class EmberCryptEngine {
   }
 
   public setVirtualMove(dx: number, dy: number): void {
+    if (dx !== 0 || dy !== 0) this.lastInput = 'touch';
     this.virtualMoveX = dx;
     this.virtualMoveY = dy;
   }
@@ -3230,6 +3291,7 @@ export class EmberCryptEngine {
           damageNumbers: this.damageNumbers,
           directionalPointers: this.directionalPointers,
           touchControlsMode: this.touchControlsMode,
+          textSize: this.textSize,
           selectedClass: this.selectedClass,
           lastInitials: initials,
           highScores: this.highScores,
@@ -3278,6 +3340,7 @@ export class EmberCryptEngine {
       directionalPointers: this.directionalPointers,
       storyText: this.storyText,
       touchControlsMode: this.touchControlsMode,
+      textSize: this.textSize,
       selectedClass: this.savedSelectedClass,
       lastInitials: this.lastInitials,
       highScores: this.highScoresByModifier.standard,
@@ -3842,6 +3905,10 @@ export class EmberCryptEngine {
 
       if (!inMenu) {
         const frame = this.localInput.sampleDevice(deviceId);
+        if (frame.dx || frame.dy || frame.slash || frame.dash) {
+          this.lastInput = 'pad';
+          this.lastPad = deviceId;
+        }
         this.padMoveX += frame.dx;
         this.padMoveY += frame.dy;
         this.padAimLock ||= frame.aimLock;
@@ -4050,6 +4117,8 @@ export class EmberCryptEngine {
       this.maybeOpenAwakening();
       if (this.awakeningOpen) return;
     }
+
+    this.updateGuide(dt);
 
     if (this.waveBannerTimer > 0) {
       this.waveBannerTimer = Math.max(0, this.waveBannerTimer - dt);
@@ -9566,6 +9635,8 @@ export class EmberCryptEngine {
         this.bossIntro?.id ?? 0,
         this.merchantBubble?.seq ?? 0,
         this.touchControlsMode,
+        this.textSize,
+        this.guide.step ?? '',
         this.defeatActive ? 1 : 0,
         this.victoryModalOpen ? 1 : 0,
         this.awakeningOpen ? 1 : 0,
@@ -9641,6 +9712,8 @@ export class EmberCryptEngine {
         directionalPointers: this.directionalPointers,
         storyText: this.storyText,
         touchControlsMode: this.touchControlsMode,
+        textSize: this.textSize,
+        guideText: this.getGuideText(),
         storyBanner: this.storyBanner,
         bossIntro: this.bossIntro,
         merchantBubble: this.merchantBubble,
@@ -9765,6 +9838,8 @@ export class EmberCryptEngine {
       directionalPointers: this.directionalPointers,
       storyText: this.storyText,
       touchControlsMode: this.touchControlsMode,
+      textSize: this.textSize,
+      guideText: this.getGuideText(),
       storyBanner: this.storyBanner,
       bossIntro: this.bossIntro,
       merchantBubble: this.merchantBubble,
