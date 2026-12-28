@@ -20,8 +20,10 @@ After downloading/exporting this project to your computer:
 
 ```bash
 npm install
-npm install --save-dev electron electron-builder
+npm install --no-save electron electron-builder
 npm run dist:win
 ```
 
 That builds both a portable executable and an installer inside `dist-electron/`.
+`--no-save` keeps these large tools out of the project, so a later `npm install` may
+remove them. Run the second line again if `electron-builder` is not recognized.
