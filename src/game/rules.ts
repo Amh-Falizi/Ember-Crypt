@@ -4269,3 +4269,35 @@ export function getVolatileBlastEnemyDamage(wave: number): number {
 }
 
 
+
+/** Where to stand in a cleared room without setting off a door or a purchase. */
+export function findRestingSpot(
+  entrySide: DoorSide,
+  doors: readonly ChamberDoorDef[],
+  pedestals: readonly MerchantPedestal[],
+  obstacles: readonly Rect[],
+  radius: number,
+  margin = 0
+): Vec2 {
+  const spots = [
+    getDoorSpawnPoint(entrySide),
+    { x: 160, y: 96 },
+    { x: 160, y: 122 },
+    { x: 84, y: 108 },
+    { x: 236, y: 108 },
+    { x: 84, y: 76 },
+    { x: 236, y: 76 },
+  ].map((pt) => resolveWorldObstacles(pt.x, pt.y, radius, obstacles));
+  return (
+    spots.find(
+      (pt) =>
+        doors.every(
+          (d) => Math.hypot(pt.x - d.triggerX, pt.y - d.triggerY) > DOOR_TRIGGER_RADIUS + margin
+        ) &&
+        pedestals.every(
+          (pk) =>
+            pk.purchased || Math.hypot(pt.x - pk.x, pt.y - pk.y) > PEDESTAL_TRIGGER_RADIUS + margin
+        )
+    ) ?? spots[0]
+  );
+}

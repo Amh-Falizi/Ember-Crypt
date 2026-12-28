@@ -810,6 +810,21 @@ export default function App() {
                 setShowCodexModal(false);
                 engineRef.current?.resumeSavedSoloRun();
               }}
+              onResumeCoop={() => {
+                const engine = engineRef.current;
+                if (!engine) return;
+                setShowScoresModal(false);
+                setShowCodexModal(false);
+                if (engine.canResumeCoopRun()) {
+                  engine.resumeSavedCoopRun();
+                  return;
+                }
+                // A controller is missing: sort that out in the lobby first
+                engine.playMenuClick();
+                engine.loadSavedCoopRoster();
+                setLocalRoster(engine.getLocalRoster());
+                setShowCoopLobby(true);
+              }}
               onStartDaily={() => {
                 requestNewRunWithIntro('daily');
               }}
@@ -994,6 +1009,10 @@ export default function App() {
           onMenuSound={() => engineRef.current?.playMenuClick()}
           onStartLocal={() => {
             requestNewRunWithIntro('coop');
+          }}
+          onResumeSaved={() => {
+            setShowCoopLobby(false);
+            engineRef.current?.resumeSavedCoopRun(true);
           }}
           onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
           onClose={() => {

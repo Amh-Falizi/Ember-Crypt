@@ -135,6 +135,7 @@ import {
   getBossDef,
   getComboTier,
   getComboTierIndex,
+  findRestingSpot,
   getDoorSpawnPoint,
   getDoorwayAprons,
   getEnemyBaseStats,
@@ -286,6 +287,16 @@ import {
   NetRoomSnapshot,
   PLAYER_SLOT_COLORS,
 } from './protocol';
+import {
+  areDevicesReady,
+  clearSavedCoopRun,
+  CoopRunState,
+  getActiveSlots,
+  loadSavedCoopRun,
+  rewindToWaveStart,
+  SavedCoopRun,
+  storeCoopRun,
+} from './coopSave';
 import { CoopRoom } from './coopServer';
 import { handlePadMenuInput } from './padMenu';
 import {
@@ -513,6 +524,18 @@ const DEFAULT_SPIKE_OFFSETS = [0, 1.05, 2.1, 3.15];
 
 const WON_STONE_SECONDS = 2.2;
 
+/** Co-op saves this often, and straight away at the moments below. */
+const COOP_SAVE_SECONDS = 1;
+const COOP_SAVE_EVENTS = new Set<NetEvent['type']>([
+  'wave',
+  'doors_open',
+  'chamber_enter',
+  'purchase',
+  'shrine_accept',
+  'levelup',
+  'victory',
+]);
+
 export class EmberCryptEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -626,6 +649,10 @@ export class EmberCryptEngine {
   private waveCheckpoint: SavedSoloRun | null = null;
   private waveSpawnIndex = 0;
   private savedSoloRun: SavedSoloRun | null = null;
+  private savedCoopRun: SavedCoopRun | null = null;
+  /** The co-op run as it was when the current wave began. */
+  private coopWaveStart: CoopRunState | null = null;
+  private coopSaveTimer = 0;
   private victoryShown = false;
   private victoryOverTyrant = false;
   private tyrantSlain = false;
@@ -834,6 +861,7 @@ export class EmberCryptEngine {
     }
     this.dailyConfig = getDailyRunConfig();
     this.savedSoloRun = loadSavedSoloRun();
+    this.savedCoopRun = loadSavedCoopRun();
 
     this.roomBg = this.buildRoomBackground();
     this.titleScene = new TitleSceneRenderer();
@@ -986,7 +1014,63 @@ export class EmberCryptEngine {
     saveLocalRoster(this.localRoster);
   }
 
-  public startLocalCoop(rosterInput?: LocalRosterSlot[]): void {
+  /** Puts the saved team back in the lobby, for when a controller is missing. */
+  public loadSavedCoopRoster(): void {
+    if (this.savedCoopRun) this.setLocalRoster(this.savedCoopRun.roster);
+  }
+
+  /** False when a hero's controller has not been seen yet; browsers hide them until a button press. */
+  public canResumeCoopRun(): boolean {
+    return (
+      this.savedCoopRun !== null &&
+      areDevicesReady(this.savedCoopRun.roster, this.localInput.getConnectedPads())
+    );
+  }
+
+  /** `useLobbyDevices` keeps the saved heroes but takes their controls from the lobby. */
+  public resumeSavedCoopRun(useLobbyDevices = false): void {
+    const saved = loadSavedCoopRun();
+    this.savedCoopRun = saved;
+    if (!saved) {
+      this.emitHud();
+      return;
+    }
+    let roster = saved.roster;
+    if (useLobbyDevices) {
+      const swapped = roster.map((slot, i) => {
+        const lobby = this.localRoster[i];
+        const joined = slot.enabled && lobby?.enabled && lobby.deviceId !== 'off';
+        return joined ? { ...slot, deviceId: lobby.deviceId } : slot;
+      });
+      const devices = getActiveSlots(swapped).map((s) => s.deviceId);
+      if (new Set(devices).size === devices.length) roster = swapped;
+    }
+    this.startLocalCoop(roster, saved);
+  }
+
+  private saveCoopRun(): void {
+    this.coopSaveTimer = COOP_SAVE_SECONDS;
+    if (!this.isLocalCoop || !this.localCoopRoom || this.defeatActive || this.mode === 'gameover') return;
+    const live = this.localCoopRoom.exportRun();
+    if (!live) return;
+    const state =
+      this.coopWaveStart && !live.run.waveCleared ? rewindToWaveStart(this.coopWaveStart, live) : live;
+    this.savedCoopRun = {
+      version: 1,
+      run: { ...state.run, endlessActive: this.endlessActive },
+      heroes: state.heroes,
+      roster: this.localRoster,
+    };
+    storeCoopRun(this.savedCoopRun);
+  }
+
+  private clearCoopRun(): void {
+    this.savedCoopRun = null;
+    this.coopWaveStart = null;
+    clearSavedCoopRun();
+  }
+
+  public startLocalCoop(rosterInput?: LocalRosterSlot[], saved?: CoopRunState): void {
     const roster = rosterInput ? rosterInput.slice(0, 4) : this.localRoster;
     this.setLocalRoster(roster);
     const active = roster.filter((s) => s.enabled && s.deviceId !== 'off');
@@ -1000,6 +1084,9 @@ export class EmberCryptEngine {
     this.localPlayerDevices.clear();
     this.localUpgradeCursors.clear();
     this.localPauseLatch = false;
+    this.coopWaveStart = null;
+    this.coopSaveTimer = 0;
+    if (saved) this.selectedModifier = saved.run.modifier;
 
     const room = new CoopRoom('LOCAL', {
       upgradeMode: 'individual',
@@ -1013,11 +1100,15 @@ export class EmberCryptEngine {
         this.localPlayerDevices.set(pid, slotCfg.deviceId);
       }
     });
+    if (saved) {
+      room.restoreRun(saved);
+      this.discoverRelics(saved.run.relics ?? []);
+    }
 
     this.isCoop = true;
     this.isLocalCoop = true;
     this.victoryModalOpen = false;
-    this.endlessActive = false;
+    this.endlessActive = saved?.run.endlessActive ?? false;
     this.localCoopRoom = room;
     this.coopPlayerId = 'local_0';
     this.coopSlot = active[0].slot;
@@ -1039,6 +1130,12 @@ export class EmberCryptEngine {
     this.lastBiomeBannerShown = this.netSnapshot.biome;
     this.ensureRoomBackground(this.netSnapshot.biome, this.netSnapshot.roomShape);
     this.mode = 'playing';
+    if (room.isUpgradePending()) {
+      this.mode = 'upgrade';
+      for (const st of room.getIndividualUpgradeStates()) {
+        this.localUpgradeCursors.set(st.playerId, 0);
+      }
+    }
     this.audio.unlock();
     this.audio.sfxMenuClick();
     this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
@@ -1077,6 +1174,7 @@ export class EmberCryptEngine {
       this.localUpgradeCursors.clear();
       this.handleNetEvents(events);
       this.mode = 'playing';
+      this.saveCoopRun();
       this.syncMusicState();
       this.syncBodyState();
     }
@@ -1319,6 +1417,7 @@ export class EmberCryptEngine {
           break;
         case 'wave':
           if (ev.wave > 1) this.audio.sfxWaveStart();
+          if (this.isLocalCoop) this.coopWaveStart = this.localCoopRoom?.exportRun() ?? null;
           break;
         case 'layout_shift':
           for (const pl of ev.pillars) {
@@ -1571,6 +1670,7 @@ export class EmberCryptEngine {
         case 'gameover':
           if (this.mode !== 'gameover' && !this.defeatActive) {
             this.beginDefeatSequence(false);
+            if (this.isLocalCoop) this.clearCoopRun();
           }
           break;
         case 'victory':
@@ -2495,26 +2595,13 @@ export class EmberCryptEngine {
       this.openSoloDoors(!this.inMerchantRoom);
     }
 
-    // Stand somewhere that does not immediately trigger a door or a purchase
-    const spots = [
-      getDoorSpawnPoint(this.entrySide),
-      { x: 160, y: 96 },
-      { x: 160, y: 122 },
-      { x: 84, y: 108 },
-      { x: 236, y: 108 },
-      { x: 84, y: 76 },
-      { x: 236, y: 76 },
-    ].map((pt) => resolveWorldObstacles(pt.x, pt.y, this.pRadius, this.getSolidObstacles()));
-    const spot =
-      spots.find(
-        (pt) =>
-          this.doors.every(
-            (d) => Math.hypot(pt.x - d.triggerX, pt.y - d.triggerY) > DOOR_TRIGGER_RADIUS
-          ) &&
-          this.pedestals.every(
-            (pk) => pk.purchased || Math.hypot(pt.x - pk.x, pt.y - pk.y) > PEDESTAL_TRIGGER_RADIUS
-          )
-      ) ?? spots[0];
+    const spot = findRestingSpot(
+      this.entrySide,
+      this.doors,
+      this.pedestals,
+      this.getSolidObstacles(),
+      this.pRadius
+    );
     this.px = spot.x;
     this.py = spot.y;
     this.saveCurrentSoloCheckpoint();
@@ -2551,6 +2638,7 @@ export class EmberCryptEngine {
     if (this.localCoopRoom) {
       this.localInput.clear();
       this.localCoopRoom.continueAfterVictory();
+      this.saveCoopRun();
     } else {
       this.openSoloDoors();
       this.saveCurrentSoloCheckpoint();
@@ -2563,8 +2651,9 @@ export class EmberCryptEngine {
   public finishRunFromVictory(): void {
     if (!this.victoryModalOpen) return;
     this.victoryModalOpen = false;
-    // A co-op win must leave a saved solo run alone
-    if (!this.isCoop) this.clearCurrentSoloCheckpoint();
+    // Finishing one kind of run leaves a save of the other kind alone
+    if (this.isLocalCoop) this.clearCoopRun();
+    else if (!this.isCoop) this.clearCurrentSoloCheckpoint();
     this.mode = 'gameover';
     this.endReason = 'victory';
     this.endBeatTimer = 0.25;
@@ -2750,6 +2839,7 @@ export class EmberCryptEngine {
     if (this.mode === 'playing') {
       this.mode = 'paused';
       this.saveCurrentSoloCheckpoint();
+      this.saveCoopRun();
       this.syncMusicState();
       this.audio.sfxMenuClick();
       this.keysHeld.clear();
@@ -2769,6 +2859,7 @@ export class EmberCryptEngine {
 
   public returnToTitle(): void {
     this.saveCurrentSoloCheckpoint();
+    this.saveCoopRun();
     this.cancelDefeatSequence();
     this.isCoop = false;
     this.isLocalCoop = false;
@@ -8747,6 +8838,10 @@ export class EmberCryptEngine {
     if (events.length > 0) {
       this.handleNetEvents(events);
     }
+    this.coopSaveTimer -= dt;
+    if (this.coopSaveTimer <= 0 || events.some((ev) => COOP_SAVE_EVENTS.has(ev.type))) {
+      this.saveCoopRun();
+    }
 
     // Zero-latency direct placement (no smoothing buffer in local co-op)
     const seenPlayers = new Set<string>();
@@ -9574,6 +9669,7 @@ export class EmberCryptEngine {
         dailyConfig: this.dailyConfig,
         activeDailyDateKey: null,
         savedSoloRun: this.savedSoloRun,
+        savedCoopRun: this.savedCoopRun,
         progression: this.progression,
         recentFeat: this.recentFeat,
         defeating: this.defeatActive,
@@ -9697,6 +9793,7 @@ export class EmberCryptEngine {
       dailyConfig: this.dailyConfig,
       activeDailyDateKey: this.activeDailyDateKey,
       savedSoloRun: this.savedSoloRun,
+      savedCoopRun: this.savedCoopRun,
       progression: this.progression,
       recentFeat: this.recentFeat,
       startingRun: this.mode === 'title' && this.wipeActive && this.wipeKind === 'solo_start',

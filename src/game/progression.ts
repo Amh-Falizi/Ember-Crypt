@@ -651,7 +651,7 @@ const VALID_PEDESTAL_SET = new Set<string>([
   'relic',
 ]);
 
-function sanitizeCount(raw: unknown): number {
+export function sanitizeCount(raw: unknown): number {
   return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
 }
 
@@ -710,6 +710,21 @@ function sanitizeSavedPedestals(raw: unknown): MerchantPedestal[] {
   return pedestals;
 }
 
+export function sanitizeUpgradeIds(raw: unknown): UpgradeId[] {
+  return uniqueStrings<UpgradeId>(raw, VALID_UPGRADE_SET);
+}
+
+export function sanitizeUpgradeLevels(raw: unknown): Partial<Record<UpgradeId, number>> {
+  const upgrades: Partial<Record<UpgradeId, number>> = {};
+  if (!raw || typeof raw !== 'object') return upgrades;
+  for (const [k, v] of Object.entries(raw)) {
+    if (VALID_UPGRADE_SET.has(k) && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+      upgrades[k as UpgradeId] = Math.min(20, Math.floor(v));
+    }
+  }
+  return upgrades;
+}
+
 export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Partial<SavedSoloRun>;
@@ -717,14 +732,7 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
   const wave = typeof r.wave === 'number' && Number.isFinite(r.wave) ? Math.max(1, Math.floor(r.wave)) : 1;
   const maxHp = typeof r.maxHp === 'number' && Number.isFinite(r.maxHp) ? Math.max(2, Math.floor(r.maxHp)) : 8;
   const hp = typeof r.hp === 'number' && Number.isFinite(r.hp) ? Math.max(1, Math.min(maxHp, Math.floor(r.hp))) : maxHp;
-  const upgrades: Partial<Record<UpgradeId, number>> = {};
-  if (r.upgrades && typeof r.upgrades === 'object') {
-    for (const [k, v] of Object.entries(r.upgrades)) {
-      if (VALID_UPGRADE_SET.has(k) && typeof v === 'number' && Number.isFinite(v) && v > 0) {
-        upgrades[k as UpgradeId] = Math.min(20, Math.floor(v));
-      }
-    }
-  }
+  const upgrades = sanitizeUpgradeLevels(r.upgrades);
   const curses = uniqueStrings<CurseId>(r.curses, VALID_CURSE_SET);
   const modifier =
     typeof r.modifier === 'string' && (RUN_MODIFIER_ORDER as readonly string[]).includes(r.modifier)
@@ -741,7 +749,7 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
       ? r.dailyDateKey
       : null;
 
-  const pendingUpgradeIds = uniqueStrings<UpgradeId>(r.pendingUpgradeIds, VALID_UPGRADE_SET).slice(0, 3);
+  const pendingUpgradeIds = sanitizeUpgradeIds(r.pendingUpgradeIds).slice(0, 3);
   const bossKind = sanitizeBossKind(r.bossKind);
   return {
     version: 1,

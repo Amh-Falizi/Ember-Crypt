@@ -381,7 +381,7 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
 
   return (
     <div
-      className="absolute inset-0 flex items-center justify-center p-3 sm:p-5 bg-[#0d0814]/72 pointer-events-auto z-30"
+      className="fixed inset-0 sm:absolute flex items-center justify-center p-3 sm:p-5 bg-[#0d0814]/72 pointer-events-auto z-40 sm:z-30"
       role="dialog"
       aria-modal="true"
       aria-label="High Scores"
@@ -420,6 +420,7 @@ interface TitleOverlayProps {
   hud: HudSnapshot;
   onPlay: () => void;
   onResumeRun?: () => void;
+  onResumeCoop?: () => void;
   onStartDaily?: () => void;
   onOpenCodex?: () => void;
   onOpenCoop: () => void;
@@ -431,6 +432,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hud,
   onPlay,
   onResumeRun,
+  onResumeCoop,
   onStartDaily,
   onOpenCodex,
   onOpenCoop,
@@ -441,6 +443,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const modTop = modList[0]?.score ?? (hud.activeModifier === 'standard' ? hud.highScore : 0);
   const featCount = hud.progression?.unlockedFeats.length ?? 0;
   const savedRun = hud.savedSoloRun ?? null;
+  const savedCoop = hud.savedCoopRun ?? null;
   const dailyConfig = hud.dailyConfig ?? null;
 
   return (
@@ -487,15 +490,29 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <StoneRow defeatedBosses={hud.progression?.defeatedBosses} />
         </div>
 
-        {savedRun && onResumeRun && (
-          <button
-            type="button"
-            data-resume="true"
-            onClick={onResumeRun}
-            className="pixel-btn px-7 py-2.5 text-[10px] sm:text-xs tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
-          >
-            Resume · Wv {savedRun.wave} {CLASS_DEFS[savedRun.classId].name}
-          </button>
+        {(savedRun || savedCoop) && (
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 sm:gap-3">
+            {savedRun && onResumeRun && (
+              <button
+                type="button"
+                data-resume="true"
+                onClick={onResumeRun}
+                className="pixel-btn px-7 py-2.5 text-[10px] sm:text-xs tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+              >
+                Resume · Wv {savedRun.wave} {CLASS_DEFS[savedRun.classId].name}
+              </button>
+            )}
+            {savedCoop && onResumeCoop && (
+              <button
+                type="button"
+                data-resume-coop="true"
+                onClick={onResumeCoop}
+                className="pixel-btn px-7 py-2.5 text-[10px] sm:text-xs tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+              >
+                Resume Co-op · Wv {savedCoop.run.wave}
+              </button>
+            )}
+          </div>
         )}
 
         <div className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center justify-center gap-2.5 sm:gap-3 w-full max-w-xs sm:max-w-none">
@@ -705,6 +722,7 @@ interface CoopLobbyModalProps {
   onOpenControls: () => void;
   onMenuSound?: () => void;
   onStartLocal: () => void;
+  onResumeSaved: () => void;
   onSelectModifier: (id: RunModifierId) => void;
   onClose: () => void;
 }
@@ -719,6 +737,7 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
   onOpenControls,
   onMenuSound,
   onStartLocal,
+  onResumeSaved,
   onSelectModifier,
   onClose,
 }) => {
@@ -773,6 +792,8 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
           onChangeRoster={onChangeLocalRoster}
           onMenuSound={onMenuSound}
           onStart={onStartLocal}
+          savedRun={hud.savedCoopRun}
+          onResume={onResumeSaved}
         />
       </div>
     </div>
@@ -936,7 +957,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
   return (
     <div
-      className="absolute inset-0 flex items-center justify-center p-2.5 sm:p-4 bg-[#0d0814]/74 pointer-events-auto z-30"
+      className="fixed inset-0 sm:absolute flex items-center justify-center p-2.5 sm:p-4 bg-[#0d0814]/74 pointer-events-auto z-40 sm:z-30"
       role="dialog"
       aria-modal="true"
       aria-label="Game Paused"

@@ -226,6 +226,24 @@ function sanitizeDeviceId(raw: unknown, fallback: LocalDeviceId | 'off'): LocalD
   return fallback;
 }
 
+export function sanitizeLocalRoster(parsed: readonly unknown[]): LocalRosterSlot[] {
+  return createDefaultLocalRoster().map((def, idx) => {
+    const raw = parsed[idx];
+    const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const cleanedName = typeof item.name === 'string'
+      ? item.name.replace(/[^a-zA-Z0-9 _-]/g, '').trim().slice(0, 10).toUpperCase()
+      : '';
+    const deviceId = sanitizeDeviceId(item.deviceId, def.deviceId);
+    return {
+      slot: idx,
+      enabled: typeof item.enabled === 'boolean' ? item.enabled && deviceId !== 'off' : def.enabled,
+      name: cleanedName.length > 0 ? cleanedName : def.name,
+      classId: sanitizeClassId(item.classId),
+      deviceId,
+    };
+  });
+}
+
 export function loadLocalRoster(): LocalRosterSlot[] {
   const defaults = createDefaultLocalRoster();
   if (typeof window === 'undefined' || !window.localStorage) return defaults;
@@ -234,22 +252,7 @@ export function loadLocalRoster(): LocalRosterSlot[] {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return defaults;
-    return defaults.map((def, idx) => {
-      const item = parsed[idx] && typeof parsed[idx] === 'object' ? (parsed[idx] as Record<string, unknown>) : {};
-      const cleanedName = typeof item.name === 'string'
-        ? item.name.replace(/[^a-zA-Z0-9 _-]/g, '').trim().slice(0, 10).toUpperCase()
-        : '';
-      const name = cleanedName.length > 0 ? cleanedName : def.name;
-      const deviceId = sanitizeDeviceId(item.deviceId, def.deviceId);
-      const enabled = typeof item.enabled === 'boolean' ? item.enabled && deviceId !== 'off' : def.enabled;
-      return {
-        slot: idx,
-        enabled,
-        name,
-        classId: sanitizeClassId(item.classId),
-        deviceId,
-      };
-    });
+    return sanitizeLocalRoster(parsed);
   } catch {
     return defaults;
   }

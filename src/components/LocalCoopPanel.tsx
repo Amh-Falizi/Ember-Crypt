@@ -1,4 +1,5 @@
 import React from 'react';
+import type { SavedCoopRun } from '../game/coopSave';
 import { HudSnapshot } from '../game/engine';
 import {
   ConnectedPadInfo,
@@ -48,6 +49,9 @@ interface LocalCoopLobbyPanelProps {
   onChangeRoster: (next: LocalRosterSlot[]) => void;
   onMenuSound?: () => void;
   onStart: () => void;
+  /** Set when a co-op run can be continued with the devices chosen here. */
+  savedRun?: SavedCoopRun | null;
+  onResume?: () => void;
 }
 
 /**
@@ -61,6 +65,8 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
   onChangeRoster,
   onMenuSound,
   onStart,
+  savedRun,
+  onResume,
 }) => {
   const rosterRef = React.useRef(roster);
   rosterRef.current = roster;
@@ -156,7 +162,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
   }, [canStart, controlSettings, controlsOpen, onChangeRoster, onMenuSound, onStart]);
 
   return (
-    <div className="flex-1 flex flex-col justify-between gap-5 sm:gap-6 min-h-0">
+    <div className="flex-1 shrink-0 basis-auto flex flex-col justify-between gap-5 sm:gap-6">
       {/* 4-Column Arcade Staging Roster */}
       <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-5 items-stretch min-h-0">
         {roster.map((slot, idx) => {
@@ -354,6 +360,17 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
           </span>
         </div>
 
+        {savedRun && onResume && (
+          <button
+            type="button"
+            data-local-resume="true"
+            disabled={hasDuplicateDevices}
+            onClick={onResume}
+            className="pixel-btn-green w-full sm:w-auto px-6 py-3.5 text-xs sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            Resume · Wv {savedRun.run.wave} ({savedRun.heroes.length}P)
+          </button>
+        )}
         <button
           type="button"
           data-local-start="true"
