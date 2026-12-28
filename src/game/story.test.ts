@@ -164,6 +164,18 @@ test('clampBubbleLayout centers above speaker, flips below near top wall, and tr
   assert.equal(center.tailX, 100);
 
   // Speaker near top wall flips cleanly below with upward tail
+  const beside = clampBubbleLayout({
+    anchorX: 400,
+    anchorY: 200,
+    bubbleW: 200,
+    bubbleH: 60,
+    containerW: 960,
+    containerH: 540,
+    beside: true,
+  });
+  assert.equal(beside.left, 382);
+  assert.equal(beside.tailX, 18);
+
   const nearTop = clampBubbleLayout({
     anchorX: 500,
     anchorY: 90,

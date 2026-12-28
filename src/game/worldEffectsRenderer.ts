@@ -1,3 +1,4 @@
+import { getMerchantSprite, MERCHANT_FRAME } from './merchantSprite';
 import { PALETTE_HEX } from './palette';
 import {
   BIOME_DEFS,
@@ -294,81 +295,29 @@ export function drawMerchantKeeper(
 ): void {
   const cx = Math.round(x);
   const cy = Math.round(y);
-  const bob = Math.round(Math.sin(elapsedTime * 3.0) * 0.6);
   const lanternGlow = 0.14 + Math.sin(elapsedTime * 7.5) * 0.04;
 
   ctx.save();
   // Warm sanctuary carpet runner under the stall
   ctx.fillStyle = '#3b1e2e';
-  ctx.fillRect(cx - 24, cy + 1, 48, 13);
+  ctx.fillRect(cx - 34, cy + 6, 68, 17);
   ctx.fillStyle = '#5c2c42';
-  ctx.fillRect(cx - 22, cy + 2, 44, 11);
+  ctx.fillRect(cx - 32, cy + 7, 64, 15);
   ctx.fillStyle = PALETTE_HEX.gold;
-  ctx.fillRect(cx - 22, cy + 2, 44, 1);
-  ctx.fillRect(cx - 22, cy + 12, 44, 1);
+  ctx.fillRect(cx - 32, cy + 7, 64, 1);
+  ctx.fillRect(cx - 32, cy + 21, 64, 1);
 
   // Soft golden lantern halo behind keeper
   ctx.fillStyle = `rgba(247, 207, 79, ${lanternGlow.toFixed(3)})`;
-  ctx.fillRect(cx - 18, cy - 16, 36, 26);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 10, 34, 26, 0, 0, Math.PI * 2);
+  ctx.fill();
 
-  // Keeper silhouette / cloak / hood
-  const ky = cy - 12 + bob;
-  // Shadow behind table
   ctx.fillStyle = 'rgba(13, 8, 20, 0.55)';
-  ctx.fillRect(cx - 7, cy - 1, 14, 3);
-  // Cloak outline
-  ctx.fillStyle = PALETTE_HEX.ink;
-  ctx.fillRect(cx - 7, ky + 4, 14, 12);
-  ctx.fillRect(cx - 6, ky, 12, 6);
-  ctx.fillRect(cx - 5, ky - 2, 10, 3);
-  // Rich plum/crimson mantle
-  ctx.fillStyle = '#56294b';
-  ctx.fillRect(cx - 6, ky + 5, 12, 10);
-  ctx.fillStyle = '#753961';
-  ctx.fillRect(cx - 5, ky + 5, 10, 5);
-  // Gold shoulder trim & clasp
-  ctx.fillStyle = PALETTE_HEX.gold;
-  ctx.fillRect(cx - 4, ky + 6, 8, 1);
-  ctx.fillRect(cx - 1, ky + 7, 2, 2);
-  // Hood
-  ctx.fillStyle = '#47213f';
-  ctx.fillRect(cx - 5, ky + 1, 10, 5);
-  ctx.fillStyle = '#663158';
-  ctx.fillRect(cx - 4, ky - 1, 8, 3);
-  // Deep hood face cavity
-  ctx.fillStyle = '#120c1c';
-  ctx.fillRect(cx - 3, ky + 2, 6, 4);
-  // Glowing golden eyes inside hood
-  const blink = Math.floor(elapsedTime * 0.45) % 9 === 0 && (elapsedTime * 10) % 10 < 1.5;
-  if (!blink) {
-    ctx.fillStyle = PALETTE_HEX.gold;
-    ctx.fillRect(cx - 2, ky + 3, 1, 1);
-    ctx.fillRect(cx + 1, ky + 3, 1, 1);
-  }
-
-  // Wooden merchant counter in front of keeper
-  ctx.fillStyle = PALETTE_HEX.ink;
-  ctx.fillRect(cx - 15, cy + 2, 30, 8);
-  ctx.fillStyle = '#5c3b28';
-  ctx.fillRect(cx - 14, cy + 3, 28, 6);
-  ctx.fillStyle = '#85583a';
-  ctx.fillRect(cx - 14, cy + 3, 28, 2);
-  // Brass corner rivets
-  ctx.fillStyle = PALETTE_HEX.gold;
-  ctx.fillRect(cx - 13, cy + 4, 2, 1);
-  ctx.fillRect(cx + 11, cy + 4, 2, 1);
-  // Small glowing counter lantern on the right edge
-  ctx.fillStyle = PALETTE_HEX.ink;
-  ctx.fillRect(cx + 9, cy - 3, 5, 6);
-  ctx.fillStyle = '#e86a24';
-  ctx.fillRect(cx + 10, cy - 2, 3, 4);
-  ctx.fillStyle = '#fff3b0';
-  ctx.fillRect(cx + 11, cy - 1, 1, 2);
-  // Small gold coin stack on the left edge
-  ctx.fillStyle = PALETTE_HEX.gold;
-  ctx.fillRect(cx - 12, cy + 1, 3, 2);
-  ctx.fillStyle = '#fff3b0';
-  ctx.fillRect(cx - 12, cy + 1, 2, 1);
+  ctx.fillRect(cx - 25, cy + 15, 52, 3);
+  const blink = elapsedTime % 4 < 0.15;
+  const sprite = getMerchantSprite(blink ? 'blink' : Math.sin(elapsedTime * 3) > 0 ? 'idle0' : 'idle1');
+  ctx.drawImage(sprite, cx - MERCHANT_FRAME.x, cy - MERCHANT_FRAME.y);
   ctx.restore();
 }
 

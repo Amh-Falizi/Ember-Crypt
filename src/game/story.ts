@@ -85,6 +85,8 @@ export interface BubbleLayoutInput {
   gap?: number;
   tailEdgePad?: number;
   allowVerticalOverflow?: boolean;
+  /** Starts the bubble at the anchor and runs right, for a speaker with no room above the head. */
+  beside?: boolean;
 }
 
 export interface BubbleLayoutResult {
@@ -107,7 +109,7 @@ export function clampBubbleLayout(input: BubbleLayoutInput): BubbleLayoutResult 
   const gap = input.gap ?? 10;
   const tailEdgePad = input.tailEdgePad ?? 18;
   const maxLeft = Math.max(safePadX, input.containerW - input.bubbleW - safePadX);
-  const rawLeft = input.anchorX - input.bubbleW / 2;
+  const rawLeft = input.anchorX - (input.beside ? tailEdgePad : input.bubbleW / 2);
   const left = Math.max(safePadX, Math.min(maxLeft, rawLeft));
 
   const topAbove = input.anchorY - gap - input.bubbleH;
@@ -116,7 +118,9 @@ export function clampBubbleLayout(input: BubbleLayoutInput): BubbleLayoutResult 
   let placement: 'above' | 'below' = 'above';
   let top = topAbove;
 
-  if (!input.allowVerticalOverflow && topAbove < safeTop) {
+  if (input.beside) {
+    top = input.allowVerticalOverflow ? topAbove : Math.max(safeTop, topAbove);
+  } else if (!input.allowVerticalOverflow && topAbove < safeTop) {
     const fitsBelow = topBelow + input.bubbleH <= input.containerH - safeBottom;
     if (fitsBelow || input.containerH - input.anchorY > input.anchorY) {
       placement = 'below';

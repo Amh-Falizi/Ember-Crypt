@@ -15,7 +15,7 @@ type Point = readonly [number, number];
 type Ramp = readonly string[];
 type Cells = (string | null)[][];
 
-const INK = '#0d0814';
+export const INK = '#0d0814';
 
 /** Frame sizes, with a margin so raised arms and crowns are not cut off. */
 export const FOE_FRAME = { size: 40, left: 4, top: 6, feet: 28 } as const;
@@ -32,7 +32,7 @@ function mix(hex: string, other: string, amount: number): string {
   return `#${part(1)}${part(3)}${part(5)}`;
 }
 
-const ramp = (base: string, light = '#fff3dc'): Ramp => [
+export const ramp = (base: string, light = '#fff3dc'): Ramp => [
   mix(base, '#140a24', 0.62),
   mix(base, '#1c0f30', 0.34),
   base,
@@ -40,11 +40,11 @@ const ramp = (base: string, light = '#fff3dc'): Ramp => [
   mix(base, light, 0.62),
 ];
 
-const BONE = ramp('#d8cdb8', '#ffffff');
-const STEEL = ramp('#7e85a3', '#ffffff');
-const GOLD = ramp('#d99a34', '#fff2a8');
-const WOOD = ramp('#7d4a2c');
-const LAVA = { deep: '#c9341c', hot: '#ff7a24', bright: '#ffd75a' };
+export const BONE = ramp('#d8cdb8', '#ffffff');
+export const STEEL = ramp('#7e85a3', '#ffffff');
+export const GOLD = ramp('#d99a34', '#fff2a8');
+export const WOOD = ramp('#7d4a2c');
+export const LAVA = { deep: '#c9341c', hot: '#ff7a24', bright: '#ffd75a' };
 
 export class FoePainter {
   readonly cells: Cells;
@@ -1090,7 +1090,7 @@ export type FoeFrame = FoePose | 'defeat0' | 'defeat1';
 const spriteCache = new Map<string, SpriteVariant>();
 const heightCache = new Map<FoeLook, number>();
 
-function toCanvas(cells: Cells, flat?: string): HTMLCanvasElement {
+export function toCanvas(cells: Cells, flat?: string): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = cells.length;
   const ctx = canvas.getContext('2d');

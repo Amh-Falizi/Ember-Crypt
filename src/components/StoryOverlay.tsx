@@ -490,6 +490,7 @@ const AnchoredSpeechBubble: React.FC<{
       gap: 11,
       tailEdgePad: 18,
       allowVerticalOverflow: isTinyMobile,
+      beside: anchorRef.current?.kind === 'merchant',
     });
 
     el.style.left = `${layout.left}px`;

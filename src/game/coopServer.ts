@@ -1256,7 +1256,8 @@ export class CoopRoom {
       undefined,
       allowMerchantDoor && !this.inMerchantRoom,
       this.modifier,
-      this.bossProgress
+      this.bossProgress,
+      this.inMerchantRoom
     );
     this.doorsOpen = true;
     this.pendingDoorId = null;
@@ -1385,7 +1386,7 @@ export class CoopRoom {
     this.pickups = [];
     this.pedestalDeniedCooldown.clear();
 
-    const baseSpawn = getDoorSpawnPoint(entrySide);
+    const baseSpawn = getDoorSpawnPoint(entrySide, door.isMerchantDoor);
     this.placeHeroes(baseSpawn, entrySide);
 
     if (door.isMerchantDoor) {
