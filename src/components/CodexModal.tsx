@@ -48,7 +48,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
 
   return (
     <div
-      className="absolute inset-0 flex items-center justify-center p-2.5 sm:p-5 bg-[#0d0814]/78 pointer-events-auto z-30"
+      className="fixed inset-0 sm:absolute flex items-center justify-center p-2.5 sm:p-5 bg-[#0d0814]/78 pointer-events-auto z-40 sm:z-30"
       role="dialog"
       aria-modal="true"
       aria-label="Crypt Codex"

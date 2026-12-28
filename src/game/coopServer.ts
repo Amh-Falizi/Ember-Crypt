@@ -54,6 +54,7 @@ import {
   generateWaveLayout,
   getBossDef,
   getComboTierIndex,
+  findRestingSpot,
   getDoorSpawnPoint,
   getDoorwayAprons,
   getEnemyBaseStats,
@@ -79,6 +80,7 @@ import {
   isDeepFoe,
   isFreePedestal,
   pickBossForWave,
+  UPGRADE_POOL,
   Vec2,
   pickRandomBossKind,
   pickShapeEnemySpawnPoint,
@@ -174,6 +176,7 @@ import {
   WARD_ORB_RADIUS,
 } from './skills';
 import { stepEmberTyrant } from './tyrant';
+import type { CoopRunState } from './coopSave';
 
 interface ServerPlayer {
   id: string;
@@ -802,6 +805,138 @@ export class CoopRoom {
     this.pendingEvents.push({ type: 'restart' });
   }
 
+  /** Everything needed to carry on later, or null once the run is over. */
+  public exportRun(): CoopRunState | null {
+    const players = [...this.players.values()];
+    if (this.phase === 'gameover' || players.length === 0) return null;
+    // Behind the victory screen the wave is won, but the doors are not open yet
+    const cleared = this.doorsOpen || this.victoryPending;
+    return {
+      run: {
+        version: 1,
+        savedAt: Date.now(),
+        classId: players[0].classId,
+        modifier: this.modifier,
+        dailyDateKey: null,
+        runSeed: 0,
+        wave: this.wave,
+        hp: players[0].maxHp,
+        maxHp: players[0].maxHp,
+        xp: this.stats.xp,
+        xpToNext: this.stats.xpToNext,
+        level: this.stats.level,
+        coins: this.stats.coins,
+        kills: this.stats.kills,
+        score: this.stats.score,
+        maxCombo: this.teamMaxCombo,
+        upgrades: {},
+        curses: [...this.activeCurses],
+        relics: [...this.relics],
+        biome: this.biome,
+        roomShape: this.roomShape,
+        entrySide: this.entrySide,
+        victoryShown: this.victoryShown,
+        tyrantSlain: this.bossProgress?.tyrantSlain ?? false,
+        endlessActive: false,
+        inMerchantRoom: this.inMerchantRoom,
+        ...(this.pendingForcedBossKind ? { bossKind: this.pendingForcedBossKind } : {}),
+        ...(cleared
+          ? {
+              waveCleared: true,
+              doors: this.doors.map((d) => ({ ...d })),
+              pedestals: this.pedestals.map((pk) => ({ ...pk })),
+              merchantRerollCount: this.merchantRerollCount,
+              merchantBuysInVisit: this.merchantBuysInVisit,
+            }
+          : {}),
+      },
+      heroes: players.map((p) => {
+        const choices = this.playerUpgradeChoices.get(p.id);
+        return {
+          hp: p.hp,
+          downed: p.downed,
+          bonusMaxHp: p.bonusMaxHp,
+          upgrades: { ...p.upgrades },
+          kills: p.kills,
+          coins: p.coins,
+          ...(choices ? { pendingUpgradeIds: choices.map((u) => u.id) } : {}),
+        };
+      }),
+    };
+  }
+
+  /** Continues a saved run. Its heroes must have joined first, in the same order. */
+  public restoreRun({ run, heroes }: CoopRunState): void {
+    this.pendingEvents = [];
+    this.stats = {
+      ...createInitialStats(),
+      xp: run.xp,
+      xpToNext: run.xpToNext,
+      level: run.level,
+      coins: run.coins,
+      kills: run.kills,
+      score: run.score,
+    };
+    this.teamMaxCombo = run.maxCombo;
+    this.activeCurses = [...run.curses];
+    this.relics = [...(run.relics ?? [])];
+    this.victoryShown = run.victoryShown;
+    if (this.bossProgress) this.bossProgress.tyrantSlain = run.tyrantSlain ?? false;
+    this.pendingForcedBossKind = undefined;
+
+    const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
+    [...this.players.values()].forEach((p, i) => {
+      const hero = heroes[i];
+      if (!hero) return;
+      p.bonusMaxHp = hero.bonusMaxHp;
+      p.maxHp = this.getEffectiveMaxHp(p.classId, hero.bonusMaxHp, cursePenalty);
+      p.downed = hero.downed && Boolean(run.waveCleared);
+      p.hp = p.downed ? 0 : Math.max(1, Math.min(p.maxHp, hero.hp));
+      p.upgrades = { ...hero.upgrades };
+      p.kills = hero.kills;
+      p.coins = hero.coins;
+      const choices = (hero.pendingUpgradeIds ?? []).flatMap(
+        (id) => UPGRADE_POOL.find((u) => u.id === id) ?? []
+      );
+      if (choices.length > 0) this.playerUpgradeChoices.set(p.id, choices);
+    });
+
+    this.setChamberState(run.biome, run.roomShape, run.entrySide);
+    if (!run.waveCleared) {
+      this.pendingForcedBossKind = run.bossKind;
+      this.placeHeroes(getDoorSpawnPoint(run.entrySide), run.entrySide);
+      this.beginWave(run.wave);
+      return;
+    }
+
+    this.wave = run.wave;
+    this.inMerchantRoom = Boolean(run.inMerchantRoom);
+    this.merchantRerollCount = run.merchantRerollCount ?? 0;
+    this.merchantBuysInVisit = run.merchantBuysInVisit ?? 0;
+    this.pendingSpawns = [];
+    this.pendingSpawnModifiers = [];
+    this.pillars = [];
+    this.spikes = [];
+    this.lava = [];
+    this.props = [];
+    if (run.doors && run.doors.length > 0) {
+      this.isBossWave = false;
+      this.pedestals = (run.pedestals ?? []).map((pk) => ({ ...pk, id: this.nextId++ }));
+      this.doors = run.doors.map((d) => ({ ...d }));
+      this.doorsOpen = true;
+      this.waveBannerText = this.inMerchantRoom ? 'EMBER MERCHANT' : 'CHOOSE A DOOR';
+      this.waveBannerTimer = 2.6;
+    } else {
+      // Saved behind the victory screen: the boss is beaten, so hand out its rewards
+      this.isBossWave = true;
+      this.openChamberDoors();
+    }
+    this.placeHeroes(
+      findRestingSpot(run.entrySide, this.doors, this.pedestals, this.getSolidObstacles(), 5, 12),
+      run.entrySide
+    );
+  }
+
   /** Opens the way into endless mode once the team closes the victory screen. */
   public continueAfterVictory(): void {
     if (!this.victoryPending) return;
@@ -1215,23 +1350,14 @@ export class CoopRoom {
     return this.stats.upgrades;
   }
 
-  private enterChamberDoor(door: ChamberDoorDef): void {
-    const entrySide = oppositeDoorSide(door.side);
-    this.pendingForcedBossKind = door.isBossDoor ? door.targetBossKind : undefined;
-    this.setChamberState(door.targetBiome, door.targetShape, entrySide);
-    this.projectiles = [];
-    this.flames = [];
-    this.shockwaves = [];
-    this.pickups = [];
-    this.pedestalDeniedCooldown.clear();
-
-    const baseSpawn = getDoorSpawnPoint(entrySide);
+  /** Gathers the team around one spot, standing still and briefly safe. */
+  private placeHeroes(spot: Vec2, entrySide: DoorSide): void {
     let idx = 0;
     for (const p of this.players.values()) {
       const offX = (idx % 2 === 0 ? -1 : 1) * (entrySide === 'north' || entrySide === 'south' ? 8 : 4);
       const offY = (idx < 2 ? -1 : 1) * (entrySide === 'west' || entrySide === 'east' ? 8 : 4);
-      p.x = baseSpawn.x + offX;
-      p.y = baseSpawn.y + offY;
+      p.x = spot.x + offX;
+      p.y = spot.y + offY;
       p.knockX = 0;
       p.knockY = 0;
       p.dashTimer = 0;
@@ -1243,6 +1369,20 @@ export class CoopRoom {
       p.invulnTimer = Math.max(p.invulnTimer, 0.9);
       idx += 1;
     }
+  }
+
+  private enterChamberDoor(door: ChamberDoorDef): void {
+    const entrySide = oppositeDoorSide(door.side);
+    this.pendingForcedBossKind = door.isBossDoor ? door.targetBossKind : undefined;
+    this.setChamberState(door.targetBiome, door.targetShape, entrySide);
+    this.projectiles = [];
+    this.flames = [];
+    this.shockwaves = [];
+    this.pickups = [];
+    this.pedestalDeniedCooldown.clear();
+
+    const baseSpawn = getDoorSpawnPoint(entrySide);
+    this.placeHeroes(baseSpawn, entrySide);
 
     if (door.isMerchantDoor) {
       this.inMerchantRoom = true;

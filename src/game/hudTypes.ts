@@ -14,6 +14,7 @@ import {
 } from './rules';
 import type { RelicId } from './relics';
 import { ConnectedPadInfo, LocalDeviceId } from './localInput';
+import type { SavedCoopRun } from './coopSave';
 import { DailyRunConfig, FeatId, ProgressionData, SavedSoloRun } from './progression';
 import type {
   BossIntroSnapshot,
@@ -101,6 +102,7 @@ export interface HudSnapshot {
   dailyConfig?: DailyRunConfig;
   activeDailyDateKey?: string | null;
   savedSoloRun?: SavedSoloRun | null;
+  savedCoopRun?: SavedCoopRun | null;
   progression?: ProgressionData;
   recentFeat?: FeatId | null;
   startingRun?: boolean;

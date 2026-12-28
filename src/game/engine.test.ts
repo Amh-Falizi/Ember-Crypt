@@ -795,3 +795,70 @@ test('solo: a shrine waits for a beaten boss to finish its last words', () => {
   e.updateSoloPedestals(1 / 60);
   assert.equal(e.storyBanner.kind, 'shrine_whisper');
 });
+
+test('local co-op: a run is saved while playing, resumes after a restart, and ends with the run', () => {
+  const roster = [
+    { slot: 0, enabled: true, name: 'ANA', deviceId: 'kb1', classId: 'knight' },
+    { slot: 1, enabled: false, name: 'P2', deviceId: 'off', classId: 'rogue' },
+    { slot: 2, enabled: true, name: 'BO', deviceId: 'kb2', classId: 'mage' },
+  ];
+  const solo = newRun();
+  solo.returnToTitle();
+  const soloWave = solo.savedSoloRun.wave;
+
+  let e = newEngine();
+  e.startLocalCoop(roster);
+  e.update(1 / 60);
+  assert.ok(store.get('ember_crypt_saved_coop_v1'), 'saved as soon as a wave begins');
+  Object.assign(e.localCoopRoom, { doors: [] });
+  e.localCoopRoom.beginWave(8);
+  e.update(1 / 60);
+
+  // Damage is saved while playing, without quitting first
+  const first = [...e.localCoopRoom.players.values()][0] as any;
+  first.hp = 2;
+  first.invulnTimer = 99;
+  for (let i = 0; i < 70; i++) e.update(1 / 60);
+
+  e = newEngine();
+  assert.equal(e.savedCoopRun.run.wave, 8);
+  assert.equal(e.canResumeCoopRun(), true);
+  e.resumeSavedCoopRun();
+  assert.equal(e.isLocalCoop, true);
+  assert.equal(e.localCoopRoom.wave, 8);
+  const heroes = [...e.localCoopRoom.players.values()] as any[];
+  assert.deepEqual(heroes.map((p) => [p.name, p.classId, p.slot]), [['ANA', 'knight', 0], ['BO', 'mage', 2]]);
+  assert.equal(heroes[0].hp, 2);
+  assert.deepEqual([...e.localPlayerDevices.values()], ['kb1', 'kb2']);
+
+  // The lobby can hand a hero another device
+  e.returnToTitle();
+  e.setLocalRoster(roster.map((s) => (s.slot === 2 ? { ...s, deviceId: 'pad1', classId: 'archer' } : s)) as any);
+  e.resumeSavedCoopRun(true);
+  assert.deepEqual([...e.localPlayerDevices.values()], ['kb1', 'pad1']);
+  assert.equal(([...e.localCoopRoom.players.values()][1] as any).classId, 'mage');
+
+  // Closing the game on the upgrade screen brings the same choices back
+  e.localCoopRoom.rollIndividualUpgrades();
+  e.saveCoopRun();
+  e = newEngine();
+  e.resumeSavedCoopRun();
+  assert.equal(e.mode, 'upgrade');
+  for (const st of e.localCoopRoom.getIndividualUpgradeStates()) e.chooseLocalUpgrade(st.playerId, 0);
+  assert.equal(e.mode, 'playing');
+  for (const p of e.localCoopRoom.players.values()) {
+    assert.equal(Object.values(p.upgrades).reduce((a: number, b: any) => a + b, 0), 1);
+  }
+  assert.ok(e.savedCoopRun.heroes.every((h: any) => !h.pendingUpgradeIds));
+
+  // Losing ends the save, and the solo save was never touched
+  for (const p of e.localCoopRoom.players.values()) {
+    p.invulnTimer = 0;
+    e.localCoopRoom.damagePlayer(p, 999, 0, 0);
+  }
+  e.update(1 / 60);
+  assert.equal(e.savedCoopRun, null);
+  e.returnToTitle();
+  assert.equal(newEngine().savedCoopRun, null);
+  assert.equal(newEngine().savedSoloRun.wave, soloWave);
+});
