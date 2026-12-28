@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ClassSelectModal,
   CoopLobbyModal,
@@ -97,6 +97,7 @@ const INITIAL_HUD: HudSnapshot = {
   directionalPointers:
     INITIAL_RECORDS.directionalPointers ?? DEFAULT_USER_SETTINGS.directionalPointers,
   storyText: INITIAL_RECORDS.storyText ?? DEFAULT_USER_SETTINGS.storyText,
+  textSize: INITIAL_RECORDS.textSize ?? DEFAULT_USER_SETTINGS.textSize,
   touchControlsMode: INITIAL_RECORDS.touchControlsMode ?? DEFAULT_USER_SETTINGS.touchControlsMode,
   isBossWave: false,
   bossKind: 'crypt_knight',
@@ -163,6 +164,10 @@ export default function App() {
   };
 
   const progression = hud.progression ?? EMPTY_PROGRESSION;
+
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--text-scale', hud.textSize === 'large' ? '1.25' : '1');
+  }, [hud.textSize]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -384,11 +389,11 @@ export default function App() {
               }}
             >
               {/* Top Perimeter Strip */}
-              <div className="fixed top-2 inset-x-2 z-20 flex items-start justify-between gap-1.5 sm:static sm:inset-auto sm:z-auto sm:gap-2">
+              <div className="max-sm:[--text-scale:1] fixed top-2 inset-x-2 z-20 flex items-start justify-between gap-1.5 sm:static sm:inset-auto sm:z-auto sm:gap-2">
                 {/* Top-Left: Hearts + XP Bar (or compact 4P Local Co-op strip + Shared XP) */}
                 <div className="flex flex-col gap-1.5 bg-[#0d0814]/88 px-2 py-1.5 shadow-[0_0_0_2px_#2e223d]">
                   {hud.isLocalCoop ? (
-                    <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 text-[6px] sm:text-[7px] tabular-nums">
+                    <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 text-ui-6 sm:text-ui-7 tabular-nums">
                       {hud.coopPlayers.map((pl) => (
                         <div key={pl.id} className="flex items-center gap-1 whitespace-nowrap">
                           <span style={{ color: pl.downed ? '#9ea2b8' : pl.color }}>
@@ -427,7 +432,7 @@ export default function App() {
 
                   {/* Segmented Shared XP Bar */}
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[7px] sm:text-[9px] text-[#38b6d6] pixel-text-shadow tabular-nums">
+                    <span className="text-ui-7 sm:text-ui-9 text-[#38b6d6] pixel-text-shadow tabular-nums">
                       LV{hud.level}
                     </span>
                     <div className="w-16 sm:w-28 h-2 bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]">
@@ -441,7 +446,7 @@ export default function App() {
                   {/* Relics Compact Strip */}
                   {(hud.relics?.length ?? 0) > 0 && (
                     <div
-                      className="flex flex-wrap items-center gap-1 pt-0.5 text-[6px] sm:text-[7px]"
+                      className="flex flex-wrap items-center gap-1 pt-0.5 text-ui-6 sm:text-ui-7"
                       data-testid="hud-relics"
                     >
                       {hud.relics!.map((id) => {
@@ -463,7 +468,7 @@ export default function App() {
                   {/* Active Curses Compact Strip */}
                   {(hud.activeCurses?.length ?? 0) > 0 && (
                     <div
-                      className="flex flex-wrap items-center gap-1 pt-0.5 text-[6px] sm:text-[7px]"
+                      className="flex flex-wrap items-center gap-1 pt-0.5 text-ui-6 sm:text-ui-7"
                       data-testid="hud-curses"
                     >
                       {hud.activeCurses!.map((cId) => {
@@ -490,9 +495,9 @@ export default function App() {
                 <div className="flex flex-col items-center">
                   <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:flex-nowrap sm:gap-5 bg-[#0d0814]/88 px-2 sm:px-2.5 py-1.5 shadow-[0_0_0_2px_#2e223d] tabular-nums">
                     <div className="flex flex-col items-center">
-                      <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">WAVE</span>
+                      <span className="text-ui-6 sm:text-ui-7 text-[#9ea2b8]">WAVE</span>
                       <span
-                        className="text-[10px] sm:text-xs text-[#f7cf4f] pixel-text-shadow"
+                        className="text-ui-10 sm:text-xs text-[#f7cf4f] pixel-text-shadow"
                         data-testid="hud-wave"
                       >
                         {hud.wave}
@@ -502,16 +507,16 @@ export default function App() {
                     <div className="flex items-center gap-1">
                       <PixelCoin className="w-3 h-3 sm:w-4 sm:h-4" />
                       <span
-                        className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
+                        className="text-ui-10 sm:text-xs text-[#f4eedc] pixel-text-shadow"
                         data-testid="hud-coins"
                       >
                         {hud.coins}
                       </span>
                     </div>
                     <div className="flex flex-col items-center pl-2 border-l border-[#2e223d]">
-                      <span className="text-[6px] sm:text-[7px] text-[#9ea2b8]">SCORE</span>
+                      <span className="text-ui-6 sm:text-ui-7 text-[#9ea2b8]">SCORE</span>
                       <span
-                        className="text-[10px] sm:text-xs text-[#f4eedc] pixel-text-shadow"
+                        className="text-ui-10 sm:text-xs text-[#f4eedc] pixel-text-shadow"
                         data-testid="hud-score"
                       >
                         {hud.score}
@@ -562,7 +567,7 @@ export default function App() {
                 {comboCount >= 2 ? (
                   <div
                     key={hud.comboTier ?? 'none'}
-                    className="absolute top-full right-0 mt-2 animate-combo-tier bg-[#0d0814]/88 px-2.5 sm:px-3 py-1.5 sm:py-2 min-w-[96px] sm:min-w-[132px] tabular-nums"
+                    className="absolute top-full right-0 mt-12 sm:mt-2 animate-combo-tier bg-[#0d0814]/88 px-2.5 sm:px-3 py-1.5 sm:py-2 min-w-[96px] sm:min-w-[132px] tabular-nums"
                     style={{
                       boxShadow:
                         comboTierIdx > 0
@@ -586,12 +591,12 @@ export default function App() {
                       >
                         {comboCount}
                       </span>
-                      <span className="text-[7px] sm:text-[9px] text-[#f4eedc] pixel-text-shadow">
+                      <span className="text-ui-7 sm:text-ui-9 text-[#f4eedc] pixel-text-shadow">
                         HIT{comboCount === 1 ? '' : 'S'}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-end gap-1.5 mt-1 text-[6px] sm:text-[8px] whitespace-nowrap pixel-text-shadow">
+                    <div className="flex items-center justify-end gap-1.5 mt-1 text-ui-6 sm:text-ui-8 whitespace-nowrap pixel-text-shadow">
                       <span style={{ color: comboTierIdx > 0 ? comboAccent : '#9ea2b8' }}>
                         {hud.comboLabel || 'COMBO'}
                       </span>
@@ -620,17 +625,17 @@ export default function App() {
                 ) : comboBreak ? (
                   <div
                     key={comboBreak.id}
-                    className="absolute top-full right-0 mt-2 animate-combo-break bg-[#0d0814]/88 px-2.5 sm:px-3 py-1.5 tabular-nums text-right"
+                    className="absolute top-full right-0 mt-12 sm:mt-2 animate-combo-break bg-[#0d0814]/88 px-2.5 sm:px-3 py-1.5 tabular-nums text-right"
                     style={{
                       boxShadow: '0 0 0 2px #c92a3e, 0 0 12px rgba(201,42,62,0.45)',
                       borderLeft: '4px solid #c92a3e',
                     }}
                     data-testid="hud-combo-break"
                   >
-                    <div className="text-[9px] sm:text-xs text-[#ff6b7a] pixel-text-shadow tracking-wider">
+                    <div className="text-ui-9 sm:text-xs text-[#ff6b7a] pixel-text-shadow tracking-wider">
                       BREAK!
                     </div>
-                    <div className="text-[6px] sm:text-[7px] text-[#9ea2b8] mt-0.5">
+                    <div className="text-ui-6 sm:text-ui-7 text-[#9ea2b8] mt-0.5">
                       {comboBreak.broken} LOST
                     </div>
                   </div>
@@ -642,7 +647,7 @@ export default function App() {
               <div className="absolute top-full inset-x-0 z-20 px-2 pt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 sm:static sm:inset-auto sm:z-auto sm:p-0 sm:flex-nowrap sm:items-end sm:gap-3">
                 <div className="flex items-center gap-1.5 sm:gap-2 order-1">
                   <div className="flex items-center gap-1.5 bg-[#0d0814]/80 sm:bg-[#0d0814]/65 px-2 py-1 shadow-[0_0_0_1px_#2e223d]">
-                    <span className="text-[7px] text-[#9ea2b8]">DASH</span>
+                    <span className="text-ui-7 text-[#9ea2b8]">DASH</span>
                     <div className="w-12 sm:w-14 h-1.5 bg-[#1c1428]">
                       <div
                         className="h-full transition-[width] duration-75"
@@ -668,7 +673,7 @@ export default function App() {
                       >
                         <PixelPowerUpIcon id={def.id} className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                         <span
-                          className="text-[6px] sm:text-[7px] pixel-text-shadow"
+                          className="text-ui-6 sm:text-ui-7 pixel-text-shadow"
                           style={{ color: def.accent }}
                         >
                           {def.shortName}
@@ -694,7 +699,7 @@ export default function App() {
                     style={{ boxShadow: `0 0 0 2px ${hud.bossAccent}` }}
                     data-testid="boss-bar"
                   >
-                    <div className="flex items-center justify-between text-[7px] sm:text-[8px] mb-1">
+                    <div className="flex items-center justify-between text-ui-7 sm:text-ui-8 mb-1">
                       <span style={{ color: hud.bossAccent }}>{hud.bossName}</span>
                       <span className="text-[#f4eedc] tabular-nums">
                         {hud.bossHp}/{hud.bossMaxHp}
@@ -709,7 +714,7 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="flex items-center gap-2 text-[7px] text-[#9ea2b8] pixel-text-shadow tabular-nums order-2 sm:order-3">
+                <div className="flex items-center gap-2 text-ui-7 text-[#9ea2b8] pixel-text-shadow tabular-nums order-2 sm:order-3">
                   <span>FOES {hud.enemiesRemaining}</span>
                 </div>
               </div>
@@ -723,7 +728,7 @@ export default function App() {
               style={{ boxShadow: `0 0 0 2px ${hud.nearbyPedestal.accent}` }}
               data-testid="pedestal-preview"
             >
-              <div className="flex items-center justify-center gap-2 text-[7px] sm:text-[8px] pixel-text-shadow">
+              <div className="flex items-center justify-center gap-2 text-ui-7 sm:text-ui-8 pixel-text-shadow">
                 <span style={{ color: hud.nearbyPedestal.accent }}>{hud.nearbyPedestal.label}</span>
                 {hud.nearbyPedestal.cost > 0 && (
                   <span
@@ -737,18 +742,18 @@ export default function App() {
                 )}
               </div>
               {hud.nearbyPedestal.subLabel && (
-                <p className="text-[6px] sm:text-[7px] text-[#d6cfe3] leading-snug">
+                <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3] leading-snug">
                   {hud.nearbyPedestal.subLabel}
                 </p>
               )}
               {hud.nearbyPedestal.curseId && (
-                <p className="text-[6px] leading-snug">
+                <p className="text-ui-6 leading-snug">
                   <span className="text-[#6de058]">{CURSE_DEFS[hud.nearbyPedestal.curseId].gift}</span>
                   <span className="text-[#9ea2b8]"> · </span>
                   <span className="text-[#ff6b7a]">{CURSE_DEFS[hud.nearbyPedestal.curseId].curse}</span>
                 </p>
               )}
-              <span className="text-[5px] sm:text-[6px] text-[#9ea2b8]">
+              <span className="text-ui-5 sm:text-ui-6 text-[#9ea2b8]">
                 {hud.nearbyPedestal.kind === 'relic'
                   ? 'STAND TO TAKE · YOU CAN ONLY TAKE ONE'
                   : hud.nearbyPedestal.canAfford
@@ -757,6 +762,24 @@ export default function App() {
               </span>
             </div>
           )}
+
+          {/* First-run guide: one hint at a time, out of the way of a pedestal card */}
+          {hud.mode === 'playing' &&
+            hud.guideText &&
+            !hud.nearbyPedestal &&
+            !hud.victoryModalOpen &&
+            !hud.awakeningOpen &&
+            !hud.bossIntro &&
+            !hud.defeating && (
+              <p
+                key={hud.guideText}
+                className="animate-bubble-pop pointer-events-none absolute bottom-2 sm:bottom-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[92%] sm:max-w-[52%] bg-[#0d0814]/92 px-3 py-2 text-center text-ui-8 sm:text-ui-9 leading-relaxed text-[#f4eedc] shadow-[0_0_0_2px_#38b6d6]"
+                role="status"
+                data-testid="guide-hint"
+              >
+                {hud.guideText}
+              </p>
+            )}
 
           {/* Non-blocking Feat Unlocked Toast */}
           {hud.recentFeat && (() => {
@@ -770,14 +793,14 @@ export default function App() {
                 aria-live="polite"
                 data-testid="feat-toast"
               >
-                <span className="text-[10px]" style={{ color: feat.accent }} aria-hidden="true">★</span>
+                <span className="text-ui-10" style={{ color: feat.accent }} aria-hidden="true">★</span>
                 <div className="flex flex-col gap-0.5 text-left">
-                  <span className="text-[6px] text-[#9ea2b8] leading-none">FEAT UNLOCKED</span>
-                  <span className="text-[7px] sm:text-[8px] pixel-text-shadow leading-none" style={{ color: feat.accent }}>
+                  <span className="text-ui-6 text-[#9ea2b8] leading-none">FEAT UNLOCKED</span>
+                  <span className="text-ui-7 sm:text-ui-8 pixel-text-shadow leading-none" style={{ color: feat.accent }}>
                     {feat.name}
                   </span>
                   {!(feat.reward.kind === 'class' && progression.allClassesUnlocked) && (
-                    <span className="text-[6px] sm:text-[7px] text-[#6de058] leading-none">
+                    <span className="text-ui-6 sm:text-ui-7 text-[#6de058] leading-none">
                       NEW · {getFeatRewardLabel(feat)}
                     </span>
                   )}
@@ -789,7 +812,7 @@ export default function App() {
           {/* Quiet skip hint shown once defeat skip unlocks */}
           {hud.defeating && hud.defeatSkipReady && (
             <div className="defeat-skip-hint pointer-events-none absolute bottom-3 sm:bottom-5 inset-x-0 flex justify-center z-20 px-4">
-              <span className="text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow tracking-wide text-center">
+              <span className="text-ui-7 sm:text-ui-8 text-[#d6cfe3] pixel-text-shadow tracking-wide text-center">
                 TAP OR PRESS ANY KEY TO SKIP
               </span>
             </div>
@@ -1069,6 +1092,8 @@ export default function App() {
             engineRef.current?.setDirectionalPointers(!hud.directionalPointers)
           }
           onToggleStoryText={() => engineRef.current?.setStoryText(!hud.storyText)}
+          onChangeTextSize={(size) => engineRef.current?.setTextSize(size)}
+          onToggleGuide={(on) => engineRef.current?.setGuideEnabled(on)}
           onChangeTouchControlsMode={(mode) => engineRef.current?.setTouchControlsMode(mode)}
           onOpenControlsRemap={() => setShowControlsModal(true)}
           onResetSettings={() => engineRef.current?.resetSettings()}

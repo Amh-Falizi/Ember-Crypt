@@ -207,7 +207,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                       name: e.target.value.toUpperCase().replace(/[^A-Z0-9 _-]/g, ''),
                     })
                   }
-                  className="flex-1 min-w-0 bg-[#0d0814] px-2.5 py-1.5 text-[10px] sm:text-xs text-[#f4eedc] text-center shadow-[inset_0_0_0_1px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
+                  className="flex-1 min-w-0 bg-[#0d0814] px-2.5 py-1.5 text-ui-10 sm:text-xs text-[#f4eedc] text-center shadow-[inset_0_0_0_1px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
                 />
                 <button
                   type="button"
@@ -219,7 +219,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                       updateSlot(idx, { enabled: true, deviceId: nextDev });
                     }
                   }}
-                  className={`px-2.5 py-1.5 text-[8px] sm:text-[9px] whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 py-1.5 text-ui-8 sm:text-ui-9 whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-[#36254b] text-[#f7cf4f] shadow-[inset_0_0_0_1px_#f7cf4f]'
                       : 'bg-[#251a34] text-[#d6cfe3] hover:bg-[#36254b]'
@@ -257,7 +257,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                   >
                     {classDef.name}
                   </span>
-                  <span className="text-[8px] sm:text-[9px] text-[#9ea2b8] leading-snug">
+                  <span className="text-ui-8 sm:text-ui-9 text-[#9ea2b8] leading-snug">
                     {classDef.weapon} · {classDef.role}
                   </span>
                 </div>
@@ -287,7 +287,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                     >
                       <PixelClassIcon id={cid} className="w-6 h-6 sm:w-7 sm:h-7" />
                       <span
-                        className="text-[7px] leading-none"
+                        className="text-ui-7 leading-none"
                         style={{ color: selected ? '#f7cf4f' : '#d6cfe3' }}
                       >
                         {CLASS_DEFS[cid].name.slice(0, 3)}
@@ -306,7 +306,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                     const val = e.target.value as LocalDeviceId | 'off';
                     updateSlot(idx, { deviceId: val, enabled: val !== 'off' });
                   }}
-                  className="w-full bg-[#0d0814] px-3 py-2 text-[9px] sm:text-[10px] text-[#f7cf4f] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#38b6d6]"
+                  className="w-full bg-[#0d0814] px-3 py-2 text-ui-9 sm:text-ui-10 text-[#f7cf4f] shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#38b6d6]"
                 >
                   {ALL_DEVICES.map((d) => {
                     const isPad = isGamepadDevice(d);
@@ -322,7 +322,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                   })}
                 </select>
                 <p
-                  className={`text-[8px] sm:text-[9px] leading-relaxed text-center min-h-[2.4em] ${
+                  className={`text-ui-8 sm:text-ui-9 leading-relaxed text-center min-h-[2.4em] ${
                     duplicate || padMissing ? 'text-[#ff6b81]' : 'text-[#d6cfe3]'
                   }`}
                 >
@@ -342,7 +342,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
 
       {/* Bottom Launch Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2 border-t border-[#2e223d]">
-        <div className="flex flex-col items-center sm:items-start gap-1 text-[9px] sm:text-[10px] text-[#d6cfe3]">
+        <div className="flex flex-col items-center sm:items-start gap-1 text-ui-9 sm:text-ui-10 text-[#d6cfe3]">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1">
             <span>
               {connectedPads.length > 0
@@ -355,7 +355,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
               </span>
             )}
           </div>
-          <span className="text-[8px] text-[#9ea2b8]">
+          <span className="text-ui-8 text-[#9ea2b8]">
             LEFT/RIGHT CLASS · ATK JOIN · DASH LEAVE · ENTER START · ESC BACK
           </span>
         </div>
@@ -534,7 +534,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
               setCapture(null);
               onClose();
             }}
-            className="pixel-btn-secondary px-4 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0"
+            className="pixel-btn-secondary px-4 py-2 text-ui-9 sm:text-ui-10 whitespace-nowrap shrink-0"
           >
             Done
           </button>
@@ -547,7 +547,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
               setCapture(null);
               setTab('kb');
             }}
-            className={`px-4 py-2 text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap ${
+            className={`px-4 py-2 text-ui-9 sm:text-ui-10 cursor-pointer whitespace-nowrap ${
               tab === 'kb'
                 ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#f7cf4f]'
                 : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
@@ -561,7 +561,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
               setCapture(null);
               setTab('pad');
             }}
-            className={`px-4 py-2 text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap ${
+            className={`px-4 py-2 text-ui-9 sm:text-ui-10 cursor-pointer whitespace-nowrap ${
               tab === 'pad'
                 ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#f7cf4f]'
                 : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
@@ -575,7 +575,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {(['kb1', 'kb2'] as const).map((dev) => (
               <div key={dev} className="bg-[#140e1f] p-4 flex flex-col gap-2.5 shadow-[inset_0_0_0_2px_#36254b]">
-                <div className="text-[10px] sm:text-xs mb-1">
+                <div className="text-ui-10 sm:text-xs mb-1">
                   <span style={{ color: dev === 'kb1' ? PLAYER_SLOT_COLORS[0] : PLAYER_SLOT_COLORS[1] }}>
                     {dev === 'kb1' ? 'KEYBOARD 1 (P1)' : 'KEYBOARD 2 (P2)'}
                   </span>
@@ -585,7 +585,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
                     capture?.kind === 'kb' && capture.deviceId === dev && capture.action === action;
                   const clash = isConflicting(dev, action);
                   return (
-                    <div key={action} className="flex items-center justify-between gap-3 text-[9px] sm:text-[10px]">
+                    <div key={action} className="flex items-center justify-between gap-3 text-ui-9 sm:text-ui-10">
                       <span className="text-[#d6cfe3]">{ACTION_LABELS[action]}</span>
                       <button
                         type="button"
@@ -619,7 +619,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
                       setCapture(null);
                       setSelectedPad(pid);
                     }}
-                    className={`px-3 py-2 text-[9px] cursor-pointer whitespace-nowrap ${
+                    className={`px-3 py-2 text-ui-9 cursor-pointer whitespace-nowrap ${
                       selectedPad === pid
                         ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#f7cf4f]'
                         : 'bg-[#1f152d] text-[#9ea2b8] hover:text-[#f4eedc]'
@@ -630,7 +630,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
                 );
               })}
             </div>
-            <p className="text-[9px] sm:text-[10px] text-[#9ea2b8] leading-relaxed">
+            <p className="text-ui-9 sm:text-ui-10 text-[#9ea2b8] leading-relaxed">
               Left Stick and D-Pad move automatically. Click an action below and press a gamepad button (Esc cancels).
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -644,11 +644,11 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
                     key={action}
                     className="flex items-center justify-between sm:flex-col sm:items-center gap-2.5 bg-[#1c1428] p-4"
                   >
-                    <span className="text-[9px] sm:text-[10px] text-[#d6cfe3]">{action.toUpperCase()}</span>
+                    <span className="text-ui-9 sm:text-ui-10 text-[#d6cfe3]">{action.toUpperCase()}</span>
                     <button
                       type="button"
                       onClick={() => setCapture({ kind: 'pad', deviceId: selectedPad, action })}
-                      className={`px-4 py-2 text-[9px] sm:text-[10px] cursor-pointer whitespace-nowrap ${
+                      className={`px-4 py-2 text-ui-9 sm:text-ui-10 cursor-pointer whitespace-nowrap ${
                         listening
                           ? 'bg-[#d95d1e] text-[#fff8e7]'
                           : 'bg-[#2c203a] text-[#f7cf4f] hover:bg-[#3d2d50]'
@@ -663,7 +663,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[8px] sm:text-[9px]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-ui-8 sm:text-ui-9">
           <span className={conflicts.length > 0 ? 'text-[#ff6b81]' : 'text-[#9ea2b8]'}>
             {conflicts.length > 0
               ? `Conflict: ${formatKeyCode(conflicts[0].code)} bound to ${conflicts[0].deviceId.toUpperCase()} ${conflicts[0].action.toUpperCase()} & ${conflicts[0].otherDeviceId.toUpperCase()} ${conflicts[0].otherAction.toUpperCase()}`
@@ -675,7 +675,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
               setCapture(null);
               onReset();
             }}
-            className="pixel-btn-secondary px-4 py-2 text-[8px] sm:text-[9px] whitespace-nowrap shrink-0"
+            className="pixel-btn-secondary px-4 py-2 text-ui-8 sm:text-ui-9 whitespace-nowrap shrink-0"
           >
             Reset Defaults
           </button>
@@ -716,14 +716,14 @@ export const LocalUpgradeModal: React.FC<LocalUpgradeModalProps> = ({
       {/* Top Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#2e223d]">
         <div className="flex flex-wrap items-baseline gap-3 sm:gap-4">
-          <span className="text-[10px] sm:text-xs text-[#38b6d6] tracking-widest">
+          <span className="text-ui-10 sm:text-xs text-[#38b6d6] tracking-widest">
             TEAM LV {hud.level}
           </span>
           <h2 className="text-sm sm:text-xl text-[#f7cf4f] pixel-text-shadow">
             CHOOSE YOUR UPGRADE
           </h2>
         </div>
-        <span className="text-[10px] sm:text-xs text-[#f4eedc] tabular-nums">
+        <span className="text-ui-10 sm:text-xs text-[#f4eedc] tabular-nums">
           {readyCount}/{states.length} READY
         </span>
       </div>
@@ -761,12 +761,12 @@ export const LocalUpgradeModal: React.FC<LocalUpgradeModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onUnlock(st.playerId)}
-                    className="px-3 py-1.5 bg-[#36254b] text-[9px] sm:text-[10px] text-[#f7cf4f] hover:bg-[#493266] cursor-pointer whitespace-nowrap"
+                    className="px-3 py-1.5 bg-[#36254b] text-ui-9 sm:text-ui-10 text-[#f7cf4f] hover:bg-[#493266] cursor-pointer whitespace-nowrap"
                   >
                     READY · UNDO
                   </button>
                 ) : (
-                  <span className="text-[8px] sm:text-[9px] text-[#d6cfe3] whitespace-nowrap">
+                  <span className="text-ui-8 sm:text-ui-9 text-[#d6cfe3] whitespace-nowrap">
                     {hint}
                   </span>
                 )}
@@ -793,17 +793,17 @@ export const LocalUpgradeModal: React.FC<LocalUpgradeModalProps> = ({
                               : 'bg-[#1c1428] shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#463959] hover:bg-[#2a1d3b]'
                       }`}
                     >
-                      <span className="text-[8px] sm:text-[9px] text-[#9ea2b8] tabular-nums">
+                      <span className="text-ui-8 sm:text-ui-9 text-[#9ea2b8] tabular-nums">
                         LV {currentLvl + 1}
                       </span>
                       <PixelUpgradeIcon id={u.id} className="w-9 h-9 sm:w-11 sm:h-11 shrink-0" />
                       <span
-                        className="text-[9px] sm:text-[10px] leading-snug pixel-text-shadow"
+                        className="text-ui-9 sm:text-ui-10 leading-snug pixel-text-shadow"
                         style={{ color: u.accent }}
                       >
                         {u.name}
                       </span>
-                      <span className="text-[7px] sm:text-[8px] leading-relaxed text-[#f4eedc]/85">
+                      <span className="text-ui-7 sm:text-ui-8 leading-relaxed text-[#f4eedc]/85">
                         {u.desc}
                       </span>
                     </button>
@@ -816,7 +816,7 @@ export const LocalUpgradeModal: React.FC<LocalUpgradeModalProps> = ({
       </div>
 
       {/* Quiet Bottom Hint */}
-      <div className="pt-3 border-t border-[#2e223d] text-center text-[8px] sm:text-[9px] text-[#9ea2b8]">
+      <div className="pt-3 border-t border-[#2e223d] text-center text-ui-8 sm:text-ui-9 text-[#9ea2b8]">
         Game stays paused until all players lock in · Click any card or use your controls · Dash to undo
       </div>
     </div>

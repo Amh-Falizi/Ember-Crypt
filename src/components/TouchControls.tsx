@@ -107,7 +107,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   return (
     <div
-      className={`${mode === 'auto' ? 'md:hidden ' : ''}fixed inset-x-0 bottom-3 px-4 flex items-end justify-between pointer-events-none z-30`}
+      className={`${mode === 'auto' ? 'md:not-pointer-coarse:hidden ' : ''}fixed inset-x-0 bottom-3 px-4 flex items-end justify-between pointer-events-none z-30`}
     >
       {/* D-Pad */}
       <div className="grid grid-cols-3 grid-rows-3 gap-1 w-32 h-32 pointer-events-auto">
@@ -115,7 +115,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           aria-label="Move Up"
-          className="pixel-btn-icon text-[11px] opacity-85"
+          className="pixel-btn-icon text-ui-11 opacity-85"
           {...bindDir('up')}
         >
           ▲
@@ -124,7 +124,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           aria-label="Move Left"
-          className="pixel-btn-icon text-[11px] opacity-85"
+          className="pixel-btn-icon text-ui-11 opacity-85"
           {...bindDir('left')}
         >
           ◄
@@ -133,7 +133,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           aria-label="Move Right"
-          className="pixel-btn-icon text-[11px] opacity-85"
+          className="pixel-btn-icon text-ui-11 opacity-85"
           {...bindDir('right')}
         >
           ►
@@ -142,7 +142,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           aria-label="Move Down"
-          className="pixel-btn-icon text-[11px] opacity-85"
+          className="pixel-btn-icon text-ui-11 opacity-85"
           {...bindDir('down')}
         >
           ▼
@@ -171,7 +171,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             onPointerUp={releaseAimPointer}
             onPointerCancel={releaseAimPointer}
             onLostPointerCapture={releaseAimPointer}
-            className={`pixel-btn-secondary w-14 h-9 text-[7px] ${
+            className={`pixel-btn-secondary w-14 h-9 text-ui-7 ${
               aimHeld ? 'opacity-100 shadow-[0_0_0_2px_#f7cf4f] text-[#f7cf4f]' : 'opacity-85'
             }`}
           >
@@ -186,7 +186,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               e.preventDefault();
               onDash();
             }}
-            className="pixel-btn-secondary w-14 h-14 text-[9px] opacity-90"
+            className="pixel-btn-secondary w-14 h-14 text-ui-9 opacity-90"
           >
             B
           </button>
@@ -197,7 +197,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               e.preventDefault();
               onAttack();
             }}
-            className="pixel-btn w-16 h-16 text-[10px] opacity-90"
+            className="pixel-btn w-16 h-16 text-ui-10 opacity-90"
           >
             A
           </button>

@@ -33,6 +33,7 @@ import {
   UPGRADE_POOL,
   UpgradeId,
 } from './rules';
+import { GuideStepId, sanitizeGuideSeen } from './guide';
 import { MAX_RELICS, RELIC_DEFS, RELIC_POOL, RelicId } from './relics';
 
 // ============================================================
@@ -313,6 +314,8 @@ export interface ProgressionData {
   hasMetMerchant?: boolean;
   /** The panel for the fifth stone has been shown. */
   awakeningSeen?: boolean;
+  /** Hints of the first-run guide that are done with. */
+  guideSeen: GuideStepId[];
   /** Set for players from before classes had to be unlocked, who keep all of them. */
   allClassesUnlocked: boolean;
   startingUpgrade: UpgradeId | null;
@@ -337,6 +340,7 @@ export function createEmptyProgression(): ProgressionData {
     merchantBuys: 0,
     hasMetMerchant: false,
     awakeningSeen: false,
+    guideSeen: [],
     allClassesUnlocked: false,
     startingUpgrade: null,
     dailyBestScore: {},
@@ -409,61 +413,66 @@ export function getDailyScoresForDate(
   return data.dailyHighScores ?? [];
 }
 
+export function sanitizeProgression(p: Partial<ProgressionData>): ProgressionData {
+  const dailyBest: Record<string, number> = {};
+  if (p.dailyBestScore && typeof p.dailyBestScore === 'object') {
+    for (const [k, v] of Object.entries(p.dailyBestScore)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        dailyBest[k] = Math.floor(v);
+      }
+    }
+  }
+  const dailyScores = sanitizeDailyScoreList(p.dailyHighScores);
+  const dailyByDate: Record<string, LocalScoreEntry[]> = {};
+  if (p.dailyHighScoresByDate && typeof p.dailyHighScoresByDate === 'object') {
+    for (const [k, v] of Object.entries(p.dailyHighScoresByDate)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
+      const cleanList = sanitizeDailyScoreList(v);
+      if (cleanList.length > 0) {
+        dailyByDate[k] = cleanList;
+      }
+    }
+  }
+  const unlockedFeats = uniqueStrings<FeatId>(p.unlockedFeats, VALID_FEAT_SET);
+  const startingUpgrade = p.startingUpgrade ?? null;
+  return {
+    discoveredEnemies: uniqueStrings<Exclude<EnemyKind, 'boss'>>(p.discoveredEnemies, VALID_ENEMY_SET),
+    discoveredBosses: uniqueStrings<BossKind>(p.discoveredBosses, VALID_BOSS_SET),
+    defeatedBosses: uniqueStrings<BossKind>(p.defeatedBosses, VALID_BOSS_SET),
+    discoveredUpgrades: uniqueStrings<UpgradeId>(p.discoveredUpgrades, VALID_UPGRADE_SET),
+    discoveredCurses: uniqueStrings<CurseId>(p.discoveredCurses, VALID_CURSE_SET),
+    discoveredRelics: uniqueStrings<RelicId>(p.discoveredRelics, CODEX_RELIC_SET),
+    unlockedFeats,
+    totalKills: Number.isFinite(p.totalKills) ? Math.max(0, Math.floor(p.totalKills!)) : 0,
+    totalRuns: Number.isFinite(p.totalRuns) ? Math.max(0, Math.floor(p.totalRuns!)) : 0,
+    victories: Number.isFinite(p.victories) ? Math.max(0, Math.floor(p.victories!)) : 0,
+    bestCombo: Number.isFinite(p.bestCombo) ? Math.max(0, Math.floor(p.bestCombo!)) : 0,
+    merchantBuys: Number.isFinite(p.merchantBuys) ? Math.max(0, Math.floor(p.merchantBuys!)) : 0,
+    hasMetMerchant: Boolean(p.hasMetMerchant),
+    awakeningSeen: Boolean(p.awakeningSeen),
+    guideSeen: sanitizeGuideSeen(p.guideSeen, true),
+    // Saves without this field are from before classes had to be unlocked
+    allClassesUnlocked: p.allClassesUnlocked === undefined || Boolean(p.allClassesUnlocked),
+    startingUpgrade:
+      startingUpgrade && getUnlockedStartingUpgrades({ unlockedFeats }).includes(startingUpgrade)
+        ? startingUpgrade
+        : null,
+    dailyBestScore: dailyBest,
+    dailyHighScores: dailyScores,
+    dailyHighScoresByDate: dailyByDate,
+  };
+}
+
 /** `hasPlayedBefore` covers players with saved scores but no saved progression. */
 export function loadProgression(hasPlayedBefore = false): ProgressionData {
   const empty = createEmptyProgression();
   empty.allClassesUnlocked = hasPlayedBefore;
+  empty.guideSeen = sanitizeGuideSeen(undefined, hasPlayedBefore);
   try {
     if (typeof localStorage === 'undefined') return empty;
     const raw = localStorage.getItem(PROGRESSION_STORAGE_KEY);
     if (!raw) return empty;
-    const p = JSON.parse(raw) as Partial<ProgressionData>;
-    const dailyBest: Record<string, number> = {};
-    if (p.dailyBestScore && typeof p.dailyBestScore === 'object') {
-      for (const [k, v] of Object.entries(p.dailyBestScore)) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
-          dailyBest[k] = Math.floor(v);
-        }
-      }
-    }
-    const dailyScores = sanitizeDailyScoreList(p.dailyHighScores);
-    const dailyByDate: Record<string, LocalScoreEntry[]> = {};
-    if (p.dailyHighScoresByDate && typeof p.dailyHighScoresByDate === 'object') {
-      for (const [k, v] of Object.entries(p.dailyHighScoresByDate)) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
-        const cleanList = sanitizeDailyScoreList(v);
-        if (cleanList.length > 0) {
-          dailyByDate[k] = cleanList;
-        }
-      }
-    }
-    const unlockedFeats = uniqueStrings<FeatId>(p.unlockedFeats, VALID_FEAT_SET);
-    const startingUpgrade = p.startingUpgrade ?? null;
-    return {
-      discoveredEnemies: uniqueStrings<Exclude<EnemyKind, 'boss'>>(p.discoveredEnemies, VALID_ENEMY_SET),
-      discoveredBosses: uniqueStrings<BossKind>(p.discoveredBosses, VALID_BOSS_SET),
-      defeatedBosses: uniqueStrings<BossKind>(p.defeatedBosses, VALID_BOSS_SET),
-      discoveredUpgrades: uniqueStrings<UpgradeId>(p.discoveredUpgrades, VALID_UPGRADE_SET),
-      discoveredCurses: uniqueStrings<CurseId>(p.discoveredCurses, VALID_CURSE_SET),
-      discoveredRelics: uniqueStrings<RelicId>(p.discoveredRelics, CODEX_RELIC_SET),
-      unlockedFeats,
-      totalKills: Number.isFinite(p.totalKills) ? Math.max(0, Math.floor(p.totalKills!)) : 0,
-      totalRuns: Number.isFinite(p.totalRuns) ? Math.max(0, Math.floor(p.totalRuns!)) : 0,
-      victories: Number.isFinite(p.victories) ? Math.max(0, Math.floor(p.victories!)) : 0,
-      bestCombo: Number.isFinite(p.bestCombo) ? Math.max(0, Math.floor(p.bestCombo!)) : 0,
-      merchantBuys: Number.isFinite(p.merchantBuys) ? Math.max(0, Math.floor(p.merchantBuys!)) : 0,
-      hasMetMerchant: Boolean(p.hasMetMerchant),
-      awakeningSeen: Boolean(p.awakeningSeen),
-      // Saves without this field are from before classes had to be unlocked
-      allClassesUnlocked: p.allClassesUnlocked === undefined || Boolean(p.allClassesUnlocked),
-      startingUpgrade:
-        startingUpgrade && getUnlockedStartingUpgrades({ unlockedFeats }).includes(startingUpgrade)
-          ? startingUpgrade
-          : null,
-      dailyBestScore: dailyBest,
-      dailyHighScores: dailyScores,
-      dailyHighScoresByDate: dailyByDate,
-    };
+    return sanitizeProgression(JSON.parse(raw));
   } catch {
     return empty;
   }

@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* Small interface text. Never below 8px, and scaled by the TEXT SIZE option. */
+@utility text-ui-* {
+  font-size: calc(max(8px, --value(integer) * 1px) * var(--text-scale, 1));
+}
+
 @layer base {
   html,
   body,

@@ -862,3 +862,30 @@ test('local co-op: a run is saved while playing, resumes after a restart, and en
   assert.equal(newEngine().savedCoopRun, null);
   assert.equal(newEngine().savedSoloRun.wave, soloWave);
 });
+
+test('first-run guide: hints show once, wait behind a pedestal card, and can be turned back on', () => {
+  let e = newRun();
+  const play = (seconds: number) => {
+    for (let i = 0; i < seconds * 60; i++) e.updateGuide(1 / 60);
+  };
+  play(0.1);
+  assert.match(e.getGuideText(), /to move$/);
+  play(60);
+  assert.equal(e.getGuideText(), null);
+  assert.deepEqual(e.progression.guideSeen, ['move', 'attack', 'dash']);
+
+  e.doorsOpen = true;
+  e.pedestals = [{ id: 1, kind: 'supply_heart', x: 100, y: 100, cost: 5, purchased: false, progress: 0, label: 'HEART', subLabel: '', accent: '#fff' }];
+  Object.assign(e, { px: 100, py: 100 });
+  play(30);
+  assert.equal(e.progression.guideSeen.length, 3, 'nothing is used up while the card is showing');
+  Object.assign(e, { px: 250, py: 60 });
+  play(0.1);
+  assert.match(e.getGuideText(), /pedestal/);
+
+  play(60);
+  e = newEngine();
+  assert.ok(e.progression.guideSeen.includes('door'), 'remembered after closing the game');
+  e.setGuideEnabled(true);
+  assert.deepEqual(newEngine().progression.guideSeen, []);
+});

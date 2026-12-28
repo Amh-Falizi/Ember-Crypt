@@ -85,26 +85,26 @@ const ClassSelectorRow: React.FC<{
           }`}
         >
           <div className="flex items-center justify-center gap-1">
-            {active && <span className="text-[7px] text-[#f7cf4f]" aria-hidden="true">▸</span>}
+            {active && <span className="text-ui-7 text-[#f7cf4f]" aria-hidden="true">▸</span>}
             <PixelClassIcon
               id={id}
               className={`${compact ? 'w-5 h-5' : 'w-6 h-6 sm:w-7 sm:h-7'} ${unlockFeat ? 'opacity-35 grayscale' : ''}`}
             />
           </div>
           <span
-            className={`${compact ? 'text-[7px]' : 'text-[8px] sm:text-[9px]'} pixel-text-shadow leading-none`}
+            className={`${compact ? 'text-ui-7' : 'text-ui-8 sm:text-ui-9'} pixel-text-shadow leading-none`}
             style={{ color: active ? '#f7cf4f' : unlockFeat ? '#9ea2b8' : def.accent }}
           >
             {def.name}
           </span>
           {unlockFeat ? (
-            <span className="text-[6px] sm:text-[7px] text-[#d6cfe3] leading-relaxed">
+            <span className="text-ui-6 sm:text-ui-7 text-[#d6cfe3] leading-relaxed">
               LOCKED · {unlockFeat.desc.replace(/\.$/, '')}
               {unlockFeat.id === 'slayer_100' && ` (${progression.totalKills}/100)`}
             </span>
           ) : (<>
           {!compact && (
-            <span className="text-[6px] sm:text-[7px] text-[#d6cfe3] leading-none">
+            <span className="max-sm:hidden text-ui-6 sm:text-ui-7 text-[#d6cfe3] leading-none">
               {def.weapon}
             </span>
           )}
@@ -137,7 +137,7 @@ const StartingUpgradeRow: React.FC<{
   const selected = UPGRADE_POOL.find((u) => u.id === progression.startingUpgrade);
   return (
     <div className="flex flex-col w-full gap-1">
-      <div className="flex items-center justify-between gap-2 text-[7px] sm:text-[8px] px-0.5">
+      <div className="flex items-center justify-between gap-2 text-ui-7 sm:text-ui-8 px-0.5">
         <span className="text-[#9ea2b8] tracking-wide whitespace-nowrap">
           STARTING UPGRADE · {unlocked.length}/{total}
         </span>
@@ -159,7 +159,7 @@ const StartingUpgradeRow: React.FC<{
                 data-starting-upgrade={id ?? 'none'}
                 title={def?.desc}
                 onClick={() => onSelect(id)}
-                className={`px-2 py-1.5 text-[7px] cursor-pointer transition-colors whitespace-nowrap ${
+                className={`px-2 py-1.5 text-ui-7 cursor-pointer transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-[#36254b] shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#f7cf4f]'
                     : 'bg-[#1a1226]/92 text-[#9ea2b8] shadow-[0_0_0_1px_#463959] hover:bg-[#2a1d3b] hover:text-[#f4eedc]'
@@ -184,7 +184,7 @@ const RunModifierRow: React.FC<{
   const activeDef = RUN_MODIFIER_DEFS[selected];
   return (
     <div className={`flex flex-col w-full ${compact ? 'gap-1' : 'gap-1.5'}`}>
-      <div className="flex items-center justify-between gap-2 text-[7px] sm:text-[8px] px-0.5">
+      <div className="flex items-center justify-between gap-2 text-ui-7 sm:text-ui-8 px-0.5">
         <span className="text-[#9ea2b8] tracking-wide">
           MODIFIER · <strong className="font-normal" style={{ color: activeDef.accent }}>{activeDef.name}</strong>
         </span>
@@ -211,7 +211,7 @@ const RunModifierRow: React.FC<{
               title={`${def.name}: ${def.desc}`}
               onClick={() => onSelect(id)}
               className={`px-1.5 cursor-pointer transition-colors whitespace-nowrap truncate ${
-                compact ? 'py-1.5 text-[7px]' : 'py-2 text-[7px] sm:text-[8px]'
+                compact ? 'py-1.5 text-ui-7' : 'py-2 text-ui-7 sm:text-ui-8'
               } ${
                 active
                   ? 'bg-[#36254b] shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#f7cf4f]'
@@ -265,7 +265,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow px-1">
+      <div className="flex items-center justify-between text-ui-7 sm:text-ui-8 text-[#d6cfe3] pixel-text-shadow px-1">
         <span>
           HIGH SCORES · <span style={{ color: headerAccent }}>{headerName}</span>
         </span>
@@ -290,7 +290,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
               aria-selected={active}
               data-score-tab={id}
               onClick={() => onChangeTab(id)}
-              className={`py-1 text-[6px] sm:text-[7px] cursor-pointer whitespace-nowrap truncate transition-colors ${
+              className={`py-1 text-ui-6 sm:text-ui-7 cursor-pointer whitespace-nowrap truncate transition-colors ${
                 active
                   ? 'bg-[#36254b] shadow-[inset_0_-2px_0_0_#f7cf4f]'
                   : 'bg-[#120c1c]/85 text-[#9ea2b8] hover:text-[#f4eedc]'
@@ -307,7 +307,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
           aria-selected={isDaily}
           data-score-tab="daily"
           onClick={() => onChangeTab('daily')}
-          className={`py-1 text-[6px] sm:text-[7px] cursor-pointer whitespace-nowrap truncate transition-colors ${
+          className={`py-1 text-ui-6 sm:text-ui-7 cursor-pointer whitespace-nowrap truncate transition-colors ${
             isDaily
               ? 'bg-[#36254b] text-[#38b6d6] shadow-[inset_0_-2px_0_0_#38b6d6]'
               : 'bg-[#120c1c]/85 text-[#9ea2b8] hover:text-[#38b6d6]'
@@ -317,7 +317,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
         </button>
       </div>
 
-      <div className="grid grid-cols-[2rem_1fr_4.5rem_3rem_4.5rem] gap-1 px-2 py-1 text-[6px] sm:text-[7px] text-[#9ea2b8] pixel-text-shadow border-b border-[#463959]/60">
+      <div className="grid grid-cols-[2rem_1fr_4.5rem_3rem_4.5rem] gap-1 px-2 py-1 text-ui-6 sm:text-ui-7 text-[#9ea2b8] pixel-text-shadow border-b border-[#463959]/60">
         <span>#</span>
         <span>NAME</span>
         <span>CLASS</span>
@@ -326,7 +326,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
       </div>
 
       {list.length === 0 ? (
-        <div className="py-4 text-center text-[8px] text-[#9ea2b8] pixel-text-shadow">
+        <div className="py-4 text-center text-ui-8 text-[#9ea2b8] pixel-text-shadow">
           NO {emptyLabel} SCORES YET
         </div>
       ) : (
@@ -337,7 +337,7 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
             return (
               <div
                 key={entry.id}
-                className={`grid grid-cols-[2rem_1fr_4.5rem_3rem_4.5rem] items-center gap-1 px-2 py-1 text-[7px] sm:text-[8px] pixel-text-shadow ${
+                className={`grid grid-cols-[2rem_1fr_4.5rem_3rem_4.5rem] items-center gap-1 px-2 py-1 text-ui-7 sm:text-ui-8 pixel-text-shadow ${
                   isCurrent
                     ? 'text-[#f7cf4f] shadow-[inset_2px_0_0_0_#f7cf4f]'
                     : 'text-[#f4eedc]'
@@ -349,11 +349,11 @@ const ModifierHighScoreBoard: React.FC<ModifierHighScoreBoardProps> = ({
                 <span className="truncate flex items-center gap-1.5">
                   <span className="tracking-wider">{entry.initials}</span>
                   {entry.mode === 'coop' && (
-                    <span className="text-[6px] text-[#38b6d6]">CO</span>
+                    <span className="text-ui-6 text-[#38b6d6]">CO</span>
                   )}
                 </span>
                 <span
-                  className="truncate text-[6px] sm:text-[7px]"
+                  className="truncate text-ui-6 sm:text-ui-7"
                   style={{ color: isCurrent ? '#f7cf4f' : classDef.accent }}
                 >
                   {classDef.name}
@@ -394,7 +394,7 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
           <button
             type="button"
             onClick={onClose}
-            className="pixel-btn-secondary px-3 py-1.5 text-[8px] sm:text-[9px]"
+            className="pixel-btn-secondary px-3 py-1.5 text-ui-8 sm:text-ui-9"
           >
             Close
           </button>
@@ -449,7 +449,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   return (
     <div className="fixed inset-0 sm:absolute flex flex-col items-center justify-between py-6 px-4 sm:py-7 bg-gradient-to-b from-[#0d0814]/65 via-[#0d0814]/15 to-[#0d0814]/82 sm:from-[#0d0814]/52 sm:via-transparent sm:to-[#0d0814]/72 pointer-events-auto">
       {/* Top record readout */}
-      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[9px] sm:text-xs text-[#f4eedc]/95 pixel-text-shadow tabular-nums">
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-ui-9 sm:text-xs text-[#f4eedc]/95 pixel-text-shadow tabular-nums">
         <span>BEST WAVE {hud.bestWave > 0 ? hud.bestWave : '—'}</span>
         <span aria-hidden="true" className="text-[#9ea2b8]">
           ·
@@ -461,7 +461,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         <button
           type="button"
           onClick={onOpenScores}
-          className="text-[8px] sm:text-[10px] text-[#38b6d6] hover:text-[#f7cf4f] underline underline-offset-2 cursor-pointer"
+          className="text-ui-8 sm:text-ui-10 text-[#38b6d6] hover:text-[#f7cf4f] underline underline-offset-2 cursor-pointer"
         >
           SCORES
         </button>
@@ -474,7 +474,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               type="button"
               data-open-codex="true"
               onClick={onOpenCodex}
-              className="text-[8px] sm:text-[10px] text-[#6de058] hover:text-[#f7cf4f] underline underline-offset-2 cursor-pointer"
+              className="text-ui-8 sm:text-ui-10 text-[#6de058] hover:text-[#f7cf4f] underline underline-offset-2 cursor-pointer"
             >
               CODEX {featCount}/{FEAT_DEFS.length}
             </button>
@@ -497,7 +497,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 type="button"
                 data-resume="true"
                 onClick={onResumeRun}
-                className="pixel-btn px-7 py-2.5 text-[10px] sm:text-xs tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+                className="pixel-btn px-7 py-2.5 text-ui-10 sm:text-xs tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
               >
                 Resume · Wv {savedRun.wave} {CLASS_DEFS[savedRun.classId].name}
               </button>
@@ -507,7 +507,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 type="button"
                 data-resume-coop="true"
                 onClick={onResumeCoop}
-                className="pixel-btn px-7 py-2.5 text-[10px] sm:text-xs tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+                className="pixel-btn px-7 py-2.5 text-ui-10 sm:text-xs tracking-wider uppercase whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
               >
                 Resume Co-op · Wv {savedCoop.run.wave}
               </button>
@@ -520,7 +520,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             type="button"
             data-start="true"
             onClick={onPlay}
-            className={`${savedRun ? 'pixel-btn-crimson focus-visible:outline-[#e06377]' : 'pixel-btn focus-visible:outline-[#f7cf4f]'} px-5 sm:px-7 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4`}
+            className={`${savedRun ? 'pixel-btn-crimson focus-visible:outline-[#e06377]' : 'pixel-btn focus-visible:outline-[#f7cf4f]'} px-5 sm:px-7 py-3 text-ui-11 sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4`}
           >
             {savedRun ? 'New Run' : 'Play'}
           </button>
@@ -535,7 +535,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                   ? `Daily Seed ${dailyConfig.label} · ${CLASS_DEFS[dailyConfig.featuredClass].name}`
                   : 'Start Daily Seed Run'
               }
-              className="pixel-btn-cyan px-4 sm:px-5 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#58d1ee]"
+              className="pixel-btn-cyan px-4 sm:px-5 py-3 text-ui-11 sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#58d1ee]"
             >
               Daily
             </button>
@@ -545,7 +545,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             type="button"
             onClick={onOpenCoop}
             title="Local Couch Co-op"
-            className="pixel-btn-green px-4 sm:px-6 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#72e088]"
+            className="pixel-btn-green px-4 sm:px-6 py-3 text-ui-11 sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#72e088]"
           >
             Co-op
           </button>
@@ -553,18 +553,18 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <button
             type="button"
             onClick={onOpenOptions}
-            className="pixel-btn-secondary px-4 sm:px-5 py-3 text-[11px] sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
+            className="pixel-btn-secondary px-4 sm:px-5 py-3 text-ui-11 sm:text-sm tracking-wider uppercase whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f7cf4f]"
           >
             Options
           </button>
         </div>
 
         <div className="flex flex-col items-center gap-1">
-          <p className="hidden sm:block text-[10px] text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
+          <p className="hidden sm:block text-ui-10 text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
             PRESS ENTER TO PLAY
           </p>
           {dailyConfig && (
-            <p className="text-[7px] text-[#9ea2b8] pixel-text-shadow text-center tabular-nums">
+            <p className="text-ui-7 text-[#9ea2b8] pixel-text-shadow text-center tabular-nums">
               DAILY SEED · {dailyConfig.label} ·{' '}
               <span style={{ color: CLASS_DEFS[dailyConfig.featuredClass].accent }}>
                 {CLASS_DEFS[dailyConfig.featuredClass].name}
@@ -575,10 +575,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* Single flat borderless control hint line */}
-      <div className="hidden sm:block text-[9px] text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
+      <div className="hidden sm:block text-ui-9 text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
         WASD/ARROWS MOVE · SPACE/Z/J ATTACK · SHIFT/X/K DASH · C/L AIM · ESC PAUSE · M SFX · N MUSIC
       </div>
-      <div className="sm:hidden text-[7px] text-[#9ea2b8] pixel-text-shadow text-center tracking-wide">
+      <div className="sm:hidden text-ui-7 text-[#9ea2b8] pixel-text-shadow text-center tracking-wide">
         TOUCH CONTROLS ENABLE IN RUN
       </div>
     </div>
@@ -626,7 +626,7 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="pixel-btn-secondary px-3 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38b6d6]"
+            className="pixel-btn-secondary px-3 py-2 text-ui-9 sm:text-ui-10 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38b6d6]"
           >
             Back
           </button>
@@ -646,7 +646,7 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
               >
                 {def.name}
               </span>
-              <span className="text-[8px] sm:text-[9px] text-[#d6cfe3] tracking-wide">
+              <span className="text-ui-8 sm:text-ui-9 text-[#d6cfe3] tracking-wide">
                 {def.weapon} · {def.role} · {atkLabel}
               </span>
             </div>
@@ -665,7 +665,7 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
               })}
             </div>
 
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-[8px] sm:text-[9px] text-[#9ea2b8] tabular-nums">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-ui-8 sm:text-ui-9 text-[#9ea2b8] tabular-nums">
               <span>
                 DMG <strong className="text-[#f4eedc] font-normal">{def.baseDamage}</strong>
               </span>
@@ -703,7 +703,7 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
           >
             Start Run
           </button>
-          <p className="text-[7px] sm:text-[8px] text-[#9ea2b8] text-center">
+          <p className="pointer-coarse:hidden text-ui-7 sm:text-ui-8 text-[#9ea2b8] text-center">
             ARROWS SELECT · ENTER START · ESC BACK
           </p>
         </div>
@@ -760,14 +760,14 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
           <button
             type="button"
             onClick={onOpenControls}
-            className="pixel-btn-secondary px-4 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0"
+            className="pixel-btn-secondary px-4 py-2 text-ui-9 sm:text-ui-10 whitespace-nowrap shrink-0"
           >
             Controls
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="pixel-btn-secondary px-4 py-2 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0"
+            className="pixel-btn-secondary px-4 py-2 text-ui-9 sm:text-ui-10 whitespace-nowrap shrink-0"
           >
             Back
           </button>
@@ -826,7 +826,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
     >
       <div className="pixel-panel-gold w-full max-w-2xl p-5 sm:p-6 flex flex-col items-center gap-5">
         <div className="flex flex-col items-center gap-2 text-center">
-          <span className="text-[10px] text-[#38b6d6] tracking-widest">
+          <span className="text-ui-10 text-[#38b6d6] tracking-widest">
             LEVEL {hud.level}
           </span>
           <h2 className="text-base sm:text-lg text-[#f7cf4f] pixel-text-shadow">
@@ -857,7 +857,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                     : `bg-[#1c1428] shadow-[0_0_0_2px_#0d0814,0_0_0_3px_#463959] ${canPick ? 'hover:bg-[#2a1d3b]' : ''}`
                 }`}
               >
-                <div className="flex items-center justify-between w-full text-[9px] text-[#9ea2b8]">
+                <div className="flex items-center justify-between w-full text-ui-9 text-[#9ea2b8]">
                   <span className="text-[#f7cf4f]">[{idx + 1}]</span>
                   <span>LV {currentLvl + 1}</span>
                 </div>
@@ -867,13 +867,13 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                 </div>
 
                 <div
-                  className="text-[10px] leading-snug pixel-text-shadow"
+                  className="text-ui-10 leading-snug pixel-text-shadow"
                   style={{ color: u.accent }}
                 >
                   {u.name}
                 </div>
 
-                <div className="text-[8px] leading-relaxed text-[#f4eedc]/85">
+                <div className="text-ui-8 leading-relaxed text-[#f4eedc]/85">
                   {u.desc}
                 </div>
               </button>
@@ -881,7 +881,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
           })}
         </div>
 
-        <p className="text-[9px] text-[#9ea2b8] text-center">
+        <p className="text-ui-9 text-[#9ea2b8] text-center">
           {canPick ? 'PRESS 1, 2, 3 OR ARROWS + ENTER' : 'WAITING FOR HOST TO PICK'}
         </p>
       </div>
@@ -968,7 +968,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             PAUSED
           </h2>
           {activeModifier !== 'standard' && (
-            <p className="text-[7px]" style={{ color: modDef.accent }}>
+            <p className="text-ui-7" style={{ color: modDef.accent }}>
               {modDef.name} · {modDef.scoreMult.toFixed(2).replace(/\.?0+$/, '')}× SCORE
             </p>
           )}
@@ -976,7 +976,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
         {/* Live Derived Stats & Active Build Panel */}
         <div className="w-full bg-[#120c1c] px-2.5 py-2 shadow-[inset_0_0_0_1px_#463959] flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2 text-[6px] sm:text-[7px]">
+          <div className="flex items-center justify-between gap-2 text-ui-6 sm:text-ui-7">
             <span className="text-[#9ea2b8] tracking-wide">
               {CLASS_DEFS[shownClass].name} · BUILD ({ownedUpgrades.length})
             </span>
@@ -989,7 +989,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                     role="tab"
                     aria-selected={idx === safeHeroIdx}
                     onClick={() => setHeroIdx(idx)}
-                    className={`px-1.5 py-0.5 text-[6px] cursor-pointer ${
+                    className={`px-1.5 py-0.5 text-ui-6 cursor-pointer ${
                       idx === safeHeroIdx
                         ? 'bg-[#36254b] shadow-[0_0_0_1px_#f7cf4f]'
                         : 'bg-[#1c1428] text-[#9ea2b8] hover:text-[#f4eedc]'
@@ -1008,25 +1008,25 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             data-testid="pause-stats"
           >
             <div className="flex flex-col gap-0.5">
-              <span className="text-[6px] text-[#9ea2b8]">DMG</span>
-              <span className="text-[8px] text-[#f7cf4f]">{derived.slashDamage}</span>
+              <span className="text-ui-6 text-[#9ea2b8]">DMG</span>
+              <span className="text-ui-8 text-[#f7cf4f]">{derived.slashDamage}</span>
             </div>
             <div className="flex flex-col gap-0.5">
-              <span className="text-[6px] text-[#9ea2b8]">SPD</span>
-              <span className="text-[8px] text-[#f4eedc]">{speedPct}%</span>
+              <span className="text-ui-6 text-[#9ea2b8]">SPD</span>
+              <span className="text-ui-8 text-[#f4eedc]">{speedPct}%</span>
             </div>
             <div className="flex flex-col gap-0.5">
-              <span className="text-[6px] text-[#9ea2b8]">CRIT</span>
-              <span className="text-[8px] text-[#ff7b3b]">{critPct}%</span>
+              <span className="text-ui-6 text-[#9ea2b8]">CRIT</span>
+              <span className="text-ui-8 text-[#ff7b3b]">{critPct}%</span>
             </div>
             <div className="flex flex-col gap-0.5">
-              <span className="text-[6px] text-[#9ea2b8]">DASH</span>
-              <span className="text-[8px] text-[#38b6d6]">{derived.dashCooldown.toFixed(2)}s</span>
+              <span className="text-ui-6 text-[#9ea2b8]">DASH</span>
+              <span className="text-ui-8 text-[#38b6d6]">{derived.dashCooldown.toFixed(2)}s</span>
             </div>
           </div>
 
           {ownedUpgrades.length === 0 ? (
-            <p className="text-[7px] text-[#6b5d7a] text-center py-0.5">
+            <p className="text-ui-7 text-[#6b5d7a] text-center py-0.5">
               NO UPGRADES YET
             </p>
           ) : (
@@ -1039,7 +1039,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 >
                   <PixelUpgradeIcon id={def.id} className="w-5 h-5" />
                   {level > 1 && (
-                    <span className="absolute -bottom-0.5 -right-0.5 px-0.5 bg-[#0d0814] text-[6px] text-[#f7cf4f] leading-none">
+                    <span className="absolute -bottom-0.5 -right-0.5 px-0.5 bg-[#0d0814] text-ui-6 text-[#f7cf4f] leading-none">
                       ×{level}
                     </span>
                   )}
@@ -1050,11 +1050,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
           {/* Active Synergies */}
           <div className="flex flex-col gap-1 pt-1 border-t border-[#2e223d]/80">
-            <span className="text-[6px] text-[#9ea2b8] tracking-wide">
+            <span className="text-ui-6 text-[#9ea2b8] tracking-wide">
               SYNERGIES ({activeSynergies.length}/{synergies.length})
             </span>
             {activeSynergies.length === 0 ? (
-              <span className="text-[6px] text-[#6b5d7a]">
+              <span className="text-ui-6 text-[#6b5d7a]">
                 Pair elemental upgrades (e.g. Frostbite + Chain Lightning) to unlock synergies.
               </span>
             ) : (
@@ -1064,10 +1064,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                     key={syn.id}
                     className="flex flex-col bg-[#1c1428] px-2 py-1 shadow-[inset_2px_0_0_0_#f7cf4f]"
                   >
-                    <span className="text-[7px]" style={{ color: syn.accent }}>
+                    <span className="text-ui-7" style={{ color: syn.accent }}>
                       {syn.name}
                     </span>
-                    <span className="text-[6px] text-[#d6cfe3]/85">{syn.desc}</span>
+                    <span className="text-ui-6 text-[#d6cfe3]/85">{syn.desc}</span>
                   </div>
                 ))}
               </div>
@@ -1077,11 +1077,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           {/* Relics */}
           {relics.length > 0 && (
             <div className="flex flex-col gap-1 pt-1 border-t border-[#2e223d]/80">
-              <span className="text-[6px] text-[#f7cf4f] tracking-wide">
+              <span className="text-ui-6 text-[#f7cf4f] tracking-wide">
                 RELICS ({relics.length}/{MAX_RELICS})
               </span>
               {relics.map((id) => (
-                <div key={id} className="flex flex-col gap-0.5 bg-[#1a1a30] px-2 py-1 text-[6px] text-left">
+                <div key={id} className="flex flex-col gap-0.5 bg-[#1a1a30] px-2 py-1 text-ui-6 text-left">
                   <span style={{ color: RELIC_DEFS[id].accent }}>{RELIC_DEFS[id].name}</span>
                   <span className="text-[#d6cfe3] leading-snug">{RELIC_DEFS[id].desc}</span>
                 </div>
@@ -1092,7 +1092,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           {/* Active Curses */}
           {activeCurses.length > 0 && (
             <div className="flex flex-col gap-1 pt-1 border-t border-[#2e223d]/80">
-              <span className="text-[6px] text-[#e86a24] tracking-wide">
+              <span className="text-ui-6 text-[#e86a24] tracking-wide">
                 ACTIVE CURSES ({activeCurses.length})
               </span>
               <div className="flex flex-col gap-1">
@@ -1101,7 +1101,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                   return (
                     <div
                       key={cId}
-                      className="flex items-center justify-between gap-2 bg-[#22142b] px-2 py-1 text-[6px]"
+                      className="flex items-center justify-between gap-2 bg-[#22142b] px-2 py-1 text-ui-6"
                     >
                       <span style={{ color: c.accent }}>{c.name}</span>
                       <span className="text-[#6de058]">{c.gift}</span>
@@ -1118,7 +1118,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onResume}
-            className="pixel-btn w-full py-3 text-[11px]"
+            className="pixel-btn w-full py-3 text-ui-11"
           >
             Resume
           </button>
@@ -1126,7 +1126,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             <button
               type="button"
               onClick={onToggleMusic}
-              className="pixel-btn-secondary w-full py-2.5 text-[9px] flex items-center justify-center gap-1.5"
+              className="pixel-btn-secondary w-full py-2.5 text-ui-9 flex items-center justify-center gap-1.5"
               aria-pressed={!musicMuted}
             >
               <span className={musicMuted ? 'text-[#9ea2b8]' : 'text-[#f7cf4f]'}>
@@ -1136,7 +1136,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             <button
               type="button"
               onClick={onToggleSfx}
-              className="pixel-btn-secondary w-full py-2.5 text-[9px] flex items-center justify-center gap-1.5"
+              className="pixel-btn-secondary w-full py-2.5 text-ui-9 flex items-center justify-center gap-1.5"
               aria-pressed={!muted}
             >
               <span className={muted ? 'text-[#9ea2b8]' : 'text-[#f7cf4f]'}>
@@ -1147,7 +1147,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onOpenOptions}
-            className="pixel-btn-secondary w-full py-2.5 text-[10px] text-[#f7cf4f]"
+            className="pixel-btn-secondary w-full py-2.5 text-ui-10 text-[#f7cf4f]"
           >
             Options
           </button>
@@ -1155,7 +1155,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             <button
               type="button"
               onClick={onOpenControls}
-              className="pixel-btn-secondary w-full py-2.5 text-[10px]"
+              className="pixel-btn-secondary w-full py-2.5 text-ui-10"
             >
               Controls & Remap
             </button>
@@ -1163,20 +1163,20 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onRestart}
-            className="pixel-btn-secondary w-full py-3 text-[11px]"
+            className="pixel-btn-secondary w-full py-3 text-ui-11"
           >
             Restart Run
           </button>
           <button
             type="button"
             onClick={onTitle}
-            className="pixel-btn-secondary w-full py-3 text-[11px]"
+            className="pixel-btn-secondary w-full py-3 text-ui-11"
           >
             Title Screen
           </button>
         </div>
 
-        <p className="text-[8px] text-[#9ea2b8] text-center">
+        <p className="text-ui-8 text-[#9ea2b8] text-center">
           ESC / P RESUME · R RESTART · M SFX · N MUSIC
         </p>
       </div>
@@ -1265,7 +1265,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           {isVictory ? 'VICTORY!' : 'GAME OVER'}
         </h2>
 
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[8px] sm:text-[10px] text-[#f4eedc] pixel-text-shadow tabular-nums">
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-ui-8 sm:text-ui-10 text-[#f4eedc] pixel-text-shadow tabular-nums">
           <span>
             WAVE <strong className="text-[#f7cf4f] font-normal">{hud.wave}</strong>
           </span>
@@ -1313,7 +1313,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
         {!isVictory && hud.storyText && (
           <p
-            className="max-w-md text-center text-[7px] sm:text-[8.5px] leading-relaxed text-[#f3e6c5] pixel-text-shadow mt-0.5 px-2"
+            className="max-w-md text-center text-ui-7 sm:text-[8.5px] leading-relaxed text-[#f3e6c5] pixel-text-shadow mt-0.5 px-2"
             data-testid="gameover-hero-quote"
           >
             <span style={{ color: CLASS_DEFS[hud.selectedClass].accent }}>
@@ -1333,7 +1333,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           >
             <label
               htmlFor="high-score-initials"
-              className="text-[8px] sm:text-[9px] text-[#f7cf4f] pixel-text-shadow whitespace-nowrap"
+              className="text-ui-8 sm:text-ui-9 text-[#f7cf4f] pixel-text-shadow whitespace-nowrap"
             >
               {isNewBest ? 'NEW BEST!' : 'TOP 10!'} INITIALS
             </label>
@@ -1351,11 +1351,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               }}
               placeholder="HERO"
               aria-label="Arcade initials"
-              className="w-24 sm:w-28 bg-[#0d0814]/85 px-2.5 py-1.5 text-[10px] sm:text-[11px] uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] text-center shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
+              className="w-24 sm:w-28 bg-[#0d0814]/85 px-2.5 py-1.5 text-ui-10 sm:text-ui-11 uppercase tracking-widest text-[#f7cf4f] placeholder-[#6b5d7a] text-center shadow-[inset_0_0_0_2px_#463959] focus:outline-none focus:shadow-[inset_0_0_0_2px_#f7cf4f]"
             />
             <button
               type="submit"
-              className="pixel-btn px-3 py-1.5 text-[8px] sm:text-[9px] whitespace-nowrap shrink-0"
+              className="pixel-btn px-3 py-1.5 text-ui-8 sm:text-ui-9 whitespace-nowrap shrink-0"
             >
               Save Score
             </button>
@@ -1382,27 +1382,27 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             data-start="true"
             onClick={onRestart}
             disabled={isCoop && !isHost}
-            className="pixel-btn flex-1 py-2.5 sm:py-3 text-[10px] sm:text-[11px] disabled:opacity-50"
+            className="pixel-btn flex-1 py-2.5 sm:py-3 text-ui-10 sm:text-ui-11 disabled:opacity-50"
           >
             {isCoop && !isHost ? 'Waiting for Host' : 'Play Again'}
           </button>
           <button
             type="button"
             onClick={onTitle}
-            className="pixel-btn-secondary py-2.5 sm:py-3 px-5 text-[10px] sm:text-[11px]"
+            className="pixel-btn-secondary py-2.5 sm:py-3 px-5 text-ui-10 sm:text-ui-11"
           >
             Title Screen
           </button>
         </div>
 
         {!isCoop || isHost ? (
-          <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow text-center">
+          <p className="text-ui-7 sm:text-ui-8 text-[#d6cfe3] pixel-text-shadow text-center">
             {hud.qualifiesForHighScore
               ? 'TYPE INITIALS + ENTER TO SAVE · M SFX · N MUSIC'
               : 'PRESS ENTER OR SPACE TO RESTART · M SFX · N MUSIC'}
           </p>
         ) : (
-          <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] pixel-text-shadow text-center">
+          <p className="text-ui-7 sm:text-ui-8 text-[#d6cfe3] pixel-text-shadow text-center">
             WAITING FOR HOST TO RESTART
           </p>
         )}

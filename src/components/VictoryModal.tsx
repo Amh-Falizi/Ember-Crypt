@@ -74,7 +74,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
         className={`pixel-panel-gold w-full ${team.length > 2 ? 'max-w-2xl' : 'max-w-md'} max-h-full overflow-y-auto p-5 sm:p-6 [@media(max-height:480px)]:p-3 flex flex-col items-center gap-4 [@media(max-height:480px)]:gap-2 text-center`}
       >
         <div className="flex flex-col items-center gap-2">
-          <span className="text-[7px] sm:text-[8px] text-[#38b6d6] tracking-widest">
+          <span className="text-ui-7 sm:text-ui-8 text-[#38b6d6] tracking-widest">
             {trueEnding
               ? `EMBER TYRANT SLAIN · WAVE ${hud.wave}`
               : `WARDEN SLAIN · WAVE ${hud.wave}`}
@@ -84,32 +84,32 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           </h2>
           {trueEnding ? (
             <div className="flex flex-col gap-2 w-full bg-[#120c1c]/80 p-3 shadow-[inset_0_0_0_1px_#463959]">
-              <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
+              <p className="text-ui-7 sm:text-ui-8 text-[#d6cfe3] leading-relaxed">
                 {TYRANT_VICTORY_LINE}
               </p>
-              <p className="text-[7px] sm:text-[8px] text-[#f4eedc] leading-[1.85] whitespace-pre-line">
+              <p className="text-ui-7 sm:text-ui-8 text-[#f4eedc] leading-[1.85] whitespace-pre-line">
                 {TRUE_ENDING_LINES.join('\n')}
               </p>
-              <p className="text-[6px] sm:text-[7px] text-[#f7cf4f]/90 italic leading-relaxed border-t border-[#2e223d] pt-1.5">
+              <p className="text-ui-6 sm:text-ui-7 text-[#f7cf4f]/90 italic leading-relaxed border-t border-[#2e223d] pt-1.5">
                 &ldquo;{MERCHANT_TRUE_ENDING_NOD}&rdquo;
               </p>
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">
-              <p className="text-[7px] sm:text-[8px] text-[#d6cfe3] leading-relaxed">
+              <p className="text-ui-7 sm:text-ui-8 text-[#d6cfe3] leading-relaxed">
                 {STANDARD_VICTORY_LINE}
               </p>
               {!hud.activeDailyDateKey && (
                 <div className="flex flex-col items-center gap-1.5 py-0.5" data-testid="throne-hint">
                   <StoneRow defeatedBosses={beaten} />
-                  <p className="text-[7px] sm:text-[8px] text-[#ff7b3b] leading-relaxed">
+                  <p className="text-ui-7 sm:text-ui-8 text-[#ff7b3b] leading-relaxed">
                     {isTrueEndingUnlocked(beaten) ? THRONE_OPEN_HINT : THRONE_LOCKED_HINT}
                   </p>
                 </div>
               )}
               {team.length === 0 && (
                 <p
-                  className="text-[6px] sm:text-[7px] italic leading-relaxed"
+                  className="text-ui-6 sm:text-ui-7 italic leading-relaxed"
                   style={{ color: classDef.accent }}
                 >
                   &ldquo;{CLASS_STORY[hud.selectedClass].victory}&rdquo;
@@ -118,7 +118,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             </div>
           )}
           {hud.activeModifier !== 'standard' && (
-            <span className="text-[7px]" style={{ color: modDef.accent }}>
+            <span className="text-ui-7" style={{ color: modDef.accent }}>
               {modDef.name}
             </span>
           )}
@@ -133,13 +133,13 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                 key={p.id}
                 className="flex flex-col items-center gap-1 bg-[#120c1c] p-2 [@media(max-height:480px)]:p-1 shadow-[inset_0_0_0_1px_#463959]"
               >
-                <span className="text-[8px] sm:text-[9px]" style={{ color: p.color }}>
+                <span className="text-ui-8 sm:text-ui-9" style={{ color: p.color }}>
                   {p.name}
                 </span>
-                <span className="text-[6px] sm:text-[7px]" style={{ color: CLASS_DEFS[p.classId].accent }}>
+                <span className="text-ui-6 sm:text-ui-7" style={{ color: CLASS_DEFS[p.classId].accent }}>
                   {CLASS_DEFS[p.classId].name}
                 </span>
-                <span className="text-[6px] text-[#9ea2b8] [@media(max-height:480px)]:hidden">
+                <span className="text-ui-6 text-[#9ea2b8] [@media(max-height:480px)]:hidden">
                   {p.downed ? 'FELL IN THE FINAL FIGHT' : 'STILL STANDING'}
                 </span>
               </div>
@@ -153,27 +153,27 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           } bg-[#120c1c] p-3 shadow-[inset_0_0_0_1px_#463959] tabular-nums`}
         >
           <div className="flex flex-col items-center gap-0.5">
-            <span className="text-[6px] text-[#9ea2b8]">SCORE</span>
-            <span className="text-[10px] sm:text-xs text-[#f7cf4f]">{hud.score}</span>
+            <span className="text-ui-6 text-[#9ea2b8]">SCORE</span>
+            <span className="text-ui-10 sm:text-xs text-[#f7cf4f]">{hud.score}</span>
           </div>
           <div className="flex flex-col items-center gap-0.5">
-            <span className="text-[6px] text-[#9ea2b8]">KILLS</span>
-            <span className="text-[10px] sm:text-xs text-[#f4eedc] inline-flex items-center gap-1">
+            <span className="text-ui-6 text-[#9ea2b8]">KILLS</span>
+            <span className="text-ui-10 sm:text-xs text-[#f4eedc] inline-flex items-center gap-1">
               <PixelSkull className="w-2.5 h-2.5" />
               {hud.kills}
             </span>
           </div>
           <div className="flex flex-col items-center gap-0.5">
-            <span className="text-[6px] text-[#9ea2b8]">GOLD</span>
-            <span className="text-[10px] sm:text-xs text-[#f7cf4f] inline-flex items-center gap-1">
+            <span className="text-ui-6 text-[#9ea2b8]">GOLD</span>
+            <span className="text-ui-10 sm:text-xs text-[#f7cf4f] inline-flex items-center gap-1">
               <PixelCoin className="w-2.5 h-2.5" />
               {hud.coins}
             </span>
           </div>
           {!hud.isCoop && (
             <div className="flex flex-col items-center gap-0.5">
-              <span className="text-[6px] text-[#9ea2b8]">FEATS</span>
-              <span className="text-[10px] sm:text-xs text-[#6de058]">
+              <span className="text-ui-6 text-[#9ea2b8]">FEATS</span>
+              <span className="text-ui-10 sm:text-xs text-[#6de058]">
                 {featCount}/{FEAT_DEFS.length}
               </span>
             </div>
@@ -185,7 +185,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             ref={continueBtnRef}
             type="button"
             onClick={press(onContinueEndless)}
-            className="pixel-btn w-full py-3 [@media(max-height:480px)]:py-2 text-[10px] sm:text-[11px] focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
+            className="pixel-btn w-full py-3 [@media(max-height:480px)]:py-2 text-ui-10 sm:text-ui-11 focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
           >
             Continue Endless
           </button>
@@ -193,13 +193,13 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             ref={finishBtnRef}
             type="button"
             onClick={press(onFinishRun)}
-            className="pixel-btn-secondary w-full py-3 [@media(max-height:480px)]:py-2 text-[10px] sm:text-[11px] focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
+            className="pixel-btn-secondary w-full py-3 [@media(max-height:480px)]:py-2 text-ui-10 sm:text-ui-11 focus:outline-none focus:ring-2 focus:ring-[#f7cf4f]"
           >
             Finish &amp; Save Score
           </button>
         </div>
 
-        <p className="text-[6px] sm:text-[7px] text-[#9ea2b8]">
+        <p className="text-ui-6 sm:text-ui-7 text-[#9ea2b8]">
           ↑/↓ SELECT · ENTER CONFIRM · M SFX · N MUSIC
         </p>
       </div>
