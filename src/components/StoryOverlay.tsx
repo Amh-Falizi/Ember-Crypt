@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import introSealedThrone from '../assets/images/intro_sealed_throne_1798305923428.jpg';
-import introSplitEmber from '../assets/images/intro_split_ember_1798305924841.jpg';
-import introDescent from '../assets/images/intro_descent_1798305924544.jpg';
-import introAwakening from '../assets/images/intro_awakening_1798377054347.jpg';
+import introSealedThrone from '../assets/images/intro_sealed_throne_1798305923428.webp';
+import introSplitEmber from '../assets/images/intro_split_ember_1798305924841.webp';
+import introDescent from '../assets/images/intro_descent_1798305924544.webp';
+import introAwakening from '../assets/images/intro_awakening_1798377054347.webp';
 import { GAME_H, GAME_W } from '../game/rules';
 import {
   BossIntroSnapshot,
