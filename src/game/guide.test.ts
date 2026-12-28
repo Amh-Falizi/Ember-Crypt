@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DEFAULT_SOLO_BINDINGS } from './localInput';
 import { getGuideText, Guide, GUIDE_STEPS, GuideScene, GuideStepId, sanitizeGuideSeen } from './guide';
 
 const FIGHT: GuideScene = {
@@ -63,7 +64,7 @@ test('people who already played do not get the guide', () => {
 
 test('hints name the right control for each kind of input', () => {
   const pad = { attack: 0, dash: 1 };
-  assert.match(getGuideText('attack', 'keys', pad), /^Space/);
-  assert.match(getGuideText('attack', 'touch', pad), /^Tap A/);
-  assert.notEqual(getGuideText('dash', 'pad', pad), getGuideText('dash', 'pad', { attack: 0, dash: 5 }));
+  assert.match(getGuideText('attack', 'keys', pad, DEFAULT_SOLO_BINDINGS), /^SPACE/);
+  assert.match(getGuideText('attack', 'touch', pad, DEFAULT_SOLO_BINDINGS), /^Tap A/);
+  assert.notEqual(getGuideText('dash', 'pad', pad, DEFAULT_SOLO_BINDINGS), getGuideText('dash', 'pad', { attack: 0, dash: 5 }, DEFAULT_SOLO_BINDINGS));
 });

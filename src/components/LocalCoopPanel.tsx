@@ -2,6 +2,8 @@ import React from 'react';
 import type { SavedCoopRun } from '../game/coopSave';
 import { HudSnapshot } from '../game/engine';
 import {
+  bindSoloKey,
+  canBindSoloKey,
   ConnectedPadInfo,
   findKeyboardConflicts,
   formatKeyCode,
@@ -396,10 +398,11 @@ interface ControlsRemapModalProps {
   onReset: () => void;
   onCaptureChange: (capturing: boolean) => void;
   onClose: () => void;
+  initialTab: 'solo' | 'kb';
 }
 
 type CaptureTarget =
-  | { kind: 'kb'; deviceId: 'kb1' | 'kb2'; action: LocalAction }
+  | { kind: 'kb'; deviceId: 'solo' | 'kb1' | 'kb2'; action: LocalAction }
   | { kind: 'pad'; deviceId: 'pad0' | 'pad1' | 'pad2' | 'pad3'; action: 'attack' | 'dash' | 'aim' | 'pause' };
 
 export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
@@ -409,8 +412,9 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
   onReset,
   onCaptureChange,
   onClose,
+  initialTab,
 }) => {
-  const [tab, setTab] = React.useState<'kb' | 'pad'>('kb');
+  const [tab, setTab] = React.useState<'solo' | 'kb' | 'pad'>(initialTab);
   const [capture, setCapture] = React.useState<CaptureTarget | null>(null);
   const [selectedPad, setSelectedPad] = React.useState<'pad0' | 'pad1' | 'pad2' | 'pad3'>('pad0');
 
@@ -441,12 +445,13 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
         setCapture(null);
         return;
       }
+      if (capture.deviceId === 'solo' && !canBindSoloKey(e.code)) return;
       const next: LocalControlSettings = {
         ...settings,
-        [capture.deviceId]: {
-          ...settings[capture.deviceId],
-          [capture.action]: e.code,
-        },
+        [capture.deviceId]:
+          capture.deviceId === 'solo'
+            ? bindSoloKey(settings.solo, capture.action, e.code)
+            : { ...settings[capture.deviceId], [capture.action]: e.code },
       };
       onSave(next);
       setCapture(null);
@@ -509,7 +514,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
   }, [capture, settings, onSave]);
 
   const conflicts = findKeyboardConflicts(settings);
-  const isConflicting = (dev: 'kb1' | 'kb2', action: LocalAction) =>
+  const isConflicting = (dev: 'solo' | 'kb1' | 'kb2', action: LocalAction) =>
     conflicts.some(
       (c) =>
         (c.deviceId === dev && c.action === action) ||
@@ -540,44 +545,41 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setCapture(null);
-              setTab('kb');
-            }}
-            className={`px-4 py-2 text-ui-9 sm:text-ui-10 cursor-pointer whitespace-nowrap ${
-              tab === 'kb'
-                ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#f7cf4f]'
-                : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
-            }`}
-          >
-            Keyboards
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCapture(null);
-              setTab('pad');
-            }}
-            className={`px-4 py-2 text-ui-9 sm:text-ui-10 cursor-pointer whitespace-nowrap ${
-              tab === 'pad'
-                ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#f7cf4f]'
-                : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
-            }`}
-          >
-            Gamepads ({connectedPads.length})
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              ['solo', 'Solo Keys'],
+              ['kb', 'Co-op Keys'],
+              ['pad', `Gamepads (${connectedPads.length})`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={tab === id}
+              data-controls-tab={id}
+              onClick={() => {
+                setCapture(null);
+                setTab(id);
+              }}
+              className={`px-4 py-2 text-ui-9 sm:text-ui-10 cursor-pointer whitespace-nowrap ${
+                tab === id
+                  ? 'bg-[#36254b] text-[#f7cf4f] shadow-[0_0_0_2px_#f7cf4f]'
+                  : 'bg-[#1a1226] text-[#9ea2b8] hover:text-[#f4eedc]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
-        {tab === 'kb' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {(['kb1', 'kb2'] as const).map((dev) => (
+        {tab !== 'pad' ? (
+          <div className={tab === 'solo' ? 'w-full max-w-md mx-auto' : 'grid grid-cols-1 sm:grid-cols-2 gap-4'}>
+            {(tab === 'solo' ? (['solo'] as const) : (['kb1', 'kb2'] as const)).map((dev) => (
               <div key={dev} className="bg-[#140e1f] p-4 flex flex-col gap-2.5 shadow-[inset_0_0_0_2px_#36254b]">
                 <div className="text-ui-10 sm:text-xs mb-1">
-                  <span style={{ color: dev === 'kb1' ? PLAYER_SLOT_COLORS[0] : PLAYER_SLOT_COLORS[1] }}>
-                    {dev === 'kb1' ? 'KEYBOARD 1 (P1)' : 'KEYBOARD 2 (P2)'}
+                  <span style={{ color: dev === 'solo' ? '#f7cf4f' : PLAYER_SLOT_COLORS[dev === 'kb1' ? 0 : 1] }}>
+                    {dev === 'solo' ? 'PLAYING ALONE' : dev === 'kb1' ? 'KEYBOARD 1 (P1)' : 'KEYBOARD 2 (P2)'}
                   </span>
                 </div>
                 {LOCAL_ACTIONS.map((action) => {
@@ -589,6 +591,7 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
                       <span className="text-[#d6cfe3]">{ACTION_LABELS[action]}</span>
                       <button
                         type="button"
+                        data-bind={`${dev}-${action}`}
                         onClick={() => setCapture({ kind: 'kb', deviceId: dev, action })}
                         className={`px-3.5 py-2 min-w-[116px] text-center cursor-pointer tabular-nums ${
                           listening
@@ -664,8 +667,14 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-ui-8 sm:text-ui-9">
-          <span className={conflicts.length > 0 ? 'text-[#ff6b81]' : 'text-[#9ea2b8]'}>
-            {conflicts.length > 0
+          <span
+            className={`leading-relaxed ${
+              tab !== 'solo' && conflicts.length > 0 ? 'text-[#ff6b81]' : 'text-[#9ea2b8]'
+            }`}
+          >
+            {tab === 'solo'
+              ? 'Arrow keys also move you. Picking a key you already use swaps the two.'
+              : conflicts.length > 0
               ? `Conflict: ${formatKeyCode(conflicts[0].code)} bound to ${conflicts[0].deviceId.toUpperCase()} ${conflicts[0].action.toUpperCase()} & ${conflicts[0].otherDeviceId.toUpperCase()} ${conflicts[0].otherAction.toUpperCase()}`
               : 'No numpad? Remap Keyboard 2 to I/J/K/L or connect a gamepad.'}
           </span>

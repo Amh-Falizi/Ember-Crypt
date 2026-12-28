@@ -1046,7 +1046,7 @@ test('Shieldbearer blocks frontal hits while flanking passes through, and Volati
 });
 
 test('Run modifiers adjust wave plans, combat math, doors, and separate high-score tabs', () => {
-  assert.equal(RUN_MODIFIER_ORDER.length, 6);
+  assert.equal(RUN_MODIFIER_ORDER.length, 7);
   assert.equal(sanitizeRunModifier('boss_rush'), 'boss_rush');
   assert.equal(sanitizeRunModifier('invalid_mod'), 'standard');
 

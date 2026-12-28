@@ -35,6 +35,8 @@ export interface PadBindings {
 }
 
 export interface LocalControlSettings {
+  /** Playing alone. The spare keys below keep working next to these. */
+  solo: KeyBindings;
   kb1: KeyBindings;
   kb2: KeyBindings;
   pad: Record<'pad0' | 'pad1' | 'pad2' | 'pad3', PadBindings>;
@@ -80,6 +82,75 @@ export interface BindingConflict {
   otherAction: LocalAction;
 }
 
+export const DEFAULT_SOLO_BINDINGS: KeyBindings = {
+  up: 'KeyW',
+  down: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  attack: 'Space',
+  dash: 'ShiftLeft',
+  aim: 'KeyC',
+};
+
+const SOLO_SPARE_KEYS: Record<LocalAction, readonly string[]> = {
+  up: ['ArrowUp'],
+  down: ['ArrowDown'],
+  left: ['ArrowLeft'],
+  right: ['ArrowRight'],
+  attack: ['KeyZ', 'KeyJ'],
+  dash: ['ShiftRight', 'KeyX', 'KeyK'],
+  aim: ['KeyL'],
+};
+
+/** Keys a solo action cannot use: Escape pauses, the others belong to the browser. */
+export function canBindSoloKey(code: string): boolean {
+  return code !== '' && !/^(Escape|Control|Alt|Meta|F\d+$)/.test(code);
+}
+
+/** The action a player chose this key for. */
+export function getChosenSoloAction(code: string, keys: KeyBindings): LocalAction | null {
+  return LOCAL_ACTIONS.find((action) => keys[action] === code) ?? null;
+}
+
+export function getSoloAction(code: string, keys: KeyBindings): LocalAction | null {
+  return (
+    getChosenSoloAction(code, keys) ??
+    LOCAL_ACTIONS.find((action) => SOLO_SPARE_KEYS[action].includes(code)) ??
+    null
+  );
+}
+
+/** Sets one key. If another action had it, the two swap, so no action is left without one. */
+export function bindSoloKey(keys: KeyBindings, action: LocalAction, code: string): KeyBindings {
+  const taken = getChosenSoloAction(code, keys);
+  return { ...keys, ...(taken ? { [taken]: keys[action] } : {}), [action]: code };
+}
+
+export function formatSoloMoveKeys(keys: KeyBindings): string {
+  const names = [keys.up, keys.left, keys.down, keys.right].map(formatKeyCode);
+  if (names.join() === 'UP,LEFT,DOWN,RIGHT') return 'ARROWS';
+  return names.join(names.every((n) => n.length === 1) ? '' : '/');
+}
+
+/** Every key that works for each action, for the help texts. */
+export function getSoloKeyHelp(keys: KeyBindings): Record<'move' | 'attack' | 'dash' | 'aim', string> {
+  const list = (action: LocalAction) => {
+    const codes = [keys[action], ...SOLO_SPARE_KEYS[action]].filter(
+      (code, i, all) => all.indexOf(code) === i && getSoloAction(code, keys) === action
+    );
+    const names = codes.map(formatKeyCode);
+    if (!names.includes('L-SHIFT') || !names.includes('R-SHIFT')) return names.join('/');
+    return ['SHIFT', ...names.filter((n) => !n.endsWith('-SHIFT'))].join('/');
+  };
+  const move = formatSoloMoveKeys(keys);
+  return {
+    move: move === 'ARROWS' ? move : `${move}/ARROWS`,
+    attack: list('attack'),
+    dash: list('dash'),
+    aim: list('aim'),
+  };
+}
+
 export const DEFAULT_KB1_BINDINGS: KeyBindings = {
   up: 'ArrowUp',
   down: 'ArrowDown',
@@ -113,6 +184,7 @@ export const DEFAULT_PAD_BINDINGS: PadBindings = {
 
 export function createDefaultLocalControlSettings(): LocalControlSettings {
   return {
+    solo: { ...DEFAULT_SOLO_BINDINGS },
     kb1: { ...DEFAULT_KB1_BINDINGS },
     kb2: { ...DEFAULT_KB2_BINDINGS },
     pad: {
@@ -165,6 +237,13 @@ function sanitizeKeyBindings(raw: unknown, fallback: KeyBindings): KeyBindings {
   };
 }
 
+function sanitizeSoloBindings(raw: unknown): KeyBindings {
+  const keys = sanitizeKeyBindings(raw, DEFAULT_SOLO_BINDINGS);
+  const codes = Object.values(keys);
+  const usable = codes.every(canBindSoloKey) && new Set(codes).size === codes.length;
+  return usable ? keys : { ...DEFAULT_SOLO_BINDINGS };
+}
+
 function sanitizePadBindings(raw: unknown): PadBindings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
@@ -188,6 +267,7 @@ export function loadLocalControlSettings(): LocalControlSettings {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const padObj = parsed.pad && typeof parsed.pad === 'object' ? (parsed.pad as Record<string, unknown>) : {};
     return {
+      solo: sanitizeSoloBindings(parsed.solo),
       kb1: sanitizeKeyBindings(parsed.kb1, DEFAULT_KB1_BINDINGS),
       kb2: sanitizeKeyBindings(parsed.kb2, DEFAULT_KB2_BINDINGS),
       pad: {
@@ -267,9 +347,26 @@ export function saveLocalRoster(roster: LocalRosterSlot[]): void {
   }
 }
 
+/** What is printed on the keys, where the browser can tell: W is Z on a French keyboard. */
+let keyLabels: ReadonlyMap<string, string> | null = null;
+
+export async function loadKeyLabels(): Promise<void> {
+  const { keyboard } = navigator as Navigator & {
+    keyboard?: { getLayoutMap?: () => Promise<ReadonlyMap<string, string>> };
+  };
+  try {
+    keyLabels = (await keyboard?.getLayoutMap?.()) ?? null;
+  } catch {
+    // Not allowed here: keep the US names
+  }
+}
+
 export function formatKeyCode(code: string): string {
   if (!code) return '—';
-  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Key')) {
+    const label = keyLabels?.get(code) ?? '';
+    return /^[a-z]$/i.test(label) ? label.toUpperCase() : code.slice(3);
+  }
   if (code.startsWith('Digit')) return code.slice(5);
   if (code.startsWith('Numpad')) {
     const rest = code.slice(6);

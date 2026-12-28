@@ -27,6 +27,7 @@ run is available every day.
   Win all five and the Ember Tyrant wakes from wave 20 on.
 - **Daily runs and leaderboards** — seeded daily runs with daily and
   modifier-based high-score boards, plus saved solo-run progress.
+- **Easy mode** — more hearts and softer hits, with its own high-score board.
 - **Local couch co-op** — play with multiple local players on remappable
   keyboards and gamepads;
   unfinished runs are saved and can be resumed.
@@ -53,8 +54,8 @@ run is available every day.
 In menus, a gamepad moves with the stick or D-pad, confirms with A and goes back
 with B. The game pauses by itself when its window loses focus.
 
-Controls can be remapped for couch co-op keyboards and gamepads from the
-in-game options.
+Keys and gamepad buttons can be changed from the in-game options, both for
+playing alone and for couch co-op.
 
 ## Tech Stack
 
