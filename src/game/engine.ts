@@ -654,8 +654,6 @@ export class EmberCryptEngine {
   private savedSoloRun: SavedSoloRun | null = null;
   private savedCoopRun: SavedCoopRun | null = null;
   private guide = new Guide([]);
-  private guideX = 0;
-  private guideY = 0;
   private lastInput: GuideInput = 'keys';
   private lastPad: ConnectedPadInfo['deviceId'] = 'pad0';
   /** The co-op run as it was when the current wave began. */
@@ -3012,22 +3010,20 @@ export class EmberCryptEngine {
   }
 
   private updateGuide(dt: number): void {
-    const walked = Math.hypot(this.px - this.guideX, this.py - this.guideY);
-    this.guideX = this.px;
-    this.guideY = this.py;
     // A pedestal's card takes the hint's place on screen, so the hint waits
     if (this.getNearbyPedestalInfo()) return;
     const doorsOpen = this.isCoop ? Boolean(this.netSnapshot?.doorsOpen) : this.doorsOpen;
     const pedestals = (this.isCoop ? this.netSnapshot?.pedestals : this.pedestals) ?? [];
     const unsold = pedestals.filter((pk) => !pk.purchased);
     const step = this.guide.step;
+    // Not the hero's position: a hit or a new room moves that too
+    const steer = this.getInputVector();
     const saw = this.guide.tick(dt, {
       teachControls: !this.isCoop && !this.wipeActive,
       doorsOpen,
       hasPedestal: unsold.some((pk) => pk.kind !== 'shrine'),
       hasCurse: unsold.some((pk) => pk.kind === 'shrine'),
-      // A big jump is the hero being placed in a room, not a step
-      moved: walked > 0.2 && walked < 8,
+      moved: steer.x !== 0 || steer.y !== 0,
       attacked: this.slashCooldown > 0,
       dashed: this.dashTimer > 0,
       bought: doorsOpen && unsold.length < pedestals.length,
