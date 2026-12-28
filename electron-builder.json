@@ -5,6 +5,7 @@
     "output": "dist-electron"
   },
   "files": [
+    "!node_modules/**",
     "electron/**/*",
     "release/ember-crypt-offline.html",
     "package.json",
