@@ -5,7 +5,7 @@ A retro 16-bit pixel-art, top-down action roguelike set in a torch-lit dungeon.
 **[Play it in your browser](https://amh-falizi.github.io/Ember-Crypt/)**
 or [download the offline version](https://github.com/Amh-Falizi/Ember-Crypt/releases/latest)
 
-![A knight fights slimes, bats and skeletons in a magma room, a rogue fights in a mossy one, then a mage defeats the Frost Warden boss](docs/gameplay.gif)
+![A knight fights a charging ram, slimes and bats in a frozen room, a rogue fights in a mossy one, then a mage defeats the Frost Warden boss](docs/gameplay.gif)
 
 ## About
 
