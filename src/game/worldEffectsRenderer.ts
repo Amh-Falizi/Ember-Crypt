@@ -601,23 +601,23 @@ export function drawShieldPlate(
   y: number,
   shieldAngle: number
 ): void {
-  const startA = shieldAngle - 0.85;
-  const endA = shieldAngle + 0.85;
+  const startA = shieldAngle - 0.75;
+  const endA = shieldAngle + 0.75;
   ctx.save();
   ctx.strokeStyle = PALETTE_HEX.ink;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 5;
   ctx.beginPath();
-  ctx.arc(Math.round(x), Math.round(y - 2), 8, startA, endA);
+  ctx.arc(Math.round(x), Math.round(y - 6), 13, startA, endA);
   ctx.stroke();
   ctx.strokeStyle = PALETTE_HEX.steel;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.arc(Math.round(x), Math.round(y - 2), 8, startA, endA);
+  ctx.arc(Math.round(x), Math.round(y - 6), 13, startA, endA);
   ctx.stroke();
   ctx.fillStyle = PALETTE_HEX.gold;
   ctx.fillRect(
-    Math.round(x + Math.cos(shieldAngle) * 8 - 1),
-    Math.round(y - 2 + Math.sin(shieldAngle) * 8 - 1),
+    Math.round(x + Math.cos(shieldAngle) * 13 - 1),
+    Math.round(y - 6 + Math.sin(shieldAngle) * 13 - 1),
     2,
     2
   );
