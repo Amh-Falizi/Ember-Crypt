@@ -29,7 +29,7 @@ run is available every day.
   modifier-based high-score boards, plus saved solo-run progress.
 - **Local couch co-op** — play with multiple local players on remappable
   keyboards and gamepads;
-  unfinished runs are saved and can be resumed
+  unfinished runs are saved and can be resumed.
 - **Play anywhere** — keyboard, gamepad, and on-screen touch controls;
   installable as a PWA; retro chiptune-style sound effects and music.
 - **Offline and desktop builds** — play from a single standalone HTML file or
