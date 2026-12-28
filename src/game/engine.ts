@@ -303,6 +303,7 @@ import {
   storeCoopRun,
 } from './coopSave';
 import { CoopRoom } from './coopServer';
+import { getHeroSpritesForClassAndSlot } from './heroSprites';
 import { handlePadMenuInput } from './padMenu';
 import {
   ConnectedPadInfo,
@@ -321,7 +322,6 @@ import {
   saveLocalRoster,
 } from './localInput';
 import {
-  getHeroSpritesForClassAndSlot,
   getSpriteBank,
   SpriteBank,
   SpriteVariant,
@@ -2021,7 +2021,6 @@ export class EmberCryptEngine {
         playerId: !isSolo ? this.coopPlayerId : undefined,
         fallbackX: heroPos.x,
         fallbackY: heroPos.y,
-        headOffsetY: 13,
       }
     );
     if (!this.defeatSfxPlayed) {
@@ -2127,9 +2126,10 @@ export class EmberCryptEngine {
           preferred ??
           this.netSnapshot.players.find((p) => p.id === this.coopPlayerId) ??
           this.netSnapshot.players[0];
-        if (me) return { x: me.x, y: me.y - headOffset };
+        // Above the name tag
+        if (me) return { x: me.x, y: me.y - 27 };
       }
-      return { x: this.px, y: this.py - headOffset };
+      return { x: this.px, y: this.py - 19 };
     }
     if (target.kind === 'boss') {
       if (this.isCoop && this.netSnapshot) {
@@ -8353,9 +8353,9 @@ export class EmberCryptEngine {
     // Contact shadow
     ctx.fillStyle = 'rgba(13, 8, 20, 0.55)';
     ctx.fillRect(
-      Math.round(this.px - (this.heroDeathTimer > 0 ? 7 : 5)),
+      Math.round(this.px - (this.heroDeathTimer > 0 ? 10 : 7)),
       Math.round(this.py + 3),
-      this.heroDeathTimer > 0 ? 14 : 10,
+      this.heroDeathTimer > 0 ? 20 : 14,
       3
     );
 
@@ -9467,9 +9467,9 @@ export class EmberCryptEngine {
           }
           ctx.fillStyle = 'rgba(13, 8, 20, 0.52)';
           ctx.fillRect(
-            Math.round(interp.x - (p.downed ? 7 : 5)),
+            Math.round(interp.x - (p.downed ? 10 : 7)),
             Math.round(interp.y + 3),
-            p.downed ? 14 : 10,
+            p.downed ? 20 : 14,
             3
           );
           if (!p.downed && p.aimLock) {
@@ -9498,7 +9498,7 @@ export class EmberCryptEngine {
           // Distinct colored player tag above each hero
           const tagColor = PLAYER_SLOT_COLORS[p.slot % PLAYER_SLOT_COLORS.length];
           const label = p.downed ? 'HELP' : p.name.slice(0, 6);
-          this.drawMiniText(ctx, label, Math.round(interp.x), Math.round(interp.y - 18), p.downed ? PALETTE_HEX.gold : tagColor, true);
+          this.drawMiniText(ctx, label, Math.round(interp.x), Math.round(interp.y - (p.downed ? 18 : 26)), p.downed ? PALETTE_HEX.gold : tagColor, true);
 
           if (p.downed && p.reviveProgress > 0) {
             ctx.fillStyle = PALETTE_HEX.ink;

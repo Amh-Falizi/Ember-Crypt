@@ -263,7 +263,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     dualArc: true,
     slashColor: '#38b6d6',
     knockback: 72,
-    accent: '#6de058',
+    accent: '#d6799c',
   },
   mage: {
     id: 'mage',
