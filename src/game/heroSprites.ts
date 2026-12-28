@@ -36,9 +36,10 @@ export interface HeroSpriteSet {
 type View = 'down' | 'up' | 'side';
 type Colors = Record<string, string>;
 
-/** Every hero frame is SIZE x SIZE. The feet stand on row FEET. */
+/** Hero frames are SIZE x SIZE; attacks get ATTACK_MARGIN more on every side for the weapon. */
 export const HERO_FRAME_SIZE = 32;
 const SIZE = HERO_FRAME_SIZE;
+const ATTACK_MARGIN = 8;
 const BODY_X = 7;
 const BODY_Y = 1;
 const LEGS_Y = 20;
@@ -388,18 +389,22 @@ const SHADED: Record<string, string> = { '4': '3', '3': '2', q: 'r', '6': 'n', w
 type Grid = string[][];
 type Point = [number, number];
 
-const newGrid = (): Grid => Array.from({ length: SIZE }, () => Array<string>(SIZE).fill('.'));
+const newGrid = (margin = 0): Grid => {
+  const size = SIZE + margin * 2;
+  return Array.from({ length: size }, () => Array<string>(size).fill('.'));
+};
 
 function plot(g: Grid, x: number, y: number, ch: string): void {
-  const px = Math.round(x);
-  const py = Math.round(y);
-  if (px >= 0 && py >= 0 && px < SIZE && py < SIZE) g[py][px] = ch;
+  const margin = (g.length - SIZE) / 2;
+  const px = Math.round(x) + margin;
+  const py = Math.round(y) + margin;
+  if (px >= 0 && py >= 0 && px < g.length && py < g.length) g[py][px] = ch;
 }
 
 /** Puts a layer on top of the frame with a dark outline around it. */
 function stamp(target: Grid, layer: Grid): void {
-  for (let y = 0; y < SIZE; y++) {
-    for (let x = 0; x < SIZE; x++) {
+  for (let y = 0; y < target.length; y++) {
+    for (let x = 0; x < target.length; x++) {
       if (layer[y][x] !== '.') {
         target[y][x] = layer[y][x];
       } else if (
@@ -414,12 +419,20 @@ function stamp(target: Grid, layer: Grid): void {
   }
 }
 
-function drawBody(g: Grid, classId: ClassId, view: View, dx: number, dy: number): void {
+function drawBody(
+  g: Grid,
+  classId: ClassId,
+  view: View,
+  dx: number,
+  dy: number,
+  lean = 0
+): void {
   const rows = BODIES[classId][view];
   rows.forEach((row, y) => {
+    const tilt = Math.round(lean * (1 - y / (rows.length - 1)));
     const right = view === 'side' ? '' : [...row].reverse().map((ch) => SHADED[ch] ?? ch).join('');
     [...row, ...right].forEach((ch, x) => {
-      if (ch !== '.') plot(g, BODY_X + x + dx, BODY_Y + y + dy, ch);
+      if (ch !== '.') plot(g, BODY_X + x + dx + tilt, BODY_Y + y + dy, ch);
     });
   });
 }
@@ -492,7 +505,14 @@ function drawAlong(
   }
 }
 
-function drawWeapon(g: Grid, classId: ClassId, hand: Point, degrees: number, drawn = false): void {
+function drawWeapon(
+  g: Grid,
+  classId: ClassId,
+  hand: Point,
+  degrees: number,
+  drawn = false,
+  glow = false
+): void {
   const a = (degrees * Math.PI) / 180;
   const at = (t: number, off = 0): Point => [
     hand[0] + Math.cos(a) * t - Math.sin(a) * off,
@@ -510,10 +530,12 @@ function drawWeapon(g: Grid, classId: ClassId, hand: Point, degrees: number, dra
   } else if (classId === 'mage') {
     drawAlong(g, at(-7), degrees, 17, (t) => (t < 1 ? 'Y' : t > 15 ? 'yy' : (t * 2) % 5 < 2 ? 'n' : 'b'));
     const [ox, oy] = at(12.5);
-    for (let y = -2; y <= 2; y++) {
-      for (let x = -2; x <= 2; x++) {
-        if (Math.abs(x) + Math.abs(y) > 3) continue;
-        plot(g, ox + x, oy + y, x + y < -1 ? 'w' : x + y > 1 ? 'O' : 'o');
+    const r = glow ? 3 : 2;
+    for (let y = -r; y <= r; y++) {
+      for (let x = -r; x <= r; x++) {
+        const edge = Math.abs(x) + Math.abs(y);
+        if (edge > r + 1) continue;
+        plot(g, ox + x, oy + y, glow ? (edge < 3 ? 'w' : 'o') : x + y < -1 ? 'w' : x + y > 1 ? 'O' : 'o');
       }
     }
   } else {
@@ -554,10 +576,13 @@ function drawArm(g: Grid, classId: ClassId, from: Point, to: Point): void {
 
 interface Held {
   hand: Point;
-  angle: number;
+  /** Left out for an empty hand. */
+  angle?: number;
   /** The arm is drawn from here when it leaves its resting place. */
   shoulder?: Point;
   drawn?: boolean;
+  /** The mage's orb flares while casting. */
+  glow?: boolean;
   behind?: boolean;
 }
 
@@ -565,6 +590,8 @@ interface Pose {
   step?: number;
   bodyX?: number;
   bodyY?: number;
+  /** How far the head tips sideways while the feet stay put. */
+  lean?: number;
   held: Held[];
 }
 
@@ -597,81 +624,113 @@ const REST: Record<ClassId, Record<View, Held[]>> = {
   },
 };
 
-const ATTACKS: Record<ClassId, Record<View, [Pose, Pose]>> = {
+/** Four pictures (wind-up, swing, hit, return; shots leave on the first one, so no wind-up there); the rogue has three for each hand. */
+const ATTACKS: Record<ClassId, Record<View, Pose[]>> = {
   knight: {
     down: [
-      { bodyX: -1, bodyY: 1, held: [{ hand: [9, 21], angle: 140, shoulder: [10, 16] }] },
-      { bodyX: 1, bodyY: 1, held: [{ hand: [21, 21], angle: 40, shoulder: [12, 17] }] },
+      { bodyX: -1, bodyY: 0, lean: -1, held: [{ hand: [5, 12], angle: -112, shoulder: [8, 16] }] },
+      { bodyY: 1, step: 1, held: [{ hand: [8, 21], angle: 150, shoulder: [9, 17] }] },
+      { bodyX: 1, bodyY: 2, lean: 1, step: 1, held: [{ hand: [19, 22], angle: 58, shoulder: [11, 19] }] },
+      { bodyY: 1, held: [{ hand: [21, 20], angle: 20, shoulder: [11, 18] }] },
     ],
     up: [
-      { bodyX: 1, bodyY: 0, held: [{ hand: [25, 11], angle: -52, shoulder: [23, 15], behind: true }] },
-      { bodyX: -1, bodyY: 0, held: [{ hand: [6, 11], angle: -128, shoulder: [9, 15], behind: true }] },
+      { bodyX: 1, bodyY: 1, lean: 1, held: [{ hand: [26, 17], angle: 25, shoulder: [23, 17] }] },
+      { bodyY: 0, step: 1, held: [{ hand: [26, 12], angle: -28, shoulder: [23, 16] }] },
+      { bodyX: -1, bodyY: -1, lean: -1, step: 1, held: [{ hand: [13, 5], angle: -106, shoulder: [21, 14], behind: true }] },
+      { bodyX: -1, held: [{ hand: [6, 9], angle: -135, shoulder: [9, 16], behind: true }] },
     ],
     side: [
-      { bodyX: 1, held: [{ hand: [20, 13], angle: -35, shoulder: [15, 15] }] },
-      { bodyX: 1, bodyY: 1, held: [{ hand: [20, 18], angle: 22, shoulder: [15, 15] }] },
+      { bodyX: -1, lean: -2, held: [{ hand: [8, 10], angle: -125, shoulder: [13, 15], behind: true }] },
+      { bodyX: 1, lean: 1, step: 1, held: [{ hand: [24, 10], angle: -48, shoulder: [18, 16] }] },
+      { bodyX: 2, bodyY: 1, lean: 2, step: 1.6, held: [{ hand: [23, 18], angle: 24, shoulder: [17, 16] }] },
+      { bodyX: 1, bodyY: 1, lean: 1, step: 1, held: [{ hand: [20, 20], angle: 52, shoulder: [16, 16] }] },
     ],
   },
   rogue: {
     down: [
-      { bodyX: -1, bodyY: 1, held: [{ hand: [24, 18], angle: -40 }, { hand: [11, 22], angle: 105, shoulder: [9, 17] }] },
-      { bodyX: 1, bodyY: 1, held: [{ hand: [7, 18], angle: -140 }, { hand: [20, 22], angle: 75, shoulder: [22, 17] }] },
+      { bodyX: -1, lean: -1, held: [{ hand: [24, 19], angle: 68 }, { hand: [3, 14], angle: 170, shoulder: [8, 16] }] },
+      { bodyY: 1, step: 1, held: [{ hand: [25, 19], angle: 50 }, { hand: [9, 22], angle: 115, shoulder: [9, 17] }] },
+      { bodyX: 1, bodyY: 1, lean: 1, held: [{ hand: [26, 18], angle: 20 }, { hand: [17, 22], angle: 62, shoulder: [10, 18] }] },
+      { bodyX: 1, lean: 1, held: [{ hand: [8, 19], angle: 112 }, { hand: [28, 14], angle: 10, shoulder: [24, 16] }] },
+      { bodyY: 1, step: -1, held: [{ hand: [6, 19], angle: 130 }, { hand: [22, 22], angle: 65, shoulder: [22, 17] }] },
+      { bodyX: -1, bodyY: 1, lean: -1, held: [{ hand: [5, 18], angle: 160 }, { hand: [14, 22], angle: 118, shoulder: [21, 18] }] },
     ],
     up: [
-      { bodyX: 1, held: [{ hand: [7, 19], angle: 140 }, { hand: [25, 11], angle: -70, shoulder: [23, 16], behind: true }] },
-      { bodyX: -1, held: [{ hand: [24, 19], angle: 40 }, { hand: [6, 11], angle: -110, shoulder: [8, 16], behind: true }] },
+      { bodyX: 1, bodyY: 1, lean: 1, held: [{ hand: [7, 19], angle: 112 }, { hand: [28, 16], angle: 10, shoulder: [24, 17] }] },
+      { step: 1, held: [{ hand: [7, 19], angle: 125 }, { hand: [26, 9], angle: -55, shoulder: [23, 15] }] },
+      { bodyX: -1, bodyY: -1, lean: -1, held: [{ hand: [6, 19], angle: 140 }, { hand: [19, 0], angle: -115, shoulder: [23, 13], behind: true }] },
+      { bodyX: -1, bodyY: 1, lean: -1, held: [{ hand: [24, 19], angle: 68 }, { hand: [3, 16], angle: 170, shoulder: [7, 17] }] },
+      { step: -1, held: [{ hand: [24, 19], angle: 55 }, { hand: [5, 9], angle: -125, shoulder: [8, 15] }] },
+      { bodyX: 1, bodyY: -1, lean: 1, held: [{ hand: [25, 19], angle: 40 }, { hand: [12, 0], angle: -65, shoulder: [8, 13], behind: true }] },
     ],
     side: [
-      { bodyX: 1, held: [{ hand: [10, 19], angle: 160, behind: true }, { hand: [21, 16], angle: -8, shoulder: [15, 16] }] },
-      { bodyX: 1, bodyY: 1, held: [{ hand: [19, 13], angle: -50, shoulder: [15, 16], behind: true }, { hand: [21, 19], angle: 15, shoulder: [15, 17] }] },
+      { bodyX: -1, lean: -1, held: [{ hand: [9, 18], angle: 160, behind: true }, { hand: [14, 21], angle: 80, shoulder: [13, 17] }] },
+      { bodyX: 1, lean: 1, step: 1, held: [{ hand: [9, 18], angle: 160, behind: true }, { hand: [22, 19], angle: 18, shoulder: [16, 17] }] },
+      { bodyX: 1, lean: 1, step: 1, held: [{ hand: [9, 18], angle: 150, behind: true }, { hand: [22, 13], angle: -32, shoulder: [16, 16] }] },
+      { bodyX: 1, step: 1, held: [{ hand: [23, 8], angle: -80, shoulder: [18, 15], behind: true }, { hand: [16, 19], angle: 60, shoulder: [15, 17] }] },
+      { bodyX: 2, lean: 1, step: 1.6, held: [{ hand: [25, 13], angle: -15, shoulder: [18, 16], behind: true }, { hand: [12, 19], angle: 140, shoulder: [15, 17] }] },
+      { bodyX: 2, bodyY: 1, lean: 2, step: 1.6, held: [{ hand: [24, 19], angle: 32, shoulder: [18, 17], behind: true }, { hand: [10, 18], angle: 165, shoulder: [15, 17] }] },
     ],
   },
   mage: {
     down: [
-      { bodyY: 0, held: [{ hand: [24, 14], angle: -70, shoulder: [22, 17] }] },
-      { bodyY: 1, held: [{ hand: [21, 17], angle: 100, shoulder: [22, 17] }] },
+      { held: [{ hand: [25, 17], angle: 62, shoulder: [23, 16], glow: true }] },
+      { bodyY: 1, lean: -1, held: [{ hand: [24, 19], angle: 104, shoulder: [23, 17], glow: true }] },
+      { bodyY: 1, held: [{ hand: [25, 19], angle: 92, shoulder: [23, 17] }] },
+      { bodyY: 0, held: [{ hand: [25, 17], angle: -30, shoulder: [22, 17] }] },
     ],
     up: [
-      { bodyY: 0, held: [{ hand: [7, 14], angle: -110, shoulder: [9, 17] }] },
-      { bodyY: -1, held: [{ hand: [6, 15], angle: -95, shoulder: [9, 16] }] },
+      { held: [{ hand: [7, 11], angle: -92, shoulder: [9, 16], glow: true }] },
+      { bodyY: -1, lean: 1, held: [{ hand: [10, 7], angle: -72, shoulder: [9, 15], glow: true }] },
+      { bodyY: 0, held: [{ hand: [9, 9], angle: -80, shoulder: [9, 16] }] },
+      { bodyY: 0, held: [{ hand: [6, 15], angle: -96, shoulder: [9, 17] }] },
     ],
     side: [
-      { held: [{ hand: [20, 14], angle: -70, shoulder: [15, 17] }] },
-      { bodyX: 1, held: [{ hand: [19, 16], angle: -10, shoulder: [15, 17] }] },
+      { lean: 1, held: [{ hand: [21, 14], angle: -34, shoulder: [15, 17], glow: true }] },
+      { bodyX: 1, bodyY: 1, lean: 2, held: [{ hand: [23, 16], angle: -8, shoulder: [16, 17], glow: true }] },
+      { bodyX: 1, lean: 1, held: [{ hand: [22, 16], angle: -14, shoulder: [16, 17] }] },
+      { bodyX: 0, held: [{ hand: [21, 17], angle: -50, shoulder: [15, 17] }] },
     ],
   },
   archer: {
     down: [
-      { held: [{ hand: [16, 21], angle: 90, shoulder: [22, 16], drawn: true }] },
-      { bodyY: 1, held: [{ hand: [16, 22], angle: 90, shoulder: [22, 16] }] },
+      { held: [{ hand: [16, 21], angle: 90, shoulder: [22, 16], drawn: true }, { hand: [15, 15], shoulder: [9, 16] }] },
+      { bodyY: -1, held: [{ hand: [16, 22], angle: 90, shoulder: [22, 15] }, { hand: [4, 12], shoulder: [9, 15] }] },
+      { held: [{ hand: [17, 22], angle: 84, shoulder: [22, 16] }, { hand: [4, 15], shoulder: [9, 16] }] },
+      { bodyX: 1, held: [{ hand: [21, 20], angle: 55, shoulder: [23, 16] }, { hand: [6, 7], shoulder: [9, 15] }] },
     ],
     up: [
-      { bodyY: 2, held: [{ hand: [16, 4], angle: -90, drawn: true, behind: true }] },
-      { bodyY: 1, held: [{ hand: [16, 3], angle: -90, behind: true }] },
+      { bodyY: 1, held: [{ hand: [16, -1], angle: -90, shoulder: [23, 14], drawn: true, behind: true }] },
+      { bodyY: 2, held: [{ hand: [16, -2], angle: -90, shoulder: [24, 14], behind: true }, { hand: [28, 13], shoulder: [23, 17] }] },
+      { bodyY: 1, held: [{ hand: [16, -1], angle: -94, shoulder: [24, 14], behind: true }, { hand: [28, 16], shoulder: [23, 17] }] },
+      { held: [{ hand: [4, 14], angle: -165, shoulder: [8, 16], behind: true }, { hand: [24, 7], shoulder: [23, 15] }] },
     ],
     side: [
-      { held: [{ hand: [24, 16], angle: 0, shoulder: [15, 16], drawn: true }] },
-      { bodyX: 1, held: [{ hand: [25, 16], angle: 0, shoulder: [15, 16] }] },
+      { held: [{ hand: [24, 16], angle: 0, shoulder: [15, 16], drawn: true }, { hand: [17, 16], shoulder: [13, 16] }] },
+      { bodyX: -1, lean: -1, held: [{ hand: [24, 15], angle: -4, shoulder: [14, 16] }, { hand: [6, 15], shoulder: [12, 16] }] },
+      { bodyX: -1, held: [{ hand: [23, 16], angle: 4, shoulder: [14, 16] }, { hand: [7, 18], shoulder: [12, 16] }] },
+      { held: [{ hand: [23, 18], angle: 16, shoulder: [15, 16] }, { hand: [8, 10], shoulder: [13, 15] }] },
     ],
   },
 };
 
-function buildGrid(classId: ClassId, view: View, pose: Pose): Grid {
-  const { step = 0, bodyX = 0, bodyY = 0, held } = pose;
-  const g = newGrid();
+function buildGrid(classId: ClassId, view: View, pose: Pose, margin = 0): Grid {
+  const { step = 0, bodyX = 0, bodyY = 0, lean = 0, held } = pose;
+  const g = newGrid(margin);
   const layer = (draw: (l: Grid) => void) => {
-    const l = newGrid();
+    const l = newGrid(margin);
     draw(l);
     stamp(g, l);
   };
   const hold = (h: Held) => {
-    layer((l) => drawWeapon(l, classId, h.hand, h.angle, h.drawn));
+    const { angle } = h;
+    if (angle !== undefined) layer((l) => drawWeapon(l, classId, h.hand, angle, h.drawn, h.glow));
     if (h.shoulder) layer((l) => drawArm(l, classId, h.shoulder!, h.hand));
   };
   held.filter((h) => h.behind).forEach(hold);
   layer((l) => {
     drawLegs(l, classId, view, step, bodyX);
-    drawBody(l, classId, view, bodyX, bodyY);
+    drawBody(l, classId, view, bodyX, bodyY, lean);
   });
   held.filter((h) => !h.behind).forEach(hold);
   return g;
@@ -685,22 +744,22 @@ function shiftHeld(held: Held[], dy: number): Held[] {
   }));
 }
 
-function makeCanvas(): [HTMLCanvasElement, CanvasRenderingContext2D] {
+function makeCanvas(size = SIZE): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
-  canvas.width = SIZE;
-  canvas.height = SIZE;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
   return [canvas, ctx];
 }
 
 function paint(g: Grid, colors: Colors, flip: boolean, flash?: string): HTMLCanvasElement {
-  const [canvas, ctx] = makeCanvas();
+  const [canvas, ctx] = makeCanvas(g.length);
   g.forEach((row, y) =>
     row.forEach((ch, x) => {
       if (ch === '.') return;
       ctx.fillStyle = flash ?? colors[ch] ?? colors.k;
-      ctx.fillRect(flip ? SIZE - 1 - x : x, y, 1, 1);
+      ctx.fillRect(flip ? g.length - 1 - x : x, y, 1, 1);
     })
   );
   return canvas;
@@ -708,12 +767,13 @@ function paint(g: Grid, colors: Colors, flip: boolean, flash?: string): HTMLCanv
 
 /** `render` draws one picture; it runs twice, the second time all white for hit flashes. */
 function makeVariant(render: (flash?: string) => HTMLCanvasElement): SpriteVariant {
-  return { canvas: render(), flash: render(PALETTE.w), width: SIZE, height: SIZE };
+  const canvas = render();
+  return { canvas, flash: render(PALETTE.w), width: canvas.width, height: canvas.height };
 }
 
 function buildSet(classId: ClassId, colors: Colors): HeroSpriteSet {
-  const frame = (view: View, pose: Pose, flip = false) => {
-    const g = buildGrid(classId, view, pose);
+  const frame = (view: View, pose: Pose, flip = false, margin = 0) => {
+    const g = buildGrid(classId, view, pose, margin);
     return makeVariant((flash) => paint(g, colors, flip, flash));
   };
   const rest = (view: View, step = 0, bodyY = 0): Pose => ({
@@ -725,8 +785,11 @@ function buildSet(classId: ClassId, colors: Colors): HeroSpriteSet {
     [rest(view), rest(view, 1, 1), rest(view), rest(view, -1, 1)].map((p) => frame(view, p, flip));
   const idle = (view: View, flip = false) =>
     [rest(view), rest(view, 0, 1)].map((p) => frame(view, p, flip));
-  const attack = (view: View, flip = false) =>
-    ATTACKS[classId][view].map((p) => frame(view, p, flip));
+  const attack = (view: View, flip = false) => {
+    const frames = ATTACKS[classId][view].map((p) => frame(view, p, flip, ATTACK_MARGIN));
+    // Mirrored, the rogue's first hand becomes the upper one
+    return classId === 'rogue' && flip ? [...frames.slice(3), ...frames.slice(0, 3)] : frames;
+  };
 
   /** Leans or topples the standing frame around its feet. */
   const bend = (
@@ -796,6 +859,16 @@ function buildSet(classId: ClassId, colors: Colors): HeroSpriteSet {
 }
 
 const cachedSets = new Map<string, HeroSpriteSet>();
+
+/** `hand` picks one hand's cut for the rogue; without it both play in turn. */
+export function getAttackFrame<T>(frames: T[], progress: number, hand?: number): T {
+  if (frames.length === 6) {
+    const second = hand === undefined ? progress >= 0.4 : hand % 2 === 1;
+    const p = hand !== undefined ? progress : second ? (progress - 0.4) / 0.6 : progress / 0.4;
+    return frames[(second ? 3 : 0) + (p < 0.1 ? 0 : p < 0.38 ? 1 : 2)];
+  }
+  return frames[progress < 0.14 ? 0 : progress < 0.32 ? 1 : progress < 0.76 ? 2 : 3];
+}
 
 export function getHeroSpritesForClassAndSlot(
   classId: ClassId,

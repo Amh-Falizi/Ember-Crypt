@@ -301,7 +301,7 @@ import {
   storeCoopRun,
 } from './coopSave';
 import { CoopRoom } from './coopServer';
-import { getHeroSpritesForClassAndSlot } from './heroSprites';
+import { getAttackFrame, getHeroSpritesForClassAndSlot } from './heroSprites';
 import { handlePadMenuInput } from './padMenu';
 import {
   ConnectedPadInfo,
@@ -471,6 +471,7 @@ interface SlashArcEffect {
   duration: number;
   color: string;
   sweep?: number;
+  handIndex?: number;
   finisher?: boolean;
 }
 
@@ -1242,12 +1243,13 @@ export class EmberCryptEngine {
             duration: slashDur,
             color: ev.color,
             sweep: ev.sweep,
+            handIndex: ev.handIndex,
             finisher: ev.finisher,
           });
           const slashClassId =
             ev.classId ?? this.netSnapshot?.players.find((pl) => pl.id === ev.playerId)?.classId ?? 'knight';
           if (ev.playerId) {
-            const dur = slashClassId === 'rogue' ? 0.14 : 0.26;
+            const dur = slashClassId === 'rogue' ? 0.2 : 0.26;
             this.coopAttackAnims.set(ev.playerId, {
               timer: dur,
               duration: dur,
@@ -5125,7 +5127,7 @@ export class EmberCryptEngine {
     else this.audio.sfxSwing();
     this.squashX = derived.dualArc ? 1.12 : 1.15;
     this.squashY = derived.dualArc ? 0.9 : 0.88;
-    this.attackAnimDuration = derived.dualArc ? 0.14 : 0.26;
+    this.attackAnimDuration = derived.dualArc ? 0.2 : 0.26;
     this.attackAnimTimer = this.attackAnimDuration;
     this.attackAnimHand = derived.dualArc ? handIndex : undefined;
 
@@ -5150,6 +5152,7 @@ export class EmberCryptEngine {
         duration: arcDuration,
         color: slashColor,
         sweep: spec.sweep,
+        handIndex: spec.handIndex,
         finisher: isFinisher,
       });
 
@@ -8364,16 +8367,12 @@ export class EmberCryptEngine {
       variant = this.getHeroDashSprite(this.facing);
     } else if (this.attackAnimTimer > 0) {
       const progress = 1 - this.attackAnimTimer / Math.max(0.01, this.attackAnimDuration);
-      const af =
-        this.attackAnimHand !== undefined
-          ? this.attackAnimHand % 2
-          : progress < 0.52
-            ? 0
-            : 1;
-      if (this.facing === 'up') variant = heroSet.attackUp[af];
-      else if (this.facing === 'left') variant = heroSet.attackSideFlip[af];
-      else if (this.facing === 'right') variant = heroSet.attackSide[af];
-      else variant = heroSet.attackDown[af];
+      const frames =
+        this.facing === 'up' ? heroSet.attackUp
+          : this.facing === 'left' ? heroSet.attackSideFlip
+            : this.facing === 'right' ? heroSet.attackSide
+              : heroSet.attackDown;
+      variant = getAttackFrame(frames, progress, this.attackAnimHand);
     } else if (this.pFlashTimer > 0.06) {
       variant = this.getHeroHurtSprite(this.facing);
     } else if (moving) {
@@ -9279,16 +9278,12 @@ export class EmberCryptEngine {
             variant = this.getHeroDashSprite(p.facing, p.classId ?? 'knight', p.slot, true);
           } else if (atkAnim) {
             const progress = 1 - atkAnim.timer / Math.max(0.01, atkAnim.duration);
-            const af =
-              atkAnim.hand !== undefined ? atkAnim.hand % 2 : progress < 0.52 ? 0 : 1;
-            variant =
-              p.facing === 'up'
-                ? heroSet.attackUp[af]
-                : p.facing === 'left'
-                  ? heroSet.attackSideFlip[af]
-                  : p.facing === 'right'
-                    ? heroSet.attackSide[af]
-                    : heroSet.attackDown[af];
+            const frames =
+              p.facing === 'up' ? heroSet.attackUp
+                : p.facing === 'left' ? heroSet.attackSideFlip
+                  : p.facing === 'right' ? heroSet.attackSide
+                    : heroSet.attackDown;
+            variant = getAttackFrame(frames, progress, atkAnim.hand);
           } else if (p.flash) {
             variant = this.getHeroHurtSprite(p.facing, p.classId ?? 'knight', p.slot, true);
           } else if (p.moving) {

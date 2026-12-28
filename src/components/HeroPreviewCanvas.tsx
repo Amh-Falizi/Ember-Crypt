@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { ClassId } from '../game/rules';
-import { getHeroSpritesForClassAndSlot, HERO_FRAME_SIZE } from '../game/heroSprites';
+import { getAttackFrame, getHeroSpritesForClassAndSlot, HERO_FRAME_SIZE } from '../game/heroSprites';
 
 interface HeroPreviewCanvasProps {
   classId: ClassId;
@@ -57,14 +57,14 @@ export const HeroPreviewCanvas: React.FC<HeroPreviewCanvasProps> = ({
       if (attackTimer > 0 && !reducedMotion) {
         const dur = classId === 'rogue' ? 0.34 : 0.36;
         const progress = 1 - attackTimer / dur;
-        const af = progress < 0.5 ? 0 : 1;
-        variant = heroSet.attackDown[af];
+        variant = getAttackFrame(heroSet.attackDown, progress);
       } else {
         const idleFrame = reducedMotion ? 0 : Math.floor(elapsed * 3.0) % 2;
         variant = heroSet.downIdle[idleFrame];
       }
 
-      ctx.drawImage(variant.canvas, 0, 3);
+      const offset = (HERO_FRAME_SIZE - variant.width) / 2;
+      ctx.drawImage(variant.canvas, offset, offset + 3);
     };
 
     const loop = (now: number) => {
