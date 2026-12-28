@@ -44,6 +44,7 @@ export interface SlashArcDrawData {
   duration: number;
   color: string;
   sweep?: number;
+  handIndex?: number;
   finisher?: boolean;
 }
 
@@ -597,47 +598,66 @@ export function drawVolatileFuse(
   ctx.restore();
 }
 
+/** Seconds the blade takes to cross the arc; matches the swing pictures in heroSprites. */
+const SLASH_TRAVEL_SECONDS = 0.11;
+const DAGGER_TRAVEL_SECONDS = 0.055;
+
+/** The way the drawn blade turns: over the top and down to the right, right to left for the rest. */
+function slashTurn(angle: number): 1 | -1 {
+  // Exact diagonals face sideways, so they count as right here too
+  return Math.cos(angle) > Math.abs(Math.sin(angle)) - 1e-6 ? 1 : -1;
+}
+
 export function drawSlashArc(ctx: CanvasRenderingContext2D, sl: SlashArcDrawData): void {
   const progress = 1 - sl.timer / sl.duration;
   const sweep = sl.sweep ?? (sl.finisher ? Math.PI * 1.12 : Math.PI * 0.88);
   const isMini = sweep < Math.PI * 0.7;
-  const startA = sl.angle - sweep * 0.5;
-  const endA = sl.angle + sweep * 0.5;
+  const x = Math.round(sl.x);
+  const y = Math.round(sl.y);
+
+  // The arc follows the blade: thick at the front, thin at the back, with the
+  // back catching up as it fades. Each dagger cuts from its own side inwards.
+  const travelled =
+    (sl.duration - sl.timer) / (isMini ? DAGGER_TRAVEL_SECONDS : SLASH_TRAVEL_SECONDS);
+  const head = Math.min(1, 0.22 + travelled * 0.78);
+  const tail = Math.max(0, progress - 0.45) * 1.3;
+  const turn = isMini ? (sl.handIndex === 1 ? 1 : -1) : slashTurn(sl.angle);
+  const at = (t: number) => sl.angle + turn * sweep * (t - 0.5);
+  const pieces = isMini ? 8 : 12;
+
+  const band = (color: string, radius: number, width: number, inset: number) => {
+    ctx.strokeStyle = color;
+    const from = tail + inset / sweep;
+    const to = head - inset / sweep;
+    for (let i = 0; i < pieces; i++) {
+      const a = at(from + ((to - from) * i) / pieces);
+      const b = at(from + ((to - from) * (i + 1)) / pieces);
+      ctx.lineWidth = Math.max(0.75, width * (0.2 + (0.8 * (i + 1)) / pieces));
+      ctx.beginPath();
+      ctx.arc(x, y, radius, a, b, turn < 0);
+      ctx.stroke();
+    }
+  };
 
   ctx.save();
-  ctx.globalAlpha = Math.max(0, 1 - progress * (sl.finisher ? 0.78 : 0.9));
-  ctx.strokeStyle = sl.finisher
+  ctx.globalAlpha = Math.max(0, 1 - progress * progress * (sl.finisher ? 0.78 : 0.9));
+  const outer = sl.finisher
     ? PALETTE_HEX.ember
     : sl.color === PALETTE_HEX.bone
       ? isMini
         ? PALETTE_HEX.cyan
         : PALETTE_HEX.ember
       : sl.color;
-  ctx.lineWidth = sl.finisher
-    ? Math.max(3, 8.5 - progress * 5)
-    : isMini
-      ? Math.max(1.5, 4 - progress * 2.5)
-      : Math.max(2, 6 - progress * 4);
-  ctx.beginPath();
-  ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 2, startA, endA);
-  ctx.stroke();
-
-  ctx.strokeStyle = sl.finisher ? PALETTE_HEX.gold : sl.color;
-  ctx.lineWidth = sl.finisher
-    ? Math.max(1.5, 5 - progress * 3.2)
-    : isMini
-      ? Math.max(1, 2.5 - progress * 1.8)
-      : Math.max(1, 4 - progress * 3);
-  ctx.beginPath();
-  ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius - 1, startA + 0.05, endA - 0.05);
-  ctx.stroke();
-
   if (sl.finisher) {
-    ctx.strokeStyle = PALETTE_HEX.bone;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(Math.round(sl.x), Math.round(sl.y), sl.radius, startA + 0.12, endA - 0.12);
-    ctx.stroke();
+    band(outer, sl.radius - 2, Math.max(3, 8.5 - progress * 5), 0);
+    band(PALETTE_HEX.gold, sl.radius - 1, Math.max(1.5, 5 - progress * 3.2), 0.05);
+    band(PALETTE_HEX.bone, sl.radius, 1, 0.12);
+  } else if (isMini) {
+    band(outer, sl.radius - 2, Math.max(1.5, 5 - progress * 2.5), 0);
+    band(sl.color, sl.radius - 1, Math.max(1, 3 - progress * 1.8), 0.05);
+  } else {
+    band(outer, sl.radius - 2, Math.max(2, 7 - progress * 4), 0);
+    band(sl.color, sl.radius - 1, Math.max(1, 4.5 - progress * 3), 0.05);
   }
   ctx.restore();
 }
