@@ -89,9 +89,7 @@ import {
   buildWavePlan,
   createCinderPools,
   isLavaProof,
-  BiomeFoeKind,
   BossProgress,
-  DeepFoeKind,
   FoeFx,
   healFromSpores,
   isBiomeFoe,
@@ -326,12 +324,36 @@ import {
   SpriteBank,
   SpriteVariant,
 } from './sprites';
+import { BOSS_FRAME, FOE_FRAME, getFoeHeight, getFoeSprite, type FoeFrame } from './foeSprites';
 
 const DEFEAT_DURATION_SECONDS = 2.6;
 const DEFEAT_REDUCED_DURATION_SECONDS = 1.0;
 const DEFEAT_SKIP_AFTER_SECONDS = 0.6;
 const DEFEAT_REDUCED_SKIP_AFTER_SECONDS = 0.25;
 const GAMEOVER_REVEAL_SECONDS = 0.55;
+
+/** What the renderer needs to know about an enemy, from the solo world or a co-op snapshot. */
+type FoeDrawData = Pick<
+  EnemyEntity,
+  'id' | 'kind' | 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX' | 'shieldAngle' | 'fuseTimer'
+> & { lunging: boolean };
+
+/** Puts a boss's speech bubble above its head. */
+const BOSS_SPEECH_OFFSET = 50;
+
+/** How high each enemy bounces as it moves, in pixels. */
+const HOP_HEIGHT: Partial<Record<EnemyKind, number>> = {
+  slime: 3,
+  miniSlime: 2,
+  volatile: 2.5,
+  cinderToad: 3,
+  lanternWisp: 3,
+  sporecap: 2,
+  tombShade: 1,
+  rimeRam: 1,
+  gravebinder: 1,
+  cryptColossus: 1,
+};
 
 interface EnemyEntity {
   id: number;
@@ -1276,7 +1298,7 @@ export class EmberCryptEngine {
               BOSS_STORY[bKind].defeat,
               bDef.accent,
               2.8,
-              { kind: 'boss', fallbackX: ev.x, fallbackY: ev.y, headOffsetY: 18 }
+              { kind: 'boss', fallbackX: ev.x, fallbackY: ev.y }
             );
           }
           break;
@@ -2137,15 +2159,15 @@ export class EmberCryptEngine {
           (target.entityId !== undefined
             ? this.netSnapshot.enemies.find((e) => e.id === target.entityId)
             : undefined) ?? this.netSnapshot.enemies.find((e) => e.kind === 'boss');
-        if (boss) return { x: boss.x, y: boss.y - headOffset };
+        if (boss) return { x: boss.x, y: boss.y - BOSS_SPEECH_OFFSET };
       } else {
         const boss =
           (target.entityId !== undefined
             ? this.enemies.find((e) => e.id === target.entityId)
             : undefined) ?? this.enemies.find((e) => e.kind === 'boss');
-        if (boss) return { x: boss.x, y: boss.y - headOffset };
+        if (boss) return { x: boss.x, y: boss.y - BOSS_SPEECH_OFFSET };
       }
-      return { x: target.fallbackX, y: target.fallbackY - headOffset };
+      return { x: target.fallbackX, y: target.fallbackY - BOSS_SPEECH_OFFSET };
     }
     if (target.kind === 'shrine') {
       if (this.isCoop && this.netSnapshot?.pedestals && target.entityId !== undefined) {
@@ -2205,7 +2227,6 @@ export class EmberCryptEngine {
         entityId,
         fallbackX,
         fallbackY,
-        headOffsetY: 18,
       },
     };
     this.emitHud();
@@ -5478,7 +5499,7 @@ export class EmberCryptEngine {
         BOSS_STORY[bKind].halfHp,
         bDef.accent,
         2.8,
-        { kind: 'boss', entityId: e.id, fallbackX: e.x, fallbackY: e.y, headOffsetY: 18 }
+        { kind: 'boss', entityId: e.id, fallbackX: e.x, fallbackY: e.y }
       );
     }
 
@@ -5532,7 +5553,7 @@ export class EmberCryptEngine {
         BOSS_STORY[bKind].defeat,
         bDef.accent,
         2.8,
-        { kind: 'boss', fallbackX: e.x, fallbackY: e.y, headOffsetY: 18 }
+        { kind: 'boss', fallbackX: e.x, fallbackY: e.y }
       );
       if (e.bossKind === 'ember_tyrant') {
         this.tyrantSlain = true;
@@ -8050,114 +8071,78 @@ export class EmberCryptEngine {
   private drawBossSprite(
     ctx: CanvasRenderingContext2D,
     bossKind: BossKind | undefined,
-    state: 'idle' | 'telegraph' | 'attack' | 'recover',
+    state: EnemyEntity['state'],
     flash: boolean,
     x: number,
     y: number,
-    dyingProgress = -1,
-    spawnTimer = 0
+    dyingProgress: number,
+    spawnTimer: number,
+    heroes: readonly Vec2[]
   ): void {
     const bk: BossKind = bossKind ?? 'crypt_knight';
-    const frame = Math.floor(this.elapsedTime * 4.5) % 2;
+    const { size, feet } = BOSS_FRAME;
+    const left = Math.round(x - size / 2);
+    const floor = Math.round(y + 10);
+
+    ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
+    ctx.fillRect(Math.round(x - 18), Math.round(y + 7), 36, 5);
 
     if (spawnTimer > 0) {
       const sp = 1 - Math.min(1, spawnTimer / 0.65);
       const beamColor = bk === 'bone_lich' ? PALETTE_HEX.cyan : bk === 'magma_golem' ? PALETTE_HEX.ember : PALETTE_HEX.gold;
-      const bw = Math.max(4, Math.round((1 - sp) * 24));
+      const bw = Math.max(6, Math.round((1 - sp) * 48));
       ctx.save();
       ctx.globalAlpha = Math.max(0.15, (1 - sp) * 0.65);
       ctx.fillStyle = beamColor;
-      ctx.fillRect(Math.round(x - bw / 2), Math.round(y - 64), bw, 76);
+      ctx.fillRect(Math.round(x - bw / 2), Math.round(y - 74), bw, 86);
       ctx.restore();
 
       const dropY = Math.round((1 - sp * sp) * -28);
       const scale = 0.6 + sp * 0.4;
-      const v =
-        bk === 'magma_golem'
-          ? this.sprites.magmaGolem[0]
-          : bk === 'bone_lich'
-            ? this.sprites.boneLich[0]
-            : bk === 'frost_warden'
-              ? this.sprites.frostWarden[0]
-              : bk === 'briar_sovereign'
-                ? this.sprites.briarSovereign[0]
-                : bk === 'ember_tyrant'
-                  ? this.sprites.emberTyrant[0]
-                  : this.sprites.boss[0];
+      const v = getFoeSprite(bk, 'idle0');
+      const d = Math.round(size * scale);
       ctx.save();
       ctx.globalAlpha = Math.min(1, 0.35 + sp * 0.65);
-      const dw = Math.round(v.width * scale);
-      const dh = Math.round(v.height * scale);
-      ctx.drawImage(this.hitFlashes && sp < 0.35 ? v.flash : v.canvas, Math.round(x - dw / 2), Math.round(y + 10 - dh + dropY), dw, dh);
+      ctx.drawImage(
+        this.hitFlashes && sp < 0.35 ? v.flash : v.canvas,
+        Math.round(x - d / 2),
+        Math.round(floor - feet * scale + dropY),
+        d,
+        d
+      );
       ctx.restore();
       return;
     }
 
-    if (dyingProgress >= 0) {
-      const shakeX = Math.round(Math.sin(this.elapsedTime * 55) * (1.8 * (1 - dyingProgress * 0.5)));
-      const v =
-        bk === 'magma_golem'
-          ? this.sprites.magmaGolemDefeat
-          : bk === 'bone_lich'
-            ? this.sprites.boneLichDefeat
-            : bk === 'frost_warden'
-              ? this.sprites.frostWardenDefeat
-              : bk === 'briar_sovereign'
-                ? this.sprites.briarSovereignDefeat
-                : bk === 'ember_tyrant'
-                  ? this.sprites.emberTyrantDefeat
-                  : this.sprites.bossDefeat;
-      ctx.drawImage(
-        this.hitFlashes && flash ? v.flash : v.canvas,
-        Math.round(x - v.width / 2 + shakeX),
-        Math.round(y + 10 - v.height)
-      );
-      return;
+    const dying = dyingProgress >= 0;
+    const frame: FoeFrame = dying
+      ? dyingProgress < 0.45
+        ? 'defeat0'
+        : 'defeat1'
+      : state === 'telegraph'
+        ? 'windup'
+        : state === 'idle'
+          ? Math.floor(this.elapsedTime * 4.5) % 2 === 0
+            ? 'idle0'
+            : 'idle1'
+          : state;
+    const v = getFoeSprite(bk, frame);
+    const shakeX = dying
+      ? Math.round(Math.sin(this.elapsedTime * 55) * (1.8 * (1 - dyingProgress * 0.5)))
+      : 0;
+
+    ctx.save();
+    // Never hide a hero who is standing behind it
+    const covered =
+      !dying && heroes.some((h) => h.y < y + 4 && h.y > y - getFoeHeight(bk) && Math.abs(h.x - x) < 30);
+    if (covered) ctx.globalAlpha *= 0.5;
+    ctx.drawImage(v.canvas, left + shakeX, floor - feet);
+    if (this.hitFlashes && flash) {
+      // A boss fills much of the room, so it blinks pale instead of solid white
+      ctx.globalAlpha *= 0.45;
+      ctx.drawImage(v.flash, left + shakeX, floor - feet);
     }
-
-    const v =
-      bk === 'ember_tyrant'
-        ? state === 'telegraph'
-          ? this.sprites.emberTyrantWindup
-          : state === 'attack'
-            ? this.sprites.emberTyrantCast
-            : this.sprites.emberTyrant[frame]
-        : bk === 'magma_golem'
-        ? state === 'telegraph'
-          ? this.sprites.magmaGolemWindup
-          : state === 'attack'
-            ? this.sprites.magmaGolemCast
-            : this.sprites.magmaGolem[frame]
-        : bk === 'bone_lich'
-          ? state === 'telegraph'
-            ? this.sprites.boneLichWindup
-            : state === 'attack'
-              ? this.sprites.boneLichCast
-              : this.sprites.boneLich[frame]
-          : bk === 'frost_warden'
-            ? state === 'telegraph'
-              ? this.sprites.frostWardenWindup
-              : state === 'attack'
-                ? this.sprites.frostWardenCast
-                : this.sprites.frostWarden[frame]
-            : bk === 'briar_sovereign'
-              ? state === 'telegraph'
-                ? this.sprites.briarSovereignWindup
-                : state === 'attack'
-                  ? this.sprites.briarSovereignCast
-                  : this.sprites.briarSovereign[frame]
-              : state === 'telegraph'
-                ? this.sprites.bossWindup
-                : state === 'attack'
-                  ? this.sprites.bossSlam
-                  : this.sprites.boss[frame];
-
-    const recoverDrop = state === 'recover' ? 1 : 0;
-    ctx.drawImage(
-      this.hitFlashes && flash ? v.flash : v.canvas,
-      Math.round(x - v.width / 2),
-      Math.round(y + 10 - v.height + recoverDrop)
-    );
+    ctx.restore();
   }
 
   private detonateSoloVolatile(e: EnemyEntity): void {
@@ -8560,55 +8545,81 @@ export class EmberCryptEngine {
     }
   }
 
-  /** `flash` leaves out the usual attack flicker, as each area enemy has its own warning. */
-  private drawBiomeFoe(
+  /** Which drawing shows what this enemy is doing. */
+  private getFoeFrame(e: FoeDrawData, dyingProgress: number): FoeFrame {
+    if (dyingProgress >= 0) return dyingProgress < 0.5 ? 'defeat0' : 'defeat1';
+    switch (e.kind) {
+      case 'slime':
+      case 'miniSlime':
+        return e.lunging ? 'windup' : Math.sin(e.hopPhase) > 0.15 ? 'idle0' : 'idle1';
+      case 'volatile':
+        return (e.fuseTimer ?? 0) > 0 ? 'windup' : Math.sin(e.hopPhase) > 0.1 ? 'idle0' : 'idle1';
+      case 'shieldbearer':
+        return Math.floor(this.elapsedTime * 5 + e.id) % 2 === 0 ? 'idle0' : 'idle1';
+    }
+    if (e.state === 'telegraph') return 'windup';
+    if (e.state !== 'idle') return e.state;
+    if (e.kind === 'skeleton' || e.kind === 'bat') {
+      const speed = e.kind === 'bat' ? 12 : 6;
+      return Math.floor(this.elapsedTime * speed + e.id) % 2 === 0 ? 'idle0' : 'idle1';
+    }
+    return Math.sin(e.hopPhase) > 0 ? 'idle0' : 'idle1';
+  }
+
+  /** Draws any enemy except a boss, for solo and co-op alike. `hit` is the white blink when hurt. */
+  private drawFoe(
     ctx: CanvasRenderingContext2D,
-    kind: BiomeFoeKind | DeepFoeKind,
-    e: Pick<EnemyEntity, 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX'>,
+    look: Exclude<EnemyKind, 'boss'>,
+    e: FoeDrawData,
     x: number,
     y: number,
     dyingProgress: number,
-    flash: boolean
+    hit: boolean
   ): void {
-    const set = this.sprites.biomeFoes[kind];
     const alive = dyingProgress < 0;
-    const idle = alive && e.state === 'idle';
-    const bobbing = idle && Math.sin(e.hopPhase) > 0;
-    const v = !alive
-      ? set.death[dyingProgress < 0.5 ? 0 : 1]
-      : e.state === 'telegraph'
-        ? set.windup
-        : e.state === 'attack'
-          ? set.attack
-          : e.state === 'recover'
-            ? set.recover
-            : set.idle[bobbing ? 0 : 1];
-    const hopHeight = kind === 'cinderToad' || kind === 'lanternWisp' ? 3 : kind === 'sporecap' ? 2 : 1;
-    const hop = bobbing ? Math.round(Math.sin(e.hopPhase) * hopHeight) : 0;
-    const shake =
-      alive && e.state === 'telegraph' && kind !== 'tombShade'
-        ? Math.floor(this.elapsedTime * 24) % 2
-        : 0;
+    const v = getFoeSprite(look, this.getFoeFrame(e, dyingProgress));
+    const areaFoe = isBiomeFoe(look) || isDeepFoe(look);
+    const fuse = alive ? (e.fuseTimer ?? 0) : 0;
+    // Area enemies have their own attack warnings, so they skip the flicker
+    const flicker =
+      alive && ((!areaFoe && e.state === 'telegraph') || fuse > 0) && Math.floor(this.elapsedTime * 18) % 2 === 0;
+    const flash = this.hitFlashes && (hit || flicker);
 
+    const bobbing = alive && e.state === 'idle' ? Math.max(0, Math.sin(e.hopPhase)) : 0;
+    let lift = Math.round(bobbing * (HOP_HEIGHT[look] ?? 0));
+    if (look === 'bat') {
+      lift = alive ? 6 - Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2) : Math.round((1 - dyingProgress) * 6);
+    } else if (look === 'lanternWisp' && alive) lift += 5;
+    const shake =
+      alive && areaFoe && e.state === 'telegraph' && look !== 'tombShade' ? Math.floor(this.elapsedTime * 24) % 2 : 0;
+
+    if (fuse > 0) this.drawVolatileFuse(ctx, x, y, fuse);
+
+    const shadow = look === 'miniSlime' ? 10 : look === 'bat' || look === 'lanternWisp' ? 12 : 18;
     ctx.save();
-    if (kind === 'tombShade' && alive && e.state === 'telegraph') {
+    if (look === 'tombShade' && alive && e.state === 'telegraph') {
       ctx.globalAlpha *= Math.max(0.15, Math.min(1, e.stateTimer / SHADE_WINDUP_SECONDS));
     }
     ctx.fillStyle = 'rgba(13, 8, 20, 0.48)';
-    ctx.fillRect(Math.round(x - 6), Math.round(y + 3), 12, 3);
-    ctx.translate(Math.round(x) + shake, Math.round(y - 10 - hop));
-    // Only the ram is drawn side-on; the others face the camera
-    const faceLeft = e.state === 'attack' ? e.aimX < 0 : e.facingLeft;
-    if (kind === 'rimeRam' && faceLeft) ctx.scale(-1, 1);
-    ctx.drawImage(flash ? v.flash : v.canvas, -8, 0);
-    if (kind === 'rimeRam' && alive && e.state === 'recover') {
+    ctx.fillRect(Math.round(x - shadow / 2), Math.round(y + 3), shadow, 4);
+    ctx.translate(Math.round(x) + shake, Math.round(y + 5 - lift));
+    // Only these are drawn turned to one side; the others face the camera
+    const turns = look === 'rimeRam' || look === 'skeleton' || look === 'shieldbearer';
+    const faceLeft = look === 'rimeRam' && e.state === 'attack' ? e.aimX < 0 : e.facingLeft;
+    if (turns && faceLeft) ctx.scale(-1, 1);
+    ctx.drawImage(flash ? v.flash : v.canvas, -FOE_FRAME.size / 2, -FOE_FRAME.feet);
+    if (look === 'rimeRam' && alive && e.state === 'recover') {
       for (let i = 0; i < 3; i++) {
         const a = this.elapsedTime * 6 + (i * Math.PI * 2) / 3;
         ctx.fillStyle = PALETTE_HEX.gold;
-        ctx.fillRect(Math.round(Math.cos(a) * 7), Math.round(Math.sin(a) * 2), 1, 1);
+        ctx.fillRect(Math.round(8 + Math.cos(a) * 7), Math.round(-20 + Math.sin(a) * 2), 1, 1);
       }
     }
     ctx.restore();
+
+    if (look === 'shieldbearer' && alive && e.shieldAngle !== undefined) {
+      this.drawShieldPlate(ctx, x, y, e.shieldAngle);
+    }
   }
 
   private playRelicFx(ev: { relicId: RelicId; x: number; y: number; radius?: number }): void {
@@ -8704,112 +8715,22 @@ export class EmberCryptEngine {
       this.drawEliteAura(ctx, e.x, e.y, Boolean(e.isChampion));
     }
 
-    if (e.kind === 'slime') {
-      const distP = Math.hypot(this.px - e.x, this.py - e.y);
-      const lunging = dyingProgress < 0 && Math.sin(e.hopPhase) > 0.65 && distP < 56;
-      const hop = dyingProgress >= 0 ? 0 : Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
-      ctx.fillStyle = 'rgba(13, 8, 20, 0.45)';
-      ctx.fillRect(Math.round(e.x - 5), Math.round(e.y + 3), 10, 3);
-      const v =
-        dyingProgress >= 0
-          ? this.sprites.slimeDeath[dyingProgress < 0.5 ? 0 : 1]
-          : lunging
-            ? this.sprites.slimeLunge
-            : this.sprites.slime[Math.sin(e.hopPhase) > 0.15 ? 0 : 1];
-      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 8), Math.round(e.y - 10 - hop));
-    } else if (e.kind === 'miniSlime') {
-      const distP = Math.hypot(this.px - e.x, this.py - e.y);
-      const lunging = dyingProgress < 0 && Math.sin(e.hopPhase) > 0.65 && distP < 44;
-      const hop = dyingProgress >= 0 ? 0 : Math.round(Math.max(0, Math.sin(e.hopPhase)) * 2);
-      ctx.fillStyle = 'rgba(13, 8, 20, 0.4)';
-      ctx.fillRect(Math.round(e.x - 3), Math.round(e.y + 2), 6, 2);
-      const v =
-        dyingProgress >= 0
-          ? this.sprites.miniSlimeDeath[dyingProgress < 0.5 ? 0 : 1]
-          : lunging
-            ? this.sprites.miniSlimeLunge
-            : this.sprites.miniSlime[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
-      ctx.drawImage(flash ? v.flash : v.canvas, Math.round(e.x - 4), Math.round(e.y - 5 - hop));
-    } else if (e.kind === 'skeleton') {
-      ctx.fillStyle = 'rgba(13, 8, 20, 0.48)';
-      ctx.fillRect(Math.round(e.x - 5), Math.round(e.y + 4), 10, 3);
-      const v =
-        dyingProgress >= 0
-          ? this.sprites.skeletonDeath[dyingProgress < 0.5 ? 0 : 1]
-          : e.state === 'telegraph'
-            ? this.sprites.skeletonDraw
-            : e.state === 'recover'
-              ? this.sprites.skeletonRelease
-              : this.sprites.skeleton[Math.floor(this.elapsedTime * 6 + e.id) % 2];
-      ctx.save();
-      ctx.translate(Math.round(e.x), Math.round(e.y - 3));
-      if (e.facingLeft) ctx.scale(-1, 1);
-      ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
-      ctx.restore();
-    } else if (e.kind === 'bat') {
-      const hover = dyingProgress >= 0 ? Math.round(dyingProgress * 6) : Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2);
-      const attacking = e.state === 'telegraph' || e.state === 'attack';
-      ctx.fillStyle = 'rgba(13, 8, 20, 0.35)';
-      ctx.fillRect(Math.round(e.x - 4), Math.round(e.y + 5), 8, 2);
-      const v =
-        dyingProgress >= 0
-          ? this.sprites.batDeath
-          : attacking
-            ? this.sprites.batAttack
-            : this.sprites.bat[Math.floor(this.elapsedTime * 12 + e.id) % 2];
-      ctx.save();
-      ctx.translate(Math.round(e.x), Math.round(e.y - 1 + hover));
-      if (dyingProgress >= 0) ctx.rotate(dyingProgress * 1.4);
-      ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
-      ctx.restore();
-    } else if (e.kind === 'shieldbearer') {
-      ctx.fillStyle = 'rgba(13, 8, 20, 0.52)';
-      ctx.fillRect(Math.round(e.x - 5), Math.round(e.y + 4), 10, 3);
-      const v =
-        dyingProgress >= 0
-          ? this.sprites.shieldbearerDeath[dyingProgress < 0.5 ? 0 : 1]
-          : this.sprites.shieldbearer[Math.floor(this.elapsedTime * 5 + e.id) % 2];
-      ctx.save();
-      ctx.translate(Math.round(e.x), Math.round(e.y - 3));
-      if (e.facingLeft) ctx.scale(-1, 1);
-      ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
-      ctx.restore();
-      if (dyingProgress < 0 && e.shieldAngle !== undefined) {
-        this.drawShieldPlate(ctx, e.x, e.y, e.shieldAngle);
-      }
-    } else if (e.kind === 'volatile') {
-      if (dyingProgress < 0 && (e.fuseTimer ?? 0) > 0) {
-        this.drawVolatileFuse(ctx, e.x, e.y, e.fuseTimer ?? 0);
-      }
-      const hop = dyingProgress >= 0 ? 0 : Math.round(Math.max(0, Math.sin(e.hopPhase)) * 2.5);
-      ctx.fillStyle = 'rgba(13, 8, 20, 0.45)';
-      ctx.fillRect(Math.round(e.x - 5), Math.round(e.y + 3), 10, 3);
-      const v =
-        dyingProgress >= 0
-          ? this.sprites.volatileDeath[dyingProgress < 0.5 ? 0 : 1]
-          : (e.fuseTimer ?? 0) > 0
-            ? this.sprites.volatileLunge
-            : this.sprites.volatile[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
-      ctx.drawImage(
-        flash ||
-          (this.hitFlashes && (e.fuseTimer ?? 0) > 0 && Math.floor(this.elapsedTime * 18) % 2 === 0)
-          ? v.flash
-          : v.canvas,
-        Math.round(e.x - 8),
-        Math.round(e.y - 10 - hop)
-      );
-    } else if (isBiomeFoe(e.kind) || isDeepFoe(e.kind)) {
-      this.drawBiomeFoe(ctx, e.kind, e, e.x, e.y, dyingProgress, this.hitFlashes && e.flashTimer > 0);
-    } else if (e.kind === 'boss') {
-      ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
-      ctx.fillRect(Math.round(e.x - 9), Math.round(e.y + 7), 18, 4);
+    if (e.kind === 'boss') {
       // The Tyrant's ground marks are its warning, so it skips the windup flicker
       const bossFlash = e.bossKind === 'ember_tyrant' ? e.flashTimer > 0 : flash;
-      this.drawBossSprite(ctx, e.bossKind, e.state, bossFlash, e.x, e.y, dyingProgress, e.spawnAnimTimer ?? 0);
+      this.drawBossSprite(ctx, e.bossKind, e.state, bossFlash, e.x, e.y, dyingProgress, e.spawnAnimTimer ?? 0, [
+        { x: this.px, y: this.py },
+      ]);
+    } else {
+      const reach = e.kind === 'miniSlime' ? 44 : 56;
+      const lunging = Math.sin(e.hopPhase) > 0.65 && Math.hypot(this.px - e.x, this.py - e.y) < reach;
+      this.drawFoe(ctx, e.kind, { ...e, lunging }, e.x, e.y, dyingProgress, e.flashTimer > 0);
     }
 
+    // Crown and health bar sit above the head
+    const headLift = e.kind === 'boss' ? 0 : getFoeHeight(e.kind) - 15;
     if ((e.isElite || e.isChampion) && e.kind !== 'boss' && e.dyingTimer <= 0) {
-      this.drawEliteCrown(ctx, e.x, e.y, Boolean(e.isChampion));
+      this.drawEliteCrown(ctx, e.x, e.y - headLift, Boolean(e.isChampion));
     }
 
     // Mini health bar above damaged non-boss enemies (or always for Champions)
@@ -8817,9 +8738,9 @@ export class EmberCryptEngine {
       const bw = e.kind === 'miniSlime' ? 8 : 12;
       const ratio = Math.max(0, e.hp / e.maxHp);
       ctx.fillStyle = PALETTE_HEX.ink;
-      ctx.fillRect(Math.round(e.x - bw / 2), Math.round(e.y - 13), bw, 2);
+      ctx.fillRect(Math.round(e.x - bw / 2), Math.round(e.y - 13 - headLift), bw, 2);
       ctx.fillStyle = PALETTE_HEX.crimson;
-      ctx.fillRect(Math.round(e.x - bw / 2), Math.round(e.y - 13), Math.ceil(bw * ratio), 2);
+      ctx.fillRect(Math.round(e.x - bw / 2), Math.round(e.y - 13 - headLift), Math.ceil(bw * ratio), 2);
     }
 
     if (e.dyingTimer <= 0 && (e.burnTimer > 0 || e.slowTimer > 0)) {
@@ -9001,7 +8922,7 @@ export class EmberCryptEngine {
             BOSS_STORY[bKind].halfHp,
             bDef.accent,
             2.8,
-            { kind: 'boss', entityId: e.id, fallbackX: e.x, fallbackY: e.y, headOffsetY: 18 }
+            { kind: 'boss', entityId: e.id, fallbackX: e.x, fallbackY: e.y }
           );
         }
       }
@@ -9321,96 +9242,17 @@ export class EmberCryptEngine {
           if ((e.isElite || e.isChampion) && !e.dying) {
             this.drawEliteAura(ctx, interp.x, interp.y, Boolean(e.isChampion));
           }
-          if (e.kind === 'slime') {
-            const lunging = !e.dying && Math.sin(e.hopPhase) > 0.65;
-            const v =
-              dyingProgress >= 0
-                ? this.sprites.slimeDeath[dyingProgress < 0.5 ? 0 : 1]
-                : lunging
-                  ? this.sprites.slimeLunge
-                  : this.sprites.slime[Math.sin(e.hopPhase) > 0.15 ? 0 : 1];
-            const hop = e.dying ? 0 : Math.round(Math.max(0, Math.sin(e.hopPhase)) * 3);
-            ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 8), Math.round(interp.y - 10 - hop));
-          } else if (e.kind === 'miniSlime') {
-            const lunging = !e.dying && Math.sin(e.hopPhase) > 0.65;
-            const v =
-              dyingProgress >= 0
-                ? this.sprites.miniSlimeDeath[dyingProgress < 0.5 ? 0 : 1]
-                : lunging
-                  ? this.sprites.miniSlimeLunge
-                  : this.sprites.miniSlime[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
-            ctx.drawImage(flash ? v.flash : v.canvas, Math.round(interp.x - 4), Math.round(interp.y - 5));
-          } else if (e.kind === 'skeleton') {
-            const v =
-              dyingProgress >= 0
-                ? this.sprites.skeletonDeath[dyingProgress < 0.5 ? 0 : 1]
-                : e.state === 'telegraph'
-                  ? this.sprites.skeletonDraw
-                  : e.state === 'recover'
-                    ? this.sprites.skeletonRelease
-                    : this.sprites.skeleton[Math.floor(this.elapsedTime * 6 + e.id) % 2];
-            ctx.save();
-            ctx.translate(Math.round(interp.x), Math.round(interp.y - 3));
-            if (e.facingLeft) ctx.scale(-1, 1);
-            ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
-            ctx.restore();
-          } else if (e.kind === 'bat') {
-            const hover = dyingProgress >= 0 ? Math.round(dyingProgress * 6) : Math.round(Math.sin(this.elapsedTime * 11 + e.id) * 2);
-            const attacking = e.state === 'telegraph' || e.state === 'attack';
-            const v =
-              dyingProgress >= 0
-                ? this.sprites.batDeath
-                : attacking
-                  ? this.sprites.batAttack
-                  : this.sprites.bat[Math.floor(this.elapsedTime * 12 + e.id) % 2];
-            ctx.save();
-            ctx.translate(Math.round(interp.x), Math.round(interp.y - 1 + hover));
-            if (dyingProgress >= 0) ctx.rotate(dyingProgress * 1.4);
-            ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
-            ctx.restore();
-          } else if (e.kind === 'shieldbearer') {
-            const v =
-              dyingProgress >= 0
-                ? this.sprites.shieldbearerDeath[dyingProgress < 0.5 ? 0 : 1]
-                : this.sprites.shieldbearer[Math.floor(this.elapsedTime * 5 + e.id) % 2];
-            ctx.save();
-            ctx.translate(Math.round(interp.x), Math.round(interp.y - 3));
-            if (e.facingLeft) ctx.scale(-1, 1);
-            ctx.drawImage(flash ? v.flash : v.canvas, -8, -8);
-            ctx.restore();
-            if (!e.dying && e.shieldAngle !== undefined) {
-              this.drawShieldPlate(ctx, interp.x, interp.y, e.shieldAngle);
-            }
-          } else if (e.kind === 'volatile') {
-            if (!e.dying && (e.fuseTimer ?? 0) > 0) {
-              this.drawVolatileFuse(ctx, interp.x, interp.y, e.fuseTimer ?? 0);
-            }
-            const hop = e.dying ? 0 : Math.round(Math.max(0, Math.sin(e.hopPhase)) * 2.5);
-            const v =
-              dyingProgress >= 0
-                ? this.sprites.volatileDeath[dyingProgress < 0.5 ? 0 : 1]
-                : (e.fuseTimer ?? 0) > 0
-                  ? this.sprites.volatileLunge
-                  : this.sprites.volatile[Math.sin(e.hopPhase) > 0.1 ? 0 : 1];
-            ctx.drawImage(
-              flash ||
-                (this.hitFlashes && (e.fuseTimer ?? 0) > 0 && Math.floor(this.elapsedTime * 18) % 2 === 0)
-                ? v.flash
-                : v.canvas,
-              Math.round(interp.x - 8),
-              Math.round(interp.y - 10 - hop)
-            );
-          } else if (isBiomeFoe(e.kind) || isDeepFoe(e.kind)) {
-            this.drawBiomeFoe(ctx, e.kind, e, interp.x, interp.y, dyingProgress, this.hitFlashes && e.flash);
-          } else {
-            ctx.fillStyle = 'rgba(13, 8, 20, 0.58)';
-            ctx.fillRect(Math.round(interp.x - 9), Math.round(interp.y + 7), 18, 4);
+          if (e.kind === 'boss') {
             const spawnT = this.coopBossSpawnTimers.get(e.id) ?? 0;
             const bossFlash = e.bossKind === 'ember_tyrant' ? e.flash : flash;
-            this.drawBossSprite(ctx, e.bossKind, e.state, bossFlash, interp.x, interp.y, dyingProgress, spawnT);
+            const heroes = snap.players.map((p) => this.interpPlayers.get(p.id) ?? p);
+            this.drawBossSprite(ctx, e.bossKind, e.state, bossFlash, interp.x, interp.y, dyingProgress, spawnT, heroes);
+          } else {
+            const lunging = Math.sin(e.hopPhase) > 0.65;
+            this.drawFoe(ctx, e.kind, { ...e, lunging }, interp.x, interp.y, dyingProgress, e.flash);
           }
           if ((e.isElite || e.isChampion) && e.kind !== 'boss' && !e.dying) {
-            this.drawEliteCrown(ctx, interp.x, interp.y, Boolean(e.isChampion));
+            this.drawEliteCrown(ctx, interp.x, interp.y - (getFoeHeight(e.kind) - 15), Boolean(e.isChampion));
           }
           if (!e.dying && (e.burning || e.chilled)) {
             this.drawEnemyStatusTint(ctx, interp.x, interp.y, Boolean(e.burning), Boolean(e.chilled));
