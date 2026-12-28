@@ -870,6 +870,11 @@ test('first-run guide: hints show once, wait behind a pedestal card, and can be 
   };
   play(0.1);
   assert.match(e.getGuideText(), /to move$/);
+  play(5);
+  assert.match(e.getGuideText(), /to move$/, 'stays until the hero walks');
+  e.px += 1;
+  play(0.1);
+  assert.match(e.getGuideText(), /to attack$/);
   play(60);
   assert.equal(e.getGuideText(), null);
   assert.deepEqual(e.progression.guideSeen, ['move', 'attack', 'dash']);

@@ -3012,6 +3012,9 @@ export class EmberCryptEngine {
   }
 
   private updateGuide(dt: number): void {
+    const walked = Math.hypot(this.px - this.guideX, this.py - this.guideY);
+    this.guideX = this.px;
+    this.guideY = this.py;
     // A pedestal's card takes the hint's place on screen, so the hint waits
     if (this.getNearbyPedestalInfo()) return;
     const doorsOpen = this.isCoop ? Boolean(this.netSnapshot?.doorsOpen) : this.doorsOpen;
@@ -3023,13 +3026,12 @@ export class EmberCryptEngine {
       doorsOpen,
       hasPedestal: unsold.some((pk) => pk.kind !== 'shrine'),
       hasCurse: unsold.some((pk) => pk.kind === 'shrine'),
-      moved: Math.hypot(this.px - this.guideX, this.py - this.guideY) > 0.2,
+      // A big jump is the hero being placed in a room, not a step
+      moved: walked > 0.2 && walked < 8,
       attacked: this.slashCooldown > 0,
       dashed: this.dashTimer > 0,
       bought: doorsOpen && unsold.length < pedestals.length,
     });
-    this.guideX = this.px;
-    this.guideY = this.py;
     if (saw) saveProgression(this.progression);
     if (this.guide.step !== step) this.emitHud();
   }
