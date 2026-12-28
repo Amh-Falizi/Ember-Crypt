@@ -3211,10 +3211,11 @@ export function getDoorGeometry(side: DoorSide): {
   }
 }
 
-export function getDoorSpawnPoint(entrySide: DoorSide): Vec2 {
+export function getDoorSpawnPoint(entrySide: DoorSide, intoShop = false): Vec2 {
   switch (entrySide) {
     case 'north':
-      return { x: 160, y: 48 };
+      // The merchant's stall stands in front of a shop's north wall
+      return { x: 160, y: intoShop ? 124 : 48 };
     case 'south':
       return { x: 160, y: 142 };
     case 'west':
@@ -3271,12 +3272,16 @@ export function rollChamberDoors(
   forcedBossKind?: BossKind,
   allowMerchantDoor = true,
   modifier: RunModifierId = 'standard',
-  bossProgress?: BossProgress
+  bossProgress?: BossProgress,
+  inShop = false
 ): ChamberDoorDef[] {
   const randPick = <T,>(arr: readonly T[]): T =>
     arr[Math.floor(Math.min(0.999999, Math.max(0, rng())) * arr.length)];
 
-  const allowedCurrentSides = ROOM_SHAPE_DEFS[currentShape].validDoorSides;
+  // The merchant's stall would hide a north exit
+  const allowedCurrentSides = ROOM_SHAPE_DEFS[currentShape].validDoorSides.filter(
+    (s) => !inShop || s !== 'north'
+  );
 
   if (isNextWaveBoss(currentWave, modifier)) {
     const bossKind = forcedBossKind ?? pickBossForWave(currentWave + 1, modifier, rng, bossProgress);

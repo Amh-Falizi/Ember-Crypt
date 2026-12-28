@@ -2137,7 +2137,8 @@ export class EmberCryptEngine {
     if (!target) return null;
     const headOffset = target.headOffsetY ?? 12;
     if (target.kind === 'merchant') {
-      return { x: MERCHANT_NPC_X, y: MERCHANT_NPC_Y - headOffset };
+      // Beside his shoulder: he is too tall for a bubble above his head
+      return { x: MERCHANT_NPC_X + 26, y: MERCHANT_NPC_Y - 4 };
     }
     if (target.kind === 'hero') {
       if (this.isCoop && this.netSnapshot) {
@@ -4289,7 +4290,8 @@ export class EmberCryptEngine {
       undefined,
       allowMerchantDoor && !this.inMerchantRoom,
       this.selectedModifier,
-      this.getBossProgress()
+      this.getBossProgress(),
+      this.inMerchantRoom
     );
     this.doorsOpen = true;
     this.shiftBlocks = this.shiftBlocks.map((b) =>
@@ -4350,7 +4352,7 @@ export class EmberCryptEngine {
     this.pickups = [];
     this.pedestalDeniedCooldown.clear();
 
-    const spawn = getDoorSpawnPoint(entrySide);
+    const spawn = getDoorSpawnPoint(entrySide, door.isMerchantDoor);
     this.px = spawn.x;
     this.py = spawn.y;
     this.knockX = 0;

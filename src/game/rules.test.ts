@@ -1284,5 +1284,16 @@ test('stepBoomerangBone decelerates outbound, reverses at apex, homes toward tar
   assert.equal(fallback.caught, true);
 });
 
-
-
+test('a shop never has an exit behind the merchant, and always has a way out', () => {
+  for (const entry of ['north', 'south', 'east', 'west'] as const) {
+    for (const wave of [2, 4, 5, 9]) {
+      for (let seed = 0; seed < 40; seed++) {
+        const doors = rollChamberDoors(
+          wave, 'crypt', 'octagon', entry, makeSeededRng(seed), undefined, false, 'standard', undefined, true
+        );
+        assert.ok(doors.length > 0);
+        assert.ok(doors.every((d) => d.side !== 'north' && d.side !== entry));
+      }
+    }
+  }
+});
