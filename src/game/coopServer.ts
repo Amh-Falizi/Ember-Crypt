@@ -107,6 +107,8 @@ import {
   rollPowerUpDrop,
   rollUpgradeChoices,
   ROOM_BOTTOM,
+  DASH_SECONDS,
+  DASH_SPEED,
   ROOM_LEFT,
   ROOM_RIGHT,
   ROOM_SHAPE_DEFS,
@@ -1948,7 +1950,7 @@ export class CoopRoom {
       if (p.dashBuffer > 0 && p.dashCooldown <= 0 && p.dashTimer <= 0) {
         p.dashBuffer = 0;
         p.dashCooldown = derived.dashCooldown;
-        p.dashTimer = 0.14;
+        p.dashTimer = DASH_SECONDS;
         p.invulnTimer = Math.max(p.invulnTimer, derived.dashInvuln);
         if (Math.abs(input.x) > 0.01 || Math.abs(input.y) > 0.01) {
           p.dashDirX = input.x;
@@ -2011,8 +2013,8 @@ export class CoopRoom {
       let vy = 0;
       if (p.dashTimer > 0) {
         p.dashTimer = Math.max(0, p.dashTimer - dt);
-        vx = p.dashDirX * 195;
-        vy = p.dashDirY * 195;
+        vx = p.dashDirX * DASH_SPEED;
+        vy = p.dashDirY * DASH_SPEED;
         if (derived.flameTrailLevel > 0) {
           p.flameDropTimer -= dt;
           if (p.flameDropTimer <= 0) {

@@ -34,7 +34,7 @@ run is available every day.
 - **Play anywhere** — keyboard, gamepad, and on-screen touch controls;
   installable as a PWA; retro chiptune-style sound effects and music.
 - **Your progress is yours** — save everything to a file from Options → Data and
-  load it on another device or in the offline version.
+  load it on another device or in the offline version, or reset it to start over.
 - **Offline and desktop builds** — play from a single standalone HTML file or
   build a Windows desktop app. See [PACKAGING.md](./PACKAGING.md).
 

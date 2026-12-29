@@ -7,6 +7,7 @@ import {
   MAX_BACKUP_BYTES,
   parseBackup,
   ProgressBackup,
+  resetProgress,
   restoreBackup,
 } from '../game/backup';
 import { GUIDE_STEPS } from '../game/guide';
@@ -137,6 +138,77 @@ const BackupSection: React.FC<{ canLoad: boolean }> = ({ canLoad }) => {
       {message && (
         <p className="text-ui-7 sm:text-ui-8 text-[#f7cf4f]" role="status">
           {message}
+        </p>
+      )}
+    </div>
+  );
+};
+
+const ResetProgressSection: React.FC<{ canReset: boolean }> = ({ canReset }) => {
+  const [confirming, setConfirming] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const reset = () => {
+    if (resetProgress()) {
+      window.location.reload();
+      return;
+    }
+    setFailed(true);
+    setConfirming(false);
+  };
+
+  return (
+    <div className="flex flex-col gap-2 pt-3 border-t border-[#2e223d]/80">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-ui-8 sm:text-ui-9 text-[#ff6b81]">RESET PROGRESS</span>
+        <span className="text-ui-6 sm:text-ui-7 text-[#9ea2b8] leading-relaxed">
+          {canReset
+            ? 'Start the whole game over (keeps settings)'
+            : 'To reset, open this from the title screen'}
+        </span>
+      </div>
+      {confirming ? (
+        <>
+          <p className="text-ui-7 sm:text-ui-8 text-[#f7cf4f] leading-relaxed" role="alert">
+            Erase all heroes, feats, codex pages, scores and saved runs? This cannot be undone. Save
+            to file first to keep a copy.
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              data-reset-confirm="true"
+              onClick={reset}
+              className="flex-1 py-2 text-ui-8 bg-[#c92a3e] text-[#fff8e7] shadow-[0_0_0_2px_#0d0814] hover:bg-[#df374d] cursor-pointer"
+            >
+              Erase All
+            </button>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setConfirming(false)}
+              className="pixel-btn-secondary px-3 py-2 text-ui-8"
+            >
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : (
+        <button
+          type="button"
+          data-reset-progress="true"
+          disabled={!canReset}
+          onClick={() => {
+            setFailed(false);
+            setConfirming(true);
+          }}
+          className="px-3 py-2 text-ui-8 bg-[#2a121a] text-[#ff6b81] shadow-[0_0_0_2px_#0d0814,inset_0_0_0_1px_#c92a3e] hover:bg-[#3f1924] cursor-pointer disabled:opacity-50 disabled:cursor-default"
+        >
+          Reset All Progress
+        </button>
+      )}
+      {failed && (
+        <p className="text-ui-7 sm:text-ui-8 text-[#f7cf4f]" role="status">
+          Could not reset. Your progress is unchanged
         </p>
       )}
     </div>
@@ -611,6 +683,8 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                   </div>
                 )}
               </div>
+
+              <ResetProgressSection canReset={hud.mode === 'title'} />
 
               <div className="pt-2 border-t border-[#2e223d]/80 flex items-center justify-between gap-3 empty:hidden">
                 <PWAInstallButton />

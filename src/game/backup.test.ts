@@ -1,7 +1,15 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBackup, describeBackup, getBackupFileName, parseBackup, restoreBackup } from './backup';
+import {
+  createBackup,
+  describeBackup,
+  getBackupFileName,
+  parseBackup,
+  resetProgress,
+  restoreBackup,
+} from './backup';
 import { createEmptyProgression, loadProgression, saveProgression } from './progression';
+import { loadRecords, saveRecords } from './rules';
 
 const store = new Map<string, string>();
 let failOn: string | null = null;
@@ -73,4 +81,35 @@ test('when storage fails halfway, the old progress stays', () => {
 
 test('backup files are named by date', () => {
   assert.equal(getBackupFileName(new Date(2027, 0, 5)), 'ember-crypt-progress-2027-01-05.json');
+});
+
+test('resetting progress keeps settings and controls, and clears the rest', () => {
+  const fresh = loadRecords();
+  saveRecords({ ...fresh, highScore: 900, bestWave: 12, selectedClass: 'mage', lastInitials: 'AMY',
+    musicVolume: 0.3, textSize: 'large', crt: false });
+  saveProgression({ ...createEmptyProgression(), totalRuns: 12, unlockedFeats: ['first_blood'], allClassesUnlocked: true });
+  store.set('ember_crypt_saved_run_v1', '{"wave":3}');
+  store.set('ember_crypt_saved_coop_v1', '{"wave":4}');
+  store.set('ember_crypt_local_controls_v1', '{"solo":{}}');
+  store.set('ember_crypt_local_roster_v1', '[]');
+  store.set('someone_elses_key', 'secret');
+
+  assert.equal(resetProgress(), true);
+  const records = loadRecords();
+  assert.deepEqual(records, { ...fresh, musicVolume: 0.3, textSize: 'large', crt: false });
+  assert.deepEqual(loadProgression(records.highScore > 0 || records.bestWave > 0), createEmptyProgression());
+  assert.equal(store.has('ember_crypt_saved_run_v1'), false);
+  assert.equal(store.has('ember_crypt_saved_coop_v1'), false);
+  assert.equal(store.get('ember_crypt_local_controls_v1'), '{"solo":{}}');
+  assert.equal(store.get('ember_crypt_local_roster_v1'), '[]');
+  assert.equal(store.get('someone_elses_key'), 'secret');
+});
+
+test('a reset that fails changes nothing, and one with nothing saved works', () => {
+  assert.equal(resetProgress(), true);
+  saveProgression({ ...createEmptyProgression(), totalRuns: 5 });
+  const before = new Map(store);
+  failOn = 'ember_crypt_records_v1';
+  assert.equal(resetProgress(), false);
+  assert.deepEqual(store, before);
 });

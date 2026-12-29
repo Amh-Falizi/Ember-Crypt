@@ -2,7 +2,7 @@ import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { CoopRoom } from './coopServer';
 import { EmberCryptEngine } from './engine';
-import { BOSS_KINDS, computeDerivedCombat } from './rules';
+import { BOSS_KINDS, DASH_SECONDS, computeDerivedCombat } from './rules';
 
 // ------------------------------------------------------------
 // Minimal browser stand-ins so the solo engine can run in Node
@@ -898,4 +898,21 @@ test('first-run guide: hints show once, wait behind a pedestal card, and can be 
   assert.ok(e.progression.guideSeen.includes('door'), 'remembered after closing the game');
   e.setGuideEnabled(true);
   assert.deepEqual(newEngine().progression.guideSeen, []);
+});
+
+test('a dash covers about 40 pixels at any screen rate and is safe throughout', () => {
+  for (const hz of [60, 120]) {
+    const e = newEngine();
+    e.startNewRun();
+    e.setChamberState('frost', 'hall', 'south');
+    Object.assign(e, { pillars: [], spikes: [], lava: [], props: [], px: 60, py: 96, facingAngle: 0 });
+    e.triggerVirtualDash();
+    for (let t = 0; t < hz * 0.4; t++) {
+      Object.assign(e, { enemies: [], pendingSpawns: ['slime'], spawnTimer: 9 });
+      e.update(1 / hz);
+    }
+    assert.ok(Math.abs(e.px - 100) < 3, `${hz} Hz dashed ${e.px - 60}`);
+    e.destroy();
+  }
+  assert.ok(DASH_SECONDS < computeDerivedCombat({}, 'knight').dashInvuln);
 });

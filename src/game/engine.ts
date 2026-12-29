@@ -196,6 +196,9 @@ import {
   ROOM_BOTTOM,
   ROOM_GRID_COLS,
   ROOM_GRID_ROWS,
+  DASH_SECONDS,
+  DASH_SPEED,
+  HERO_STRIDE,
   ROOM_LEFT,
   ROOM_RIGHT,
   ROOM_SHAPE_DEFS,
@@ -4809,7 +4812,7 @@ export class EmberCryptEngine {
     if (this.dashBuffer > 0 && this.dashCooldown <= 0 && this.dashTimer <= 0) {
       this.dashBuffer = 0;
       this.dashCooldown = derived.dashCooldown;
-      this.dashTimer = 0.14;
+      this.dashTimer = DASH_SECONDS;
       this.invulnTimer = Math.max(this.invulnTimer, derived.dashInvuln);
       if (Math.abs(input.x) > 0.01 || Math.abs(input.y) > 0.01) {
         this.dashDirX = input.x;
@@ -4864,9 +4867,8 @@ export class EmberCryptEngine {
     let vy = 0;
     if (this.dashTimer > 0) {
       this.dashTimer = Math.max(0, this.dashTimer - dt);
-      const dashSpeed = 195;
-      vx = this.dashDirX * dashSpeed;
-      vy = this.dashDirY * dashSpeed;
+      vx = this.dashDirX * DASH_SPEED;
+      vy = this.dashDirY * DASH_SPEED;
       this.dashTrailTimer -= dt;
       if (this.dashTrailTimer <= 0) {
         this.dashTrailTimer = 0.025;
@@ -8397,7 +8399,7 @@ export class EmberCryptEngine {
     } else if (this.pFlashTimer > 0.06) {
       variant = this.getHeroHurtSprite(this.facing);
     } else if (moving) {
-      const wf = Math.floor(this.walkDist / 4.2) % 4;
+      const wf = Math.floor(this.walkDist / HERO_STRIDE) % 4;
       if (this.facing === 'up') variant = heroSet.up[wf];
       else if (this.facing === 'left') variant = heroSet.sideFlip[wf];
       else if (this.facing === 'right') variant = heroSet.side[wf];
@@ -8952,7 +8954,7 @@ export class EmberCryptEngine {
         interp.x = p.x;
         interp.y = p.y;
         if (p.moving && !p.downed) {
-          interp.walkDist += moveDist + dt * 12;
+          interp.walkDist += Math.max(moveDist, dt * 12);
         }
       }
       if (p.downed) {
@@ -9377,7 +9379,7 @@ export class EmberCryptEngine {
           } else if (p.flash) {
             variant = this.getHeroHurtSprite(p.facing, p.classId ?? 'knight', p.slot, true);
           } else if (p.moving) {
-            const wf = Math.floor(interp.walkDist / 4.2) % 4;
+            const wf = Math.floor(interp.walkDist / HERO_STRIDE) % 4;
             variant =
               p.facing === 'up' ? heroSet.up[wf]
                 : p.facing === 'left' ? heroSet.sideFlip[wf]
