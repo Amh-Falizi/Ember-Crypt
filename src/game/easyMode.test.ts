@@ -26,8 +26,8 @@ test('easy mode has the same rooms with weaker enemies and softer hits', () => {
     assert.deepEqual(easy.spawns, normal.spawns);
     assert.ok(easy.hpScale < normal.hpScale);
   }
-  assert.equal(getHitDamage(3, 'easy'), 1);
-  assert.equal(getHitDamage(3, 'standard'), 3);
+  assert.equal(getHitDamage(3, 'easy', 12), 1);
+  assert.equal(getHitDamage(3, 'standard', 12), 3);
 });
 
 test('the heart upgrade is offered until the real limit in every modifier', () => {

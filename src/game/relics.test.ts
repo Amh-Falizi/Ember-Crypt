@@ -85,6 +85,7 @@ test('co-op: taking a relic gives it to the team and removes the other', () => {
 test('co-op: the hourglass saves one hero once', () => {
   const room = coop(['cracked_hourglass']);
   const [one, two] = [...room.players.values()] as any[];
+  room.wave = 12;
   room.damagePlayer(one, 99, 0, 0);
   assert.equal(one.downed, false);
   assert.equal(one.hp, 2);

@@ -232,8 +232,8 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     name: 'KNIGHT',
     weapon: 'BROADSWORD',
     role: 'TANK',
-    maxHp: 8,
-    maxHpCap: 14,
+    maxHp: 10,
+    maxHpCap: 16,
     speedMult: 1.0,
     dashCooldownMult: 1.0,
     attackStyle: 'melee',
@@ -251,8 +251,8 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     name: 'ROGUE',
     weapon: 'DAGGERS',
     role: 'BURST',
-    maxHp: 6,
-    maxHpCap: 10,
+    maxHp: 8,
+    maxHpCap: 12,
     speedMult: 1.28,
     dashCooldownMult: 0.68,
     attackStyle: 'melee',
@@ -270,8 +270,8 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     name: 'MAGE',
     weapon: 'STAFF',
     role: 'GLASS CANNON',
-    maxHp: 2,
-    maxHpCap: 6,
+    maxHp: 4,
+    maxHpCap: 8,
     speedMult: 0.94,
     dashCooldownMult: 1.08,
     attackStyle: 'projectile',
@@ -290,8 +290,8 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     name: 'ARCHER',
     weapon: 'LONGBOW',
     role: 'SKIRMISHER',
-    maxHp: 4,
-    maxHpCap: 8,
+    maxHp: 6,
+    maxHpCap: 10,
     speedMult: 1.08,
     dashCooldownMult: 0.94,
     attackStyle: 'projectile',
@@ -1251,8 +1251,41 @@ export function computeEnemyHpScale(
   const lvl = Math.max(1, Math.floor(playerLevel));
   const waveScale = 1 + (w - 1) * 0.11;
   const levelScale = 1 + (lvl - 1) * 0.05;
-  const bossBonus = isBoss ? 1 + (lvl - 1) * 0.04 : 1;
+  const bossBonus = isBoss
+    ? (1 + (lvl - 1) * 0.04) * (w <= FIRST_BOSS_WAVE ? FIRST_BOSS_HP_MULT : 1)
+    : 1;
   return waveScale * levelScale * bossBonus;
+}
+
+/** Up to this wave no hit takes more than half a heart, so a newcomer has time to learn. */
+const LAST_SOFT_HIT_WAVE = 7;
+const FIRST_BOSS_WAVE = 5;
+/** Half hearts given back after each cleared wave, up to and including this wave. */
+const WAVE_HEAL = 1;
+const LAST_HEAL_WAVE = 9;
+const FIRST_BOSS_HP_MULT = 0.75;
+const FIRST_VOLATILE_WAVE = 3;
+const FIRST_SHIELDBEARER_WAVE = 4;
+const FIRST_ELITE_WAVE = 3;
+const FIRST_CHAMPION_WAVE = 9;
+/** Foes start slower and are back to full pace by this wave. */
+const FULL_SPEED_WAVE = 7;
+const OPENING_SPEED = 0.8;
+
+/** How many foes may be up at once. Grows with the waves so a newcomer is not swarmed. */
+export function getMaxFoesAlive(wave: number, limit: number): number {
+  return Math.min(limit, 2 + Math.max(1, Math.floor(wave)));
+}
+
+/** Healing for clearing a wave: a breather early on, plus the Battle Mend upgrade. */
+export function getWaveClearHeal(wave: number, battleMend: number): number {
+  return battleMend + (wave <= LAST_HEAL_WAVE ? WAVE_HEAL : 0);
+}
+
+/** Pause between two arrivals. */
+export function getSpawnInterval(wave: number, base: number): number {
+  const opening = Math.max(0, FULL_SPEED_WAVE - wave) * 0.12;
+  return Math.max(base - 0.45, base - wave * 0.04) + opening;
 }
 
 export function buildWavePlan(
@@ -1266,7 +1299,9 @@ export function buildWavePlan(
   const spawns: EnemyKind[] = [];
   const spawnModifiers: SpawnModifier[] = [];
   const hpScale = computeEnemyHpScale(w, playerLevel, false) * getModifierEnemyHpMult(modifier);
-  const rawSpeedScale = Math.min(1.55, 1 + (w - 1) * 0.045);
+  const opening = Math.min(1, (w - 1) / (FULL_SPEED_WAVE - 1));
+  const rawSpeedScale =
+    Math.min(1.55, 1 + (w - 1) * 0.045) * (OPENING_SPEED + (1 - OPENING_SPEED) * opening);
   const speedScale = modifier === 'fast_waves' ? Math.min(1.85, rawSpeedScale * 1.22) : rawSpeedScale;
 
   if (isBossWave) {
@@ -1288,21 +1323,20 @@ export function buildWavePlan(
     return { wave: w, isBossWave, spawns, spawnModifiers, hpScale, speedScale };
   }
 
-  const baseCount = Math.min(14, 3 + Math.floor(w * 1.45));
+  const baseCount = Math.min(14, 3 + Math.floor(w * 0.95));
   const totalCount = modifier === 'fast_waves' ? Math.min(16, baseCount + 1) : baseCount;
   for (let i = 0; i < totalCount; i++) {
     if (w === 1) {
       spawns.push(i === totalCount - 1 ? 'bat' : 'slime');
     } else if (w === 2) {
-      if (i === totalCount - 1) spawns.push('volatile');
-      else spawns.push(i % 3 === 0 ? 'skeleton' : i % 3 === 1 ? 'bat' : 'slime');
+      spawns.push(i % 3 === 0 ? 'skeleton' : i % 3 === 1 ? 'bat' : 'slime');
     } else {
       const mod = (i + w) % 7;
       if (mod === 0 || mod === 1) spawns.push('slime');
       else if (mod === 2) spawns.push('skeleton');
       else if (mod === 3) spawns.push('bat');
-      else if (mod === 4) spawns.push('shieldbearer');
-      else if (mod === 5) spawns.push('volatile');
+      else if (mod === 4) spawns.push(w >= FIRST_SHIELDBEARER_WAVE ? 'shieldbearer' : 'skeleton');
+      else if (mod === 5) spawns.push(w >= FIRST_VOLATILE_WAVE ? 'volatile' : 'slime');
       else spawns.push(i % 2 === 0 ? 'slime' : 'skeleton');
     }
     spawnModifiers.push({ isElite: false, isChampion: false });
@@ -1311,14 +1345,14 @@ export function buildWavePlan(
   if (biome) addBiomeFoes(spawns, w, BIOME_FOES[biome]);
   addDeepFoes(spawns, w);
 
-  // Promote elite variants starting Wave 2, plus periodic mini-boss Champions
-  if (w >= 2 || modifier === 'hyper_gold') {
+  // Promote elite variants after the first waves, plus periodic mini-boss Champions
+  if (w >= FIRST_ELITE_WAVE || modifier === 'hyper_gold') {
     const bonusElites = modifier === 'hyper_gold' ? 2 : 0;
     const eliteQuota = Math.min(
       Math.max(1, Math.floor(totalCount / 2) + bonusElites),
-      1 + Math.floor(Math.max(0, w - 2) / 2) + bonusElites
+      1 + Math.floor(Math.max(0, w - FIRST_ELITE_WAVE) / 2) + bonusElites
     );
-    const hasChampion = w >= 3 && (w % 3 === 0 || w % 5 === 4);
+    const hasChampion = w >= FIRST_CHAMPION_WAVE && (w % 3 === 0 || w % 5 === 4);
     for (let i = 0; i < eliteQuota; i++) {
       const idx =
         i * 2 < totalCount
@@ -4275,14 +4309,14 @@ export function getModifierEnemyHpMult(modifier: RunModifierId): number {
   return modifier === 'easy' ? EASY_ENEMY_HP_MULT : 1;
 }
 
-/** On Easy no single hit takes more than half a heart. */
-export function getHitDamage(amount: number, modifier: RunModifierId): number {
-  return modifier === 'easy' ? Math.min(1, amount) : amount;
+/** On Easy, and in the first waves, no single hit takes more than half a heart. */
+export function getHitDamage(amount: number, modifier: RunModifierId, wave: number): number {
+  return modifier === 'easy' || wave <= LAST_SOFT_HIT_WAVE ? Math.min(1, amount) : amount;
 }
 
 /** How long a hero cannot be hurt again after a hit. */
 export function getHitInvulnSeconds(modifier: RunModifierId): number {
-  return modifier === 'easy' ? 1.4 : 0.85;
+  return modifier === 'easy' ? 1.4 : 1.1;
 }
 
 export const SHIELDBEARER_BLOCK_HALF_ARC = Math.PI * 0.42;
