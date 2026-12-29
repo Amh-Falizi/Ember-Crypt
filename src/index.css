@@ -22,7 +22,28 @@
     font-family: "Press Start 2P", ui-monospace, SFMono-Regular, Menlo, monospace;
     -webkit-font-smoothing: none;
     user-select: none;
+    -webkit-user-select: none;
+    /* No pull-to-refresh, swipe-back or double-tap zoom in the middle of a fight */
+    overscroll-behavior: none;
+    touch-action: manipulation;
   }
+}
+
+/* The biggest 16:9 picture that fits. dvh is the height that is really visible;
+   vh ignores the phone's address bar, which pushed the game off the edge. */
+.game-viewport {
+  max-width: min(100vw, calc(100vh * 16 / 9));
+  max-height: min(100vh, calc(100vw * 9 / 16));
+  max-width: min(100vw, calc(100dvh * 16 / 9));
+  max-height: min(100dvh, calc(100vw * 9 / 16));
+}
+
+/* On-screen buttons: a drifting thumb must never turn into a page scroll,
+   because the browser then cancels the press and the hero stops. */
+.touch-surface {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:focus-visible {

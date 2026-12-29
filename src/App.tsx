@@ -353,11 +353,11 @@ export default function App() {
   const comboAccent = hud.comboAccent ?? '#f4eedc';
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-[#0d0814] flex items-center justify-center font-pixel">
+    <main className="relative w-full h-full overflow-hidden bg-[#0d0814] flex items-center justify-center font-pixel">
       {/* Crisp 16:9 scaled pixel viewport */}
       <div className="relative w-full h-full flex items-center justify-center">
         <div
-          className="relative aspect-video w-full max-w-[min(100vw,calc(100vh*16/9))] max-h-[min(100vh,calc(100vw*9/16))] shadow-[0_0_0_3px_#1c1428,0_0_60px_rgba(13,8,20,0.95)]"
+          className="relative aspect-video w-full game-viewport shadow-[0_0_0_3px_#1c1428,0_0_60px_rgba(13,8,20,0.95)]"
           data-testid="game-viewport"
         >
           {/* Isolated 320x180 internal pixel-art canvas */}

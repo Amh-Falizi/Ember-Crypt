@@ -125,7 +125,7 @@ export function getGuideText(
       return move === 'ARROWS' ? 'Arrow keys to move' : `${move} or arrow keys to move`;
     }
     case 'attack':
-      if (input === 'touch') return 'Tap A to attack';
+      if (input === 'touch') return 'Tap or hold A to attack';
       return `${input === 'pad' ? formatPadButton(pad.attack) : formatKeyCode(keys.attack)} to attack`;
     case 'dash': {
       const tail = 'to dash. Nothing can hurt you during a dash';
