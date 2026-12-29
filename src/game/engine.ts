@@ -328,7 +328,7 @@ import {
   SpriteBank,
   SpriteVariant,
 } from './sprites';
-import { BOSS_FRAME, FOE_FRAME, getFoeHeight, getFoeSprite, type FoeFrame } from './foeSprites';
+import { BOSS_FRAME, FOE_FRAME, getFoeHeight, getFoeSprite, type FoeFrame, type FoePose } from './foeSprites';
 
 const DEFEAT_DURATION_SECONDS = 2.6;
 const DEFEAT_REDUCED_DURATION_SECONDS = 1.0;
@@ -344,6 +344,19 @@ type FoeDrawData = Pick<
 
 /** How long the shieldbearer's cut mark shows, from the moment he hits. */
 const FOE_CUT_SECONDS = 0.2;
+const WALK_CYCLE = ['idle0', 'idle1', 'idle2', 'idle3'] as const;
+/** How long the pictures of an attack stay up: drawing back, the swing, and the follow-through. */
+const FOE_DRAW_BACK_SECONDS = 0.14;
+const FOE_STRIKE_SECONDS = 0.08;
+const FOE_FOLLOW_SECONDS = 0.28;
+
+/** One hop of a slime: gathers itself, springs up, hangs in the air, comes down. */
+function getHopFrame(phase: number): FoePose {
+  const height = Math.sin(phase);
+  if (height > 0.8) return 'idle0';
+  if (height < -0.1) return 'idle1';
+  return Math.cos(phase) > 0 ? 'idle2' : 'idle3';
+}
 
 /** Puts a boss's speech bubble above its head. */
 const BOSS_SPEECH_OFFSET = 50;
@@ -712,6 +725,8 @@ export class EmberCryptEngine {
 
   private nextId = 1;
   private attackTokenCount = 0;
+  /** When each foe last changed what it is doing. Looks only. */
+  private foeMotions = new Map<number, { state: EnemyEntity['state']; since: number; struck: boolean }>();
 
   // Player state
   private px = 160;
@@ -8086,6 +8101,7 @@ export class EmberCryptEngine {
 
   private drawBossSprite(
     ctx: CanvasRenderingContext2D,
+    id: number,
     bossKind: BossKind | undefined,
     state: EnemyEntity['state'],
     flash: boolean,
@@ -8135,13 +8151,7 @@ export class EmberCryptEngine {
       ? dyingProgress < 0.45
         ? 'defeat0'
         : 'defeat1'
-      : state === 'telegraph'
-        ? 'windup'
-        : state === 'idle'
-          ? Math.floor(this.elapsedTime * 4.5) % 2 === 0
-            ? 'idle0'
-            : 'idle1'
-          : state;
+      : (this.getAttackPose(id, state) ?? WALK_CYCLE[Math.floor(this.elapsedTime * 6.5) % 4]);
     const v = getFoeSprite(bk, frame);
     const shakeX = dying
       ? Math.round(Math.sin(this.elapsedTime * 55) * (1.8 * (1 - dyingProgress * 0.5)))
@@ -8557,31 +8567,61 @@ export class EmberCryptEngine {
     }
   }
 
+  /**
+   * Plays an attack in order. Most foes strike at the moment their windup ends, so the blow is
+   * shown over the start of what follows it.
+   */
+  private getAttackPose(id: number, state: EnemyEntity['state']): FoePose | null {
+    let motion = this.foeMotions.get(id);
+    if (motion?.state !== state) {
+      if (this.foeMotions.size > 80) this.foeMotions.clear();
+      motion = { state, since: this.elapsedTime, struck: motion?.state === 'telegraph' && state !== 'telegraph' };
+      this.foeMotions.set(id, motion);
+    }
+    const age = this.elapsedTime - motion.since;
+    if (state === 'telegraph') return age < FOE_DRAW_BACK_SECONDS ? 'windup' : 'windup1';
+    if (motion.struck && age < FOE_STRIKE_SECONDS) return 'attack';
+    if (motion.struck && age < FOE_FOLLOW_SECONDS) return 'attack1';
+    return state === 'idle' ? null : state === 'attack' ? 'attack1' : 'recover';
+  }
+
   /** Which drawing shows what this enemy is doing. */
   private getFoeFrame(e: FoeDrawData, dyingProgress: number): FoeFrame {
     if (dyingProgress >= 0) return dyingProgress < 0.5 ? 'defeat0' : 'defeat1';
+    const flip = (speed: number) => Math.floor(this.elapsedTime * speed + e.id) % 2 === 0;
     switch (e.kind) {
       case 'slime':
       case 'miniSlime':
-        return e.lunging ? 'windup' : Math.sin(e.hopPhase) > 0.15 ? 'idle0' : 'idle1';
-      case 'volatile':
-        return (e.fuseTimer ?? 0) > 0 ? 'windup' : Math.sin(e.hopPhase) > 0.1 ? 'idle0' : 'idle1';
+        return e.lunging ? 'attack' : getHopFrame(e.hopPhase);
+      case 'volatile': {
+        // Throbs faster and faster until it bursts
+        const fuse = e.fuseTimer ?? 0;
+        if (fuse > 0) return Math.sin(fuse * fuse * 30) > 0 ? 'windup1' : 'windup';
+        return getHopFrame(e.hopPhase);
+      }
       case 'shieldbearer': {
         const left = (e.swingTimer ?? 0) / SHIELDBEARER_SWING_SECONDS;
-        if (left > 0) return left > 0.9 ? 'windup' : left > 0.4 ? 'attack' : 'recover';
-        return Math.floor(this.elapsedTime * 5 + e.id) % 2 === 0 ? 'idle0' : 'idle1';
+        // His touch already hurt, so there is no time to draw back slowly
+        if (left > 0) return left > 0.92 ? 'windup1' : left > 0.72 ? 'attack' : left > 0.3 ? 'attack1' : 'recover';
+        return WALK_CYCLE[Math.floor(this.elapsedTime * 7 + e.id) % 4];
       }
       case 'rimeRam':
-        if (e.state === 'telegraph') return Math.floor(this.elapsedTime * 8) % 2 === 0 ? 'windup' : 'windup1';
-        if (e.state === 'attack') return Math.floor(this.elapsedTime * 11) % 2 === 0 ? 'attack' : 'attack1';
+        if (e.state === 'telegraph') return flip(8) ? 'windup' : 'windup1';
+        if (e.state === 'attack') return flip(11) ? 'attack' : 'attack1';
+        if (e.state === 'recover') return 'recover';
+        break;
+      case 'bat':
+        // Beats its wings hard all through the dive
+        if (e.state === 'attack') return flip(16) ? 'attack' : 'attack1';
     }
-    if (e.state === 'telegraph') return 'windup';
-    if (e.state !== 'idle') return e.state;
+    const pose = this.getAttackPose(e.id, e.state);
+    if (pose) return pose;
     if (e.kind === 'skeleton' || e.kind === 'bat') {
-      const speed = e.kind === 'bat' ? 12 : 6;
-      return Math.floor(this.elapsedTime * speed + e.id) % 2 === 0 ? 'idle0' : 'idle1';
+      const speed = e.kind === 'bat' ? 18 : 8;
+      return WALK_CYCLE[Math.floor(this.elapsedTime * speed + e.id) % 4];
     }
-    return Math.sin(e.hopPhase) > 0 ? 'idle0' : 'idle1';
+    const phase = ((e.hopPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    return WALK_CYCLE[Math.floor(phase / (Math.PI / 2)) % 4];
   }
 
   /** The mark of the shieldbearer's sword, on top of everyone so the hero does not hide it. */
@@ -8769,7 +8809,7 @@ export class EmberCryptEngine {
     if (e.kind === 'boss') {
       // The Tyrant's ground marks are its warning, so it skips the windup flicker
       const bossFlash = e.bossKind === 'ember_tyrant' ? e.flashTimer > 0 : flash;
-      this.drawBossSprite(ctx, e.bossKind, e.state, bossFlash, e.x, e.y, dyingProgress, e.spawnAnimTimer ?? 0, [
+      this.drawBossSprite(ctx, e.id, e.bossKind, e.state, bossFlash, e.x, e.y, dyingProgress, e.spawnAnimTimer ?? 0, [
         { x: this.px, y: this.py },
       ]);
     } else {
@@ -9297,7 +9337,7 @@ export class EmberCryptEngine {
             const spawnT = this.coopBossSpawnTimers.get(e.id) ?? 0;
             const bossFlash = e.bossKind === 'ember_tyrant' ? e.flash : flash;
             const heroes = snap.players.map((p) => this.interpPlayers.get(p.id) ?? p);
-            this.drawBossSprite(ctx, e.bossKind, e.state, bossFlash, interp.x, interp.y, dyingProgress, spawnT, heroes);
+            this.drawBossSprite(ctx, e.id, e.bossKind, e.state, bossFlash, interp.x, interp.y, dyingProgress, spawnT, heroes);
           } else {
             const lunging = Math.sin(e.hopPhase) > 0.65;
             this.drawFoe(ctx, e.kind, { ...e, lunging }, interp.x, interp.y, dyingProgress, e.flash);
