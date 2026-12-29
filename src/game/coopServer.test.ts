@@ -163,13 +163,13 @@ test('CoopRoom supports mixed classes, ranged weapons with no friendly fire, and
   const rogue = room.addPlayer('r1', 'Shade', 'rogue')!;
 
   assert.equal(knight.classId, 'knight');
-  assert.equal(knight.maxHp, 8);
+  assert.equal(knight.maxHp, 10);
   assert.equal(mage.classId, 'mage');
-  assert.equal(mage.maxHp, 2);
+  assert.equal(mage.maxHp, 4);
   assert.equal(archer.classId, 'archer');
-  assert.equal(archer.maxHp, 4);
+  assert.equal(archer.maxHp, 6);
   assert.equal(rogue.classId, 'rogue');
-  assert.equal(rogue.maxHp, 6);
+  assert.equal(rogue.maxHp, 8);
 
   // Position knight directly in front of mage so bolt passes over teammate
   mage.x = 120;
@@ -378,8 +378,8 @@ test('CoopRoom filters max_heart when all players are capped and exposes pending
   const room = new CoopRoom('LCAP');
   const knight = room.addPlayer('k1', 'Arthur', 'knight')!;
   const mage = room.addPlayer('m1', 'Merlin', 'mage')!;
-  knight.maxHp = 14;
-  mage.maxHp = 6;
+  knight.maxHp = 16;
+  mage.maxHp = 8;
 
   assert.equal(room.getPendingLevelUpEvent(), null);
 
@@ -466,14 +466,14 @@ test('CoopRoom caps mid-run joiner HP to per-class maxHpCap when bonusMaxHp is a
   const rogue = room.addPlayer('r1', 'Shade', 'rogue')!;
   const knight = room.addPlayer('k1', 'Arthur', 'knight')!;
 
-  assert.equal(mage.maxHp, 6);
-  assert.equal(mage.hp, 6);
-  assert.equal(archer.maxHp, 8);
-  assert.equal(archer.hp, 8);
-  assert.equal(rogue.maxHp, 10);
-  assert.equal(rogue.hp, 10);
-  assert.equal(knight.maxHp, 14);
-  assert.equal(knight.hp, 14);
+  assert.equal(mage.maxHp, 8);
+  assert.equal(mage.hp, 8);
+  assert.equal(archer.maxHp, 10);
+  assert.equal(archer.hp, 10);
+  assert.equal(rogue.maxHp, 12);
+  assert.equal(rogue.hp, 12);
+  assert.equal(knight.maxHp, 16);
+  assert.equal(knight.hp, 16);
 });
 
 test('CoopRoom clears pendingSlashes, dashTimer, and input buffers across chamber doors', () => {
@@ -1373,8 +1373,8 @@ test('CoopRoom applies Run Modifiers (boss_rush and glass_cannon) and records mo
 
   const gcRoom = new CoopRoom('GC01', { modifier: 'glass_cannon' });
   const gp = gcRoom.addPlayer('h1', 'Glass', 'knight')!;
-  assert.equal(gp.maxHp, 4);
-  assert.equal(gp.hp, 4);
+  assert.equal(gp.maxHp, 5);
+  assert.equal(gp.hp, 5);
   assert.equal(gcRoom.getSnapshot().modifier, 'glass_cannon');
 });
 

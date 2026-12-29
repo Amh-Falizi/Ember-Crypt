@@ -113,6 +113,9 @@ import {
   applyModifierMaxHp,
   getHitDamage,
   getHitInvulnSeconds,
+  getMaxFoesAlive,
+  getSpawnInterval,
+  getWaveClearHeal,
   getModifierEnemyHpMult,
   computeShatterDamage,
   computeThermalShockDamage,
@@ -4644,11 +4647,11 @@ export class EmberCryptEngine {
   private updateWaveSpawns(dt: number): void {
     if (this.pendingSpawns.length > 0) {
       this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0 && this.enemies.length < 10) {
+      if (this.spawnTimer <= 0 && this.enemies.length < getMaxFoesAlive(this.wave, 10)) {
         const nextKind = this.pendingSpawns.shift()!;
         const mod = this.pendingSpawnModifiers.shift() ?? { isElite: false, isChampion: false };
         this.spawnEnemy(nextKind, undefined, undefined, undefined, mod.isElite, mod.isChampion);
-        const baseInterval = nextKind === 'boss' ? 1.0 : Math.max(0.45, 0.9 - this.wave * 0.04);
+        const baseInterval = nextKind === 'boss' ? 1.0 : getSpawnInterval(this.wave, 0.9);
         this.spawnTimer =
           this.selectedModifier === 'fast_waves' ? Math.max(0.25, baseInterval * 0.6) : baseInterval;
       }
@@ -4667,7 +4670,7 @@ export class EmberCryptEngine {
         if (!this.waveTookDamage) {
           this.announceFeat('unscathed_wave');
         }
-        const mend = this.stats.upgrades.battle_mend ?? 0;
+        const mend = getWaveClearHeal(this.wave, this.stats.upgrades.battle_mend ?? 0);
         if (mend > 0 && canHeal(this.stats, this.selectedModifier)) {
           this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + mend);
           this.playSkillFx({ fx: 'mend', x: this.px, y: this.py });
@@ -5748,7 +5751,7 @@ export class EmberCryptEngine {
   private damagePlayer(amount: number, fromX: number, fromY: number): void {
     if (this.defeatActive || this.invulnTimer > 0 || this.mode !== 'playing') return;
 
-    amount = getHitDamage(amount, this.selectedModifier);
+    amount = getHitDamage(amount, this.selectedModifier, this.wave);
     this.waveTookDamage = true;
     if (this.stats.hp <= amount && spendHourglass(this.relics)) {
       this.stats.hp = Math.min(this.stats.maxHp, HOURGLASS_HP);

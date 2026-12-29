@@ -505,7 +505,7 @@ test('solo: relics are taken one at a time, survive a resume, and a used hourgla
   assert.deepEqual(e.progression.discoveredRelics, [offers[0].relicId], 'kept in the codex');
 
   e.relics = ['cracked_hourglass'];
-  e.beginWave(6);
+  e.beginWave(12);
   e.invulnTimer = 0;
   e.damagePlayer(99, 0, 0);
   assert.equal(e.stats.hp, 2);
@@ -581,6 +581,7 @@ test('solo: ward, thorns, charged attack, falling embers and mending work', () =
   assert.ok(struck.hp < 500);
 
   reset({ battle_mend: 2 });
+  e.wave = 11;
   e.stats.hp = 3;
   for (let t = 0; t < 1.3; t += 0.1) e.updateWaveSpawns(0.1);
   assert.equal(e.stats.hp, 5);

@@ -39,6 +39,9 @@ import {
   applyModifierMaxHp,
   getHitDamage,
   getHitInvulnSeconds,
+  getMaxFoesAlive,
+  getSpawnInterval,
+  getWaveClearHeal,
   getModifierEnemyHpMult,
   computeShatterDamage,
   computeThermalShockDamage,
@@ -1708,11 +1711,11 @@ export class CoopRoom {
   private updateWaveSpawns(dt: number): void {
     if (this.pendingSpawns.length > 0) {
       this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0 && this.enemies.length < 14) {
+      if (this.spawnTimer <= 0 && this.enemies.length < getMaxFoesAlive(this.wave, 14) + this.players.size - 1) {
         const nextKind = this.pendingSpawns.shift()!;
         const mod = this.pendingSpawnModifiers.shift() ?? { isElite: false, isChampion: false };
         this.spawnEnemy(nextKind, undefined, undefined, undefined, mod.isElite, mod.isChampion);
-        const baseInterval = nextKind === 'boss' ? 0.9 : Math.max(0.4, 0.85 - this.wave * 0.04);
+        const baseInterval = nextKind === 'boss' ? 0.9 : getSpawnInterval(this.wave, 0.85);
         this.spawnTimer = this.modifier === 'fast_waves' ? Math.max(0.24, baseInterval * 0.6) : baseInterval;
       }
       return;
@@ -1728,7 +1731,7 @@ export class CoopRoom {
       const clearWait = this.modifier === 'fast_waves' ? 0.72 : 1.15;
       if (this.waveClearDelay >= clearWait) {
         for (const p of this.getLivingPlayers()) {
-          const mend = this.getPlayerUpgrades(p).battle_mend ?? 0;
+          const mend = getWaveClearHeal(this.wave, this.getPlayerUpgrades(p).battle_mend ?? 0);
           if (mend <= 0 || !canHeal(p, this.modifier)) continue;
           p.hp = Math.min(p.maxHp, p.hp + mend);
           this.pendingEvents.push({ type: 'skill_fx', fx: 'mend', x: p.x, y: p.y });
@@ -2705,7 +2708,7 @@ export class CoopRoom {
 
   private damagePlayer(p: ServerPlayer, amount: number, fromX: number, fromY: number): void {
     if (p.invulnTimer > 0 || p.downed || this.phase !== 'playing') return;
-    amount = getHitDamage(amount, this.modifier);
+    amount = getHitDamage(amount, this.modifier, this.wave);
     if (p.hp <= amount && spendHourglass(this.relics)) {
       p.hp = Math.min(p.maxHp, HOURGLASS_HP);
       p.flashTimer = 0.18;

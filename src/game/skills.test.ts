@@ -90,6 +90,7 @@ test('Battle Mend heals after a wave, once, and not in a run without healing', (
   for (const [modifier, healed] of [['standard', 1], ['no_hearts', 0]] as const) {
     const { room, hero } = arena({ battle_mend: 1 });
     room.modifier = modifier;
+    room.wave = 11;
     hero.hp = 3;
     for (let t = 0; t < 1.3; t += 0.1) room.updateWaveSpawns(0.1);
     assert.equal(hero.hp, 3 + healed);

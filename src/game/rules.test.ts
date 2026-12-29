@@ -50,6 +50,10 @@ import {
   getDoorSpawnPoint,
   getDoorwayAprons,
   getEnemyBaseStats,
+  getHitDamage,
+  getMaxFoesAlive,
+  getSpawnInterval,
+  getWaveClearHeal,
   getLavaEnemyBurnDamage,
   getMeleeStrikeSpecs,
   getMerchantRerollCost,
@@ -158,7 +162,7 @@ test('buildWavePlan spawns Crypt Knight boss every 5th wave and scales difficult
   const w1 = buildWavePlan(1);
   assert.equal(w1.isBossWave, false);
   assert.ok(w1.spawns.includes('slime'));
-  assert.ok(w1.spawns.length >= 4);
+  assert.ok(w1.spawns.length >= 3);
 
   const w5 = buildWavePlan(5);
   assert.equal(w5.isBossWave, true);
@@ -197,7 +201,7 @@ test('applyUpgrade max_heart increases max HP and heals 2 half-hearts', () => {
   let stats = createInitialStats();
   stats = { ...stats, hp: 5 };
   stats = applyUpgrade(stats, 'max_heart');
-  assert.equal(stats.maxHp, 10);
+  assert.equal(stats.maxHp, 12);
   assert.equal(stats.hp, 7);
   assert.equal(stats.upgrades.max_heart, 1);
 });
@@ -354,14 +358,14 @@ test('all four character classes have distinct weapon stats and sanitize safely'
   const mage = computeDerivedCombat({}, 'mage');
   const archer = computeDerivedCombat({}, 'archer');
 
-  assert.equal(CLASS_DEFS.knight.maxHp, 8);
-  assert.equal(CLASS_DEFS.knight.maxHpCap, 14);
-  assert.equal(CLASS_DEFS.rogue.maxHp, 6);
-  assert.equal(CLASS_DEFS.rogue.maxHpCap, 10);
-  assert.equal(CLASS_DEFS.archer.maxHp, 4);
-  assert.equal(CLASS_DEFS.archer.maxHpCap, 8);
-  assert.equal(CLASS_DEFS.mage.maxHp, 2);
-  assert.equal(CLASS_DEFS.mage.maxHpCap, 6);
+  assert.equal(CLASS_DEFS.knight.maxHp, 10);
+  assert.equal(CLASS_DEFS.knight.maxHpCap, 16);
+  assert.equal(CLASS_DEFS.rogue.maxHp, 8);
+  assert.equal(CLASS_DEFS.rogue.maxHpCap, 12);
+  assert.equal(CLASS_DEFS.archer.maxHp, 6);
+  assert.equal(CLASS_DEFS.archer.maxHpCap, 10);
+  assert.equal(CLASS_DEFS.mage.maxHp, 4);
+  assert.equal(CLASS_DEFS.mage.maxHpCap, 8);
   assert.ok(CLASS_DEFS.mage.maxHp < CLASS_DEFS.archer.maxHp);
   assert.ok(CLASS_DEFS.archer.maxHp < CLASS_DEFS.rogue.maxHp);
   assert.ok(CLASS_DEFS.rogue.maxHp < CLASS_DEFS.knight.maxHp);
@@ -493,26 +497,44 @@ test('computeEnemyHpScale scales with both wave and player level with extra boss
   const higherWave = computeEnemyHpScale(4, 1, false);
   const higherLvl = computeEnemyHpScale(1, 4, false);
   const both = computeEnemyHpScale(4, 4, false);
-  const bossLvl = computeEnemyHpScale(5, 4, true);
-  const regularSame = computeEnemyHpScale(5, 4, false);
+  const bossLvl = computeEnemyHpScale(10, 4, true);
+  const regularSame = computeEnemyHpScale(10, 4, false);
 
   assert.equal(base, 1);
   assert.ok(higherWave > base);
   assert.ok(higherLvl > base);
   assert.ok(both > higherWave && both > higherLvl);
   assert.ok(bossLvl > regularSame);
+  assert.ok(computeEnemyHpScale(5, 4, true) < computeEnemyHpScale(5, 4, false), 'the first boss is softer');
 });
 
-test('buildWavePlan spawns elites on wave 2+, champions on milestone waves, and applyEliteModifiers boosts stats', () => {
+test('the first waves ease a newcomer in and the pressure keeps rising', () => {
+  for (let w = 2; w <= 14; w++) {
+    if (w % 5 === 0 || (w - 1) % 5 === 0) continue;
+    assert.ok(buildWavePlan(w).spawns.length >= buildWavePlan(w - 1).spawns.length, `wave ${w} size`);
+    assert.ok(buildWavePlan(w).speedScale > buildWavePlan(w - 1).speedScale, `wave ${w} speed`);
+  }
+  assert.ok(![1, 2].some((w) => buildWavePlan(w).spawns.includes('volatile')));
+  assert.ok(getMaxFoesAlive(1, 10) <= 3);
+  assert.equal(getMaxFoesAlive(20, 10), 10);
+  assert.ok(getSpawnInterval(1, 0.9) > getSpawnInterval(6, 0.9));
+  assert.equal(getHitDamage(3, 'standard', 1), 1);
+  assert.equal(getHitDamage(3, 'standard', 12), 3);
+  assert.equal(getWaveClearHeal(1, 0), 1);
+  assert.equal(getWaveClearHeal(12, 2), 2);
+});
+
+test('buildWavePlan spawns elites on wave 3+, champions on milestone waves, and applyEliteModifiers boosts stats', () => {
   const w1 = buildWavePlan(1, 1);
   assert.equal(w1.spawnModifiers.some((m) => m.isElite || m.isChampion), false);
 
   const w2 = buildWavePlan(2, 2);
-  assert.ok(w2.spawnModifiers.some((m) => m.isElite));
-  assert.equal(w2.spawnModifiers.some((m) => m.isChampion), false);
+  assert.equal(w2.spawnModifiers.some((m) => m.isElite || m.isChampion), false);
 
   const w3 = buildWavePlan(3, 3);
-  assert.ok(w3.spawnModifiers.some((m) => m.isChampion));
+  assert.ok(w3.spawnModifiers.some((m) => m.isElite));
+  assert.equal(w3.spawnModifiers.some((m) => m.isChampion), false);
+  assert.ok(buildWavePlan(9, 3).spawnModifiers.some((m) => m.isChampion));
   assert.ok(w3.hpScale > buildWavePlan(3, 1).hpScale);
 
   const base = getEnemyBaseStats('skeleton', 1, 1);
