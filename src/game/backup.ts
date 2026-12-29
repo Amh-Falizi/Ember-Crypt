@@ -98,3 +98,34 @@ export function restoreBackup(backup: ProgressBackup): boolean {
     return false;
   }
 }
+
+/** Everything in the saved records that is progress and not a setting. */
+const RECORD_PROGRESS_FIELDS = [
+  'highScore',
+  'bestWave',
+  'selectedClass',
+  'lastInitials',
+  'highScores',
+  'highScoresByModifier',
+];
+
+/**
+ * Starts the game over: scores, heroes, feats, codex and saved runs go, while
+ * settings, controls and co-op seats stay. On failure nothing changes.
+ */
+export function resetProgress(): boolean {
+  const kept = parseBackup(createBackup())?.data ?? {};
+  const settings = Object.fromEntries(
+    Object.entries(kept.ember_crypt_records_v1 ?? {}).filter(
+      ([field]) => !RECORD_PROGRESS_FIELDS.includes(field)
+    )
+  );
+  return restoreBackup({
+    savedAt: 0,
+    data: {
+      ember_crypt_records_v1: settings,
+      ember_crypt_local_controls_v1: kept.ember_crypt_local_controls_v1,
+      ember_crypt_local_roster_v1: kept.ember_crypt_local_roster_v1,
+    },
+  });
+}

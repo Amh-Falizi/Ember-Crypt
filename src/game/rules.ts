@@ -10,6 +10,14 @@ export const ROOM_TOP = 32;
 export const ROOM_RIGHT = 304;
 export const ROOM_BOTTOM = 160;
 
+/** Hero walking speed in pixels per second, before class and upgrade bonuses. */
+export const HERO_WALK_SPEED = 61;
+/** Pixels a hero covers per walking picture, so the feet match the ground. */
+export const HERO_STRIDE = 7.6;
+/** A dash covers about 40 pixels. It must stay shorter than `dashInvuln`. */
+export const DASH_SPEED = 240;
+export const DASH_SECONDS = 0.16;
+
 export type GameMode = 'title' | 'playing' | 'paused' | 'upgrade' | 'gameover';
 
 export type EnemyKind =
@@ -253,7 +261,7 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     role: 'BURST',
     maxHp: 8,
     maxHpCap: 12,
-    speedMult: 1.28,
+    speedMult: 1.22,
     dashCooldownMult: 0.68,
     attackStyle: 'melee',
     baseDamage: 15,
@@ -472,7 +480,7 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
   {
     id: 'swift_boots',
     name: 'SWIFT BOOTS',
-    desc: '+18% move speed & shorter dash',
+    desc: '+16% move speed & quicker dash',
     accent: '#6de058',
     maxLevel: 3,
   },
@@ -1078,7 +1086,7 @@ export function computeDerivedCombat(
   const hasEmberTithe = activeCurses.includes('ember_tithe');
   const hasGildedGamble = activeCurses.includes('gilded_gamble');
 
-  const baseMoveSpeed = 68 * cls.speedMult * (1 + swift * 0.16);
+  const baseMoveSpeed = HERO_WALK_SPEED * cls.speedMult * (1 + swift * 0.16);
   const moveSpeed = isHaste ? baseMoveSpeed * 1.2 : baseMoveSpeed;
 
   const baseDamage =
