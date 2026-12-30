@@ -29,13 +29,23 @@
   }
 }
 
-/* The biggest 16:9 picture that fits. dvh is the height that is really visible;
-   vh ignores the phone's address bar, which pushed the game off the edge. */
+/* The visible part of the screen, measured in screenSize.ts */
+#root {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--app-width, 100%);
+  height: var(--app-height, 100%);
+}
+
+/* The biggest 16:9 picture that fits */
 .game-viewport {
-  max-width: min(100vw, calc(100vh * 16 / 9));
-  max-height: min(100vh, calc(100vw * 9 / 16));
-  max-width: min(100vw, calc(100dvh * 16 / 9));
-  max-height: min(100dvh, calc(100vw * 9 / 16));
+  max-width: min(100%, calc(var(--app-height, 100vh) * 16 / 9));
+}
+
+/* Screens that show everything at once shrink on a phone held sideways */
+.fit-short {
+  zoom: var(--short-scale, 1);
 }
 
 /* On-screen buttons: a drifting thumb must never turn into a page scroll,

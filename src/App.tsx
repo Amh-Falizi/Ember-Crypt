@@ -381,7 +381,7 @@ export default function App() {
           {/* Active Gameplay Perimeter HUD (leaves central playfield >=85% clear) */}
           {hud.mode === 'playing' && (
             <div
-              className="pointer-events-none sm:absolute sm:inset-0 sm:flex sm:flex-col sm:justify-between sm:p-3.5 transition-opacity duration-150"
+              className="fit-short pointer-events-none sm:absolute sm:inset-0 sm:flex sm:flex-col sm:justify-between sm:p-3.5 transition-opacity duration-150"
               style={{
                 opacity: hud.defeating
                   ? Math.max(0, 1 - (hud.defeatProgress ?? 0) * 1.9)
