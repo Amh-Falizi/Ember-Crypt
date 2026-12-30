@@ -18,6 +18,7 @@ import {
   sanitizeInitials,
   UPGRADE_POOL,
   UpgradeId,
+  HERO_WALK_SPEED,
 } from '../game/rules';
 import { MAX_RELICS, RELIC_DEFS, RelicId } from '../game/relics';
 import {
@@ -391,7 +392,7 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
       aria-modal="true"
       aria-label="High Scores"
     >
-      <div className="pixel-panel-gold w-full max-w-lg p-4 sm:p-5 flex flex-col gap-4">
+      <div className="pixel-panel-gold w-full max-w-lg max-h-full overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-xs sm:text-base text-[#f7cf4f] pixel-text-shadow">
             LEADERBOARDS
@@ -455,7 +456,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   const dailyConfig = hud.dailyConfig ?? null;
 
   return (
-    <div className="fixed inset-0 sm:absolute flex flex-col items-center justify-between py-6 px-4 sm:py-7 bg-gradient-to-b from-[#0d0814]/65 via-[#0d0814]/15 to-[#0d0814]/82 sm:from-[#0d0814]/52 sm:via-transparent sm:to-[#0d0814]/72 pointer-events-auto">
+    <div className="fit-short fixed inset-0 sm:absolute flex flex-col items-center justify-between py-6 px-4 sm:py-7 bg-gradient-to-b from-[#0d0814]/65 via-[#0d0814]/15 to-[#0d0814]/82 sm:from-[#0d0814]/52 sm:via-transparent sm:to-[#0d0814]/72 pointer-events-auto">
       {/* Top record readout */}
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-ui-9 sm:text-xs text-[#f4eedc]/95 pixel-text-shadow tabular-nums">
         <span>BEST WAVE {hud.bestWave > 0 ? hud.bestWave : '—'}</span>
@@ -568,7 +569,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
 
         <div className="flex flex-col items-center gap-1">
-          <p className="hidden sm:block text-ui-10 text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
+          <p className="hidden sm:block short:hidden text-ui-10 text-[#f7cf4f] pixel-text-shadow animate-pixel-blink text-center">
             PRESS ENTER TO PLAY
           </p>
           {dailyConfig && (
@@ -583,7 +584,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       </div>
 
       {/* Single flat borderless control hint line */}
-      <div className="hidden sm:block text-ui-9 text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
+      <div className="hidden sm:block short:hidden text-ui-9 text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
         {keyHelp.move} MOVE · {keyHelp.attack} ATTACK · {keyHelp.dash} DASH · {keyHelp.aim} AIM · ESC PAUSE ·
         M SFX · N MUSIC
       </div>
@@ -842,13 +843,13 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const canPick = !isCoop || isHost;
   return (
     <div
-      className="absolute inset-0 flex items-center justify-center p-4 bg-[#0d0814]/72 pointer-events-auto"
+      className="fit-short absolute inset-0 flex items-center justify-center p-4 short:p-2 bg-[#0d0814]/72 pointer-events-auto"
       role="dialog"
       data-pad-keys
       aria-modal="true"
       aria-label="Level Up Upgrades"
     >
-      <div className="pixel-panel-gold w-full max-w-2xl p-5 sm:p-6 flex flex-col items-center gap-5">
+      <div className="pixel-panel-gold w-full max-w-2xl sm:max-h-full overflow-y-auto p-5 sm:p-6 short:p-3 flex flex-col items-center gap-5 short:gap-3">
         <div className="flex flex-col items-center gap-2 text-center">
           <span className="text-ui-10 text-[#38b6d6] tracking-widest">
             LEVEL {hud.level}
@@ -974,7 +975,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
     activeCurses,
     activeModifier
   );
-  const speedPct = Math.round((derived.moveSpeed / 68) * 100);
+  const speedPct = Math.round((derived.moveSpeed / HERO_WALK_SPEED) * 100);
   const critPct = Math.round(derived.critChance * 100);
   const synergies = getUpgradeSynergies(shownUpgrades, activeCurses);
   const activeSynergies = synergies.filter((s) => s.active);
@@ -1274,7 +1275,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
   return (
     <div
-      className="absolute inset-0 flex flex-col items-center justify-between gap-3 sm:gap-2 py-4 px-3 sm:py-6 sm:px-6 pointer-events-auto"
+      className="fit-short absolute inset-0 flex flex-col items-center justify-between gap-3 sm:gap-2 py-4 px-3 sm:py-6 sm:px-6 pointer-events-auto"
       role="dialog"
       aria-modal="true"
       aria-label={isVictory ? 'Victory' : 'Game Over'}
