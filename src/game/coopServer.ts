@@ -1,3 +1,8 @@
+import { getKillerName, nameFoe } from './runLog';
+import { getRunRules, promoteElites, raisePrices } from './runRules';
+import { sanitizeTrial } from './trials';
+import { DEAD_EYE_WAVE, KATANA_COMBO, PYRE_KILLS } from './progression';
+import { DASH_STRIKE_SECONDS, sanitizeWeapon, WeaponId } from './weapons';
 import {
   MAX_PLAYERS_PER_ROOM,
   NetEvent,
@@ -198,6 +203,7 @@ import {
   SpecialState,
   stepSpecial,
   VANISH_SPEED,
+  countRingKills,
 } from './specials';
 import {
   addSurpriseDoor,
@@ -230,6 +236,11 @@ interface ServerPlayer {
   slot: number;
   name: string;
   classId: ClassId;
+  weapon: WeaponId;
+  /** Counts down after a dash; a katana cut in this time hits harder. */
+  dashStrikeTimer: number;
+  /** Took a hit in this wave. */
+  waveHurt: boolean;
   x: number;
   y: number;
   radius: number;
@@ -319,6 +330,7 @@ interface ServerEnemy {
   chain?: number;
   chargeFrom?: { x: number; y: number; dt: number };
   heroClass?: ClassId;
+  heroWeapon?: WeaponId;
   heroSlot?: number;
   quaking?: boolean;
 }
@@ -335,6 +347,8 @@ interface ServerProp {
 }
 
 interface ServerProjectile {
+  /** Who fired it, for enemy shots. */
+  by?: string;
   id: number;
   x: number;
   y: number;
@@ -475,6 +489,9 @@ export class CoopRoom {
   private pedestalDeniedCooldown = new Map<number, number>();
   public readonly upgradeMode: 'shared' | 'individual';
   public modifier: RunModifierId;
+  private trial: number;
+  private runSeconds = 0;
+  private lastHitBy: string | null = null;
   private playerUpgradeChoices = new Map<string, UpgradeDef[]>();
   private playerLockedUpgrade = new Map<string, number>();
 
@@ -485,11 +502,13 @@ export class CoopRoom {
       modifier?: RunModifierId;
       /** Bosses this device has beaten before; needed to meet the Ember Tyrant. */
       beatenBosses?: readonly BossKind[];
+      trial?: number;
     }
   ) {
     this.roomCode = sanitizeRoomCode(roomCode) || 'CRYPT';
     this.upgradeMode = options?.upgradeMode ?? 'shared';
     this.modifier = sanitizeRunModifier(options?.modifier);
+    this.trial = sanitizeTrial(options?.trial);
     if (options?.beatenBosses) {
       this.bossProgress = { beaten: [...options.beatenBosses], tyrantSlain: false };
     }
@@ -497,10 +516,29 @@ export class CoopRoom {
     this.beginWave(1);
   }
 
-  private getEffectiveMaxHp(classId: ClassId, bonusMaxHp: number, cursePenalty = 0): number {
+  private getRunRules() {
+    return getRunRules(this.trial, this.activeCurses);
+  }
+
+  /** For the diary of runs. */
+  public getRunInfo() {
+    return {
+      trial: this.trial,
+      seconds: this.runSeconds,
+      lastHitBy: this.lastHitBy,
+      won: this.victoryShown,
+    };
+  }
+
+  /** Curses the altars must not offer: those already taken, and one that does nothing without hearts. */
+  private getClosedCurses(): CurseId[] {
+    return this.modifier === 'no_hearts' ? [...this.activeCurses, 'hollow_heart'] : this.activeCurses;
+  }
+
+  private getEffectiveMaxHp(classId: ClassId, bonusMaxHp: number): number {
     const raw = Math.min(CLASS_DEFS[classId].maxHpCap, CLASS_DEFS[classId].maxHp + bonusMaxHp);
     const modBase = applyModifierMaxHp(raw, this.modifier);
-    return Math.max(2, modBase - cursePenalty);
+    return Math.max(2, modBase - this.getRunRules().maxHpLoss);
   }
 
   public getPlayerCount(): number {
@@ -515,7 +553,8 @@ export class CoopRoom {
     id: string,
     rawName?: string,
     rawClassId?: unknown,
-    preferredSlot?: number
+    preferredSlot?: number,
+    rawWeapon?: unknown
   ): ServerPlayer | null {
     if (this.players.has(id)) {
       return this.players.get(id)!;
@@ -548,6 +587,9 @@ export class CoopRoom {
       slot,
       name: sanitizePlayerName(rawName ?? '', slot),
       classId,
+      weapon: sanitizeWeapon(classId, rawWeapon),
+      dashStrikeTimer: 0,
+      waveHurt: false,
       x: spawn.x,
       y: spawn.y,
       radius: 5,
@@ -741,9 +783,8 @@ export class CoopRoom {
       const prevLvl = p.upgrades[picked.id] ?? 0;
       p.upgrades = { ...p.upgrades, [picked.id]: prevLvl + 1 };
       if (picked.id === 'max_heart') {
-        const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
         p.bonusMaxHp = Math.min(8, p.bonusMaxHp + 2);
-        p.maxHp = this.getEffectiveMaxHp(p.classId, p.bonusMaxHp, cursePenalty);
+        p.maxHp = this.getEffectiveMaxHp(p.classId, p.bonusMaxHp);
         if (!p.downed) {
           p.hp = Math.min(p.maxHp, p.hp + 2);
         }
@@ -774,8 +815,7 @@ export class CoopRoom {
     }
 
     for (const p of this.players.values()) {
-      const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
-      p.maxHp = this.getEffectiveMaxHp(p.classId, this.bonusMaxHp, cursePenalty);
+      p.maxHp = this.getEffectiveMaxHp(p.classId, this.bonusMaxHp);
       if (picked.id === 'max_heart' && !p.downed) {
         p.hp = Math.min(p.maxHp, p.hp + 2);
       } else {
@@ -790,7 +830,10 @@ export class CoopRoom {
     this.pendingEvents.push({ type: 'upgrade_picked', name: picked.name, accent: picked.accent });
   }
 
-  public restartRun(nextModifier?: RunModifierId): void {
+  public restartRun(nextModifier?: RunModifierId, trial = this.trial): void {
+    this.trial = sanitizeTrial(trial);
+    this.runSeconds = 0;
+    this.lastHitBy = null;
     if (nextModifier !== undefined) {
       this.modifier = sanitizeRunModifier(nextModifier);
     }
@@ -875,7 +918,10 @@ export class CoopRoom {
         version: 1,
         savedAt: Date.now(),
         classId: players[0].classId,
+        weapon: players[0].weapon,
         modifier: this.modifier,
+        trial: this.trial,
+        seconds: Math.floor(this.runSeconds),
         dailyDateKey: null,
         runSeed: 0,
         wave: this.wave,
@@ -947,18 +993,19 @@ export class CoopRoom {
       score: run.score,
     };
     this.teamMaxCombo = run.maxCombo;
+    this.trial = run.trial;
+    this.runSeconds = run.seconds;
     this.activeCurses = [...run.curses];
     this.relics = [...(run.relics ?? [])];
     this.victoryShown = run.victoryShown;
     if (this.bossProgress) this.bossProgress.tyrantSlain = run.tyrantSlain ?? false;
     this.pendingForcedBossKind = undefined;
 
-    const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
     [...this.players.values()].forEach((p, i) => {
       const hero = heroes[i];
       if (!hero) return;
       p.bonusMaxHp = hero.bonusMaxHp;
-      p.maxHp = this.getEffectiveMaxHp(p.classId, hero.bonusMaxHp, cursePenalty);
+      p.maxHp = this.getEffectiveMaxHp(p.classId, hero.bonusMaxHp);
       p.downed = hero.downed && Boolean(run.waveCleared);
       p.hp = p.downed ? 0 : Math.max(1, Math.min(p.maxHp, hero.hp));
       p.upgrades = { ...hero.upgrades };
@@ -1057,6 +1104,7 @@ export class CoopRoom {
     }
 
     // In individual (local co-op) mode, combat stays paused with no auto-pick timer until every player chooses.
+    if (this.playerUpgradeChoices.size === 0) this.runSeconds += dt;
     if (this.upgradeMode === 'individual') {
       if (this.playerUpgradeChoices.size > 0) {
         return;
@@ -1170,8 +1218,9 @@ export class CoopRoom {
       plan.spawns.length = 1;
       plan.spawnModifiers.length = 1;
     }
-    this.hpScale = plan.hpScale * playerScale;
-    this.speedScale = plan.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
+    const rules = this.getRunRules();
+    this.hpScale = plan.hpScale * playerScale * rules.enemyHpMult;
+    this.speedScale = plan.speedScale * rules.speedMult;
 
     this.pendingSpawns = [...plan.spawns];
     this.pendingSpawnModifiers = [...plan.spawnModifiers];
@@ -1182,19 +1231,8 @@ export class CoopRoom {
       this.pendingSpawnModifiers.push({ isElite: waveNum >= 4 && i === 0, isChampion: false });
     }
 
-    if (this.activeCurses.includes('gilded_gamble')) {
-      let boosted = 0;
-      for (let i = 0; i < this.pendingSpawnModifiers.length && boosted < 2; i++) {
-        if (this.pendingSpawns[i] === 'boss') continue;
-        if (!this.pendingSpawnModifiers[i].isElite) {
-          this.pendingSpawnModifiers[i] = {
-            ...this.pendingSpawnModifiers[i],
-            isElite: true,
-          };
-          boosted += 1;
-        }
-      }
-    }
+    promoteElites(this.pendingSpawns, this.pendingSpawnModifiers, rules.extraElites);
+    for (const p of this.players.values()) p.waveHurt = false;
 
     for (const p of this.players.values()) {
       const d = computeDerivedCombat(
@@ -1203,7 +1241,8 @@ export class CoopRoom {
         p.activePowerUp?.id ?? null,
         this.activeCurses,
         this.modifier,
-        relicDamageMult(this.relics, p, this.stats.coins)
+        relicDamageMult(this.relics, p, this.stats.coins),
+        p.weapon
       );
       p.comboGuardCharges = d.comboGuardMax;
     }
@@ -1349,11 +1388,9 @@ export class CoopRoom {
         : b
     );
     if (this.isBossWave && !this.inMerchantRoom) {
-      this.pedestals = rollPostBossPedestals(
-        this.wave,
-        this.activeCurses,
-        Math.random,
-        () => this.nextId++
+      this.pedestals = raisePrices(
+        rollPostBossPedestals(this.wave, this.getClosedCurses(), Math.random, () => this.nextId++),
+        this.getRunRules().priceMult
       );
       this.pedestals.push(
         ...rollRelicPedestals(
@@ -1496,16 +1533,7 @@ export class CoopRoom {
       this.isBossWave = false;
       this.activeBossKind = undefined;
       this.activeBossName = undefined;
-      this.pedestals = rollMerchantRoomPedestals(
-        this.wave,
-        0,
-        this.getMerchantUpgradeSource(),
-        this.activeCurses,
-        Math.random,
-        () => this.nextId++,
-        this.merchantBuysInVisit,
-        this.upgradeMode === 'individual'
-      );
+      this.pedestals = this.rollShopPedestals(0);
       this.pendingEvents.push({
         type: 'chamber_enter',
         side: door.side,
@@ -1572,8 +1600,9 @@ export class CoopRoom {
     this.pendingSpawns = fight.spawns;
     this.pendingSpawnModifiers = fight.modifiers;
     // Every hero has a shadow of their own, so those need no extra health
-    this.hpScale = fight.hpScale * (room.kind === 'mirror' ? 1 : 1 + Math.max(0, heroes - 1) * 0.45);
-    this.speedScale = fight.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
+    const rules = this.getRunRules();
+    this.hpScale = rules.enemyHpMult * fight.hpScale * (room.kind === 'mirror' ? 1 : 1 + Math.max(0, heroes - 1) * 0.45);
+    this.speedScale = fight.speedScale * rules.speedMult;
     this.spawnTimer = 0.9;
     this.waveClearDelay = 0;
     this.doors = [];
@@ -1623,6 +1652,7 @@ export class CoopRoom {
     this.spawnEnemy('mirrorShade', at.x, at.y);
     Object.assign(this.enemies[this.enemies.length - 1], {
       heroClass: hero.classId,
+      heroWeapon: hero.weapon,
       heroSlot: hero.slot,
       cooldown: 1.2,
     });
@@ -1829,16 +1859,7 @@ export class CoopRoom {
       this.stats.coins -= pk.cost;
       this.merchantRerollCount += 1;
       const keptShrine = this.pedestals.find((p) => p.kind === 'shrine' && !p.purchased);
-      const next = rollMerchantRoomPedestals(
-        this.wave,
-        this.merchantRerollCount,
-        this.getMerchantUpgradeSource(),
-        this.activeCurses,
-        Math.random,
-        () => this.nextId++,
-        this.merchantBuysInVisit,
-        this.upgradeMode === 'individual'
-      );
+      const next = this.rollShopPedestals(this.merchantRerollCount);
       if (!keptShrine && next.length === 4 && next[3].kind === 'shrine') {
         next[3].purchased = true;
       }
@@ -1858,7 +1879,9 @@ export class CoopRoom {
       pk.purchased = true;
       pk.progress = 0;
       if (!this.activeCurses.includes(pk.curseId)) {
+        const priceBefore = this.getRunRules().priceMult;
         this.activeCurses.push(pk.curseId);
+        this.pedestals = raisePrices(this.pedestals, this.getRunRules().priceMult / priceBefore);
         if (pk.curseId === 'blood_pact') {
           for (const p of this.players.values()) {
             p.maxHp = Math.max(2, p.maxHp - 2);
@@ -1909,9 +1932,8 @@ export class CoopRoom {
         const prev = buyer.upgrades[pk.upgradeId] ?? 0;
         buyer.upgrades = { ...buyer.upgrades, [pk.upgradeId]: prev + 1 };
         if (pk.upgradeId === 'max_heart') {
-          const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
           buyer.bonusMaxHp = Math.min(8, buyer.bonusMaxHp + 2);
-          buyer.maxHp = this.getEffectiveMaxHp(buyer.classId, buyer.bonusMaxHp, cursePenalty);
+          buyer.maxHp = this.getEffectiveMaxHp(buyer.classId, buyer.bonusMaxHp);
           if (!buyer.downed) buyer.hp = Math.min(buyer.maxHp, buyer.hp + 2);
         } else if (pk.upgradeId === 'combo_guard') {
           buyer.comboGuardCharges += 1;
@@ -1922,8 +1944,7 @@ export class CoopRoom {
           this.bonusMaxHp = Math.min(8, this.bonusMaxHp + 2);
         }
         for (const p of this.players.values()) {
-          const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
-          p.maxHp = this.getEffectiveMaxHp(p.classId, this.bonusMaxHp, cursePenalty);
+          p.maxHp = this.getEffectiveMaxHp(p.classId, this.bonusMaxHp);
           if (pk.upgradeId === 'max_heart' && !p.downed) {
             p.hp = Math.min(p.maxHp, p.hp + 2);
           } else {
@@ -1935,10 +1956,9 @@ export class CoopRoom {
         }
       }
       this.merchantBuysInVisit += 1;
-      const nextCost = getMerchantUpgradeCost(
-        this.wave,
-        this.merchantBuysInVisit,
-        this.upgradeMode === 'individual'
+      const nextCost = Math.round(
+        getMerchantUpgradeCost(this.wave, this.merchantBuysInVisit, this.upgradeMode === 'individual') *
+          this.getRunRules().priceMult
       );
       for (const other of this.pedestals) {
         if (other.kind === 'upgrade' && !other.purchased) {
@@ -1963,8 +1983,22 @@ export class CoopRoom {
     return false;
   }
 
+  private rollShopPedestals(rerolls: number): MerchantPedestal[] {
+    const offers = rollMerchantRoomPedestals(
+      this.wave,
+      rerolls,
+      this.getMerchantUpgradeSource(),
+      this.getClosedCurses(),
+      Math.random,
+      () => this.nextId++,
+      this.merchantBuysInVisit,
+      this.upgradeMode === 'individual'
+    );
+    return raisePrices(offers, this.getRunRules().priceMult);
+  }
+
   private grantTeamXp(amount: number): void {
-    const res = addXp(this.stats, amount);
+    const res = addXp(this.stats, Math.round(amount * this.getRunRules().xpMult));
     this.stats = res.next;
     if (res.leveledUp && !this.isUpgradePending()) this.offerUpgrades();
   }
@@ -2052,7 +2086,11 @@ export class CoopRoom {
       const clearWait = this.modifier === 'fast_waves' ? 0.72 : 1.15;
       if (this.waveClearDelay >= clearWait) {
         for (const p of this.getLivingPlayers()) {
-          const mend = getWaveClearHeal(this.wave, this.getPlayerUpgrades(p).battle_mend ?? 0);
+          if (p.classId === 'archer' && !p.waveHurt && this.wave >= DEAD_EYE_WAVE) {
+            this.pendingEvents.push({ type: 'feat', feat: 'dead_eye' });
+          }
+          const mend =
+            getWaveClearHeal(this.wave, this.getPlayerUpgrades(p).battle_mend ?? 0) + this.getRunRules().clearHeal;
           if (mend <= 0 || !canHeal(p, this.modifier)) continue;
           p.hp = Math.min(p.maxHp, p.hp + mend);
           this.pendingEvents.push({ type: 'skill_fx', fx: 'mend', x: p.x, y: p.y });
@@ -2062,9 +2100,13 @@ export class CoopRoom {
           (this.tyrantJustSlain ||
             (!this.victoryShown && this.wave >= getVictoryWaveForModifier(this.modifier)))
         ) {
+          this.pendingEvents.push({
+            type: 'victory',
+            overTyrant: this.tyrantJustSlain,
+            first: !this.victoryShown,
+          });
           this.victoryShown = true;
           this.victoryPending = true;
-          this.pendingEvents.push({ type: 'victory', overTyrant: this.tyrantJustSlain });
           this.tyrantJustSlain = false;
           return;
         }
@@ -2098,6 +2140,7 @@ export class CoopRoom {
       kind === 'boss'
         ? computeEnemyHpScale(this.wave, this.stats.level, true) *
           getModifierEnemyHpMult(this.modifier) *
+          this.getRunRules().bossHpMult *
           playerScale
         : this.hpScale;
     const baseStats = getEnemyBaseStats(kind, effectiveHpScale, this.speedScale);
@@ -2196,7 +2239,8 @@ export class CoopRoom {
         p.activePowerUp?.id ?? null,
         this.activeCurses,
         this.modifier,
-        relicDamageMult(this.relics, p, this.stats.coins)
+        relicDamageMult(this.relics, p, this.stats.coins),
+        p.weapon
       );
       p.invulnTimer = Math.max(0, p.invulnTimer - dt);
       p.flashTimer = Math.max(0, p.flashTimer - dt);
@@ -2204,6 +2248,7 @@ export class CoopRoom {
       p.slashBuffer = Math.max(0, p.slashBuffer - dt);
       p.dashCooldown = Math.max(0, p.dashCooldown - dt);
       p.dashBuffer = Math.max(0, p.dashBuffer - dt);
+      p.dashStrikeTimer = Math.max(0, p.dashStrikeTimer - dt);
       if (p.attackStepTimer > 0) {
         p.attackStepTimer = Math.max(0, p.attackStepTimer - dt);
         if (p.attackStepTimer <= 0) {
@@ -2270,6 +2315,7 @@ export class CoopRoom {
         p.dashBuffer = 0;
         p.dashCooldown = derived.dashCooldown;
         p.dashTimer = DASH_SECONDS;
+        p.dashStrikeTimer = DASH_STRIKE_SECONDS;
         p.invulnTimer = Math.max(p.invulnTimer, derived.dashInvuln);
         if (Math.abs(input.x) > 0.01 || Math.abs(input.y) > 0.01) {
           p.dashDirX = input.x;
@@ -2280,7 +2326,7 @@ export class CoopRoom {
         }
         if (this.relics.includes('shade_cloak') && this.decoyCooldown <= 0) {
           this.decoyCooldown = DECOY_COOLDOWN_SECONDS;
-          this.decoy = { x: p.x, y: p.y, life: DECOY_SECONDS, facing: p.facing, hero: { classId: p.classId, slot: p.slot } };
+          this.decoy = { x: p.x, y: p.y, life: DECOY_SECONDS, facing: p.facing, hero: { classId: p.classId, slot: p.slot, weapon: p.weapon } };
           this.pendingEvents.push({ type: 'relic_fx', relicId: 'shade_cloak', x: p.x, y: p.y });
         }
         this.pendingEvents.push({
@@ -2375,15 +2421,16 @@ export class CoopRoom {
     dt: number
   ): void {
     const striking = isVanished(p.special) && p.slashBuffer > 0;
+    const cast = p.special.cast;
     stepSpecial(
       p.special,
       p.classId,
       {
         x: p.x,
         y: p.y,
-        damage: derived.slashDamage,
+        damage: derived.heroDamage,
         attackPressed: striking,
-        power: getSpecialPower(this.getPlayerUpgrades(p), this.relics),
+        power: getSpecialPower(this.getPlayerUpgrades(p), this.relics, p.weapon, this.getRunRules().chargeMult),
       },
       dt,
       {
@@ -2397,7 +2444,7 @@ export class CoopRoom {
           p.invulnTimer = Math.max(p.invulnTimer, seconds);
         },
         decoy: (life) => {
-          this.decoy = { x: p.x, y: p.y, life, facing: p.facing, hero: { classId: p.classId, slot: p.slot } };
+          this.decoy = { x: p.x, y: p.y, life, facing: p.facing, hero: { classId: p.classId, slot: p.slot, weapon: p.weapon } };
         },
         clearShots: (x, y, radius) => {
           this.projectiles = this.projectiles.filter(
@@ -2419,6 +2466,7 @@ export class CoopRoom {
         fx: (ev) => this.pendingEvents.push({ type: 'special', playerId: p.id, ...ev }),
       }
     );
+    if (countRingKills(cast) >= PYRE_KILLS) this.pendingEvents.push({ type: 'feat', feat: 'pyre_keeper' });
     if (striking && !isVanished(p.special)) {
       // This press was the strike; the next attack starts fresh
       p.slashBuffer = 0;
@@ -2478,7 +2526,8 @@ export class CoopRoom {
       p.activePowerUp?.id ?? null,
       this.activeCurses,
       this.modifier,
-      relicDamageMult(this.relics, p, this.stats.coins)
+      relicDamageMult(this.relics, p, this.stats.coins),
+        p.weapon
     );
     const at: Vec2 = p;
     this.pendingEvents.push({ type: 'skill_fx', fx: 'thorns', x: at.x, y: at.y, radius: THORNS_RADIUS });
@@ -2505,9 +2554,14 @@ export class CoopRoom {
     const finisherSpec = FINISHER_SPECS[p.classId];
 
     const comboDmg = applyComboDamageBonus(derived.slashDamage, this.teamCombo);
-    const finalDmg = isFinisher
-      ? Math.max(1, Math.round(comboDmg * finisherSpec.damageMult))
-      : comboDmg;
+    const dashStrike = derived.dashStrikeMult > 1 && p.dashStrikeTimer > 0;
+    if (dashStrike) p.dashStrikeTimer = 0;
+    const finalDmg = Math.max(
+      1,
+      Math.round(
+        comboDmg * (isFinisher ? finisherSpec.damageMult : 1) * (dashStrike ? derived.dashStrikeMult : 1)
+      )
+    );
 
     if (derived.attackStyle === 'projectile') {
       const angles = resolveProjectileAngles(
@@ -2528,7 +2582,7 @@ export class CoopRoom {
           y: p.y + dy * 6,
           vx: dx * derived.projectileSpeed * speedMult,
           vy: dy * derived.projectileSpeed * speedMult,
-          life: 1.5,
+          life: derived.projectileLife,
           damage: finalDmg,
           angle,
           owner: 'player',
@@ -2546,7 +2600,8 @@ export class CoopRoom {
           ...(isFinisher
             ? {
                 finisher: true,
-                splashRadius: finisherSpec.splashRadius,
+                splashRadius:
+                  derived.projectileStyle === 'flame' && angle !== angles[0] ? 0 : finisherSpec.splashRadius,
                 splashDamageRatio: finisherSpec.splashDamageRatio,
               }
             : {}),
@@ -2563,7 +2618,7 @@ export class CoopRoom {
 
     const slashRadiusMult = isFinisher ? finisherSpec.radiusMult : 1;
     const knockMult = isFinisher ? finisherSpec.knockbackMult : 1;
-    const slashColor = isFinisher ? finisherSpec.color : derived.slashColor;
+    const slashColor = isFinisher || dashStrike ? finisherSpec.color : derived.slashColor;
     const strikeDerived = isFinisher
       ? {
           ...derived,
@@ -2582,7 +2637,7 @@ export class CoopRoom {
       isFinisher
     );
 
-    if (isFinisher && p.classId === 'rogue') {
+    if (isFinisher && derived.dualArc) {
       this.executeMeleeStrike(
         p,
         strikeDerived,
@@ -2599,7 +2654,8 @@ export class CoopRoom {
       derived.twinSlashLevel,
       slashColor,
       '#f7cf4f',
-      finalDmg
+      finalDmg,
+      p.weapon
     );
     for (const strike of delayed) {
       p.pendingSlashes.push(strike);
@@ -2615,7 +2671,7 @@ export class CoopRoom {
     handIndex?: number,
     isFinisher = false
   ): void {
-    const allStrikes = getMeleeStrikeSpecs(p.x, p.y, baseAngle, p.classId);
+    const allStrikes = getMeleeStrikeSpecs(p.x, p.y, baseAngle, p.classId, p.weapon);
     const strikes =
       handIndex !== undefined
         ? allStrikes.filter((s) => s.handIndex === handIndex)
@@ -2633,6 +2689,7 @@ export class CoopRoom {
         sweep: spec.sweep,
         playerId: p.id,
         classId: p.classId,
+        weapon: p.weapon,
         handIndex: spec.handIndex,
         ...(isFinisher ? { finisher: true } : {}),
       });
@@ -2689,6 +2746,7 @@ export class CoopRoom {
           const shieldBlocked =
             e.kind === 'shieldbearer' &&
             e.shieldAngle !== undefined &&
+            !derived.breaksShields &&
             isShieldBlockingHit(e.shieldAngle, e.x, e.y, p.x, p.y);
           const finalDmg = shieldBlocked
             ? Math.max(1, Math.round(hit.damage * SHIELDBEARER_BLOCK_MULT))
@@ -2839,6 +2897,9 @@ export class CoopRoom {
     if (this.teamCombo > this.teamMaxCombo) {
       this.teamMaxCombo = this.teamCombo;
     }
+    if (this.teamCombo >= KATANA_COMBO && [...this.players.values()].some((p) => p.classId === 'rogue')) {
+      this.pendingEvents.push({ type: 'feat', feat: 'katana_flow' });
+    }
     const nextIdx = getComboTierIndex(this.teamCombo);
     if (nextIdx > this.teamComboTierIndex) {
       this.teamComboTierIndex = nextIdx;
@@ -2896,7 +2957,7 @@ export class CoopRoom {
       this.incrementTeamCombo(1);
     }
     if (attacker && !attacker.downed) {
-      const power = getSpecialPower(this.getPlayerUpgrades(attacker), this.relics);
+      const power = getSpecialPower(this.getPlayerUpgrades(attacker), this.relics, attacker.weapon, this.getRunRules().chargeMult);
       if (chargeSpecial(attacker.special, { killed, direct: true }, power)) this.onSpecialReady(attacker);
     }
 
@@ -2927,7 +2988,7 @@ export class CoopRoom {
       e.hp = 0;
       e.dyingTimer = 0.24;
       this.stats.kills += 1;
-      const modScoreMult = RUN_MODIFIER_DEFS[this.modifier].scoreMult;
+      const modScoreMult = RUN_MODIFIER_DEFS[this.modifier].scoreMult * this.getRunRules().scoreMult;
       this.stats.score += Math.round(applyComboScoreBonus(e.score, this.teamCombo) * modScoreMult);
       if (attacker) attacker.kills += 1;
 
@@ -2937,7 +2998,8 @@ export class CoopRoom {
         attacker?.activePowerUp?.id ?? null,
         this.activeCurses,
         this.modifier,
-        relicDamageMult(this.relics, attacker ?? { hp: 1, maxHp: 1 }, this.stats.coins)
+        relicDamageMult(this.relics, attacker ?? { hp: 1, maxHp: 1 }, this.stats.coins),
+        attacker?.weapon
       );
       if (derived.vampEveryKills > 0 && attacker && !attacker.downed) {
         if (this.upgradeMode === 'individual') {
@@ -2984,7 +3046,7 @@ export class CoopRoom {
           y: e.y,
           radius: BOMB_HEART_RADIUS,
         });
-        const blast = bombHeartDamage(derived.slashDamage);
+        const blast = bombHeartDamage(derived.heroDamage);
         for (const other of this.enemies) {
           if (other === e || Math.hypot(other.x - e.x, other.y - e.y) > BOMB_HEART_RADIUS + other.radius) {
             continue;
@@ -3081,7 +3143,7 @@ export class CoopRoom {
     for (const p of this.players.values()) {
       if (p.downed) continue;
       if (Math.hypot(p.x - e.x, p.y - e.y) <= radius + p.radius) {
-        this.damagePlayer(p, VOLATILE_BLAST_PLAYER_DAMAGE, e.x, e.y);
+        this.damagePlayer(p, VOLATILE_BLAST_PLAYER_DAMAGE, e.x, e.y, nameFoe(e));
       }
     }
     const enemyDmg = getVolatileBlastEnemyDamage(this.wave);
@@ -3095,8 +3157,10 @@ export class CoopRoom {
     }
   }
 
-  private damagePlayer(p: ServerPlayer, amount: number, fromX: number, fromY: number): void {
+  private damagePlayer(p: ServerPlayer, amount: number, fromX: number, fromY: number, by?: string): void {
     if (p.invulnTimer > 0 || p.downed || this.phase !== 'playing') return;
+    this.lastHitBy = by ?? null;
+    p.waveHurt = true;
     amount = getHitDamage(amount, this.modifier, this.wave);
     if (p.hp <= amount && spendHourglass(this.relics)) {
       p.hp = Math.min(p.maxHp, HOURGLASS_HP);
@@ -3113,7 +3177,7 @@ export class CoopRoom {
     }
     p.hp = Math.max(0, p.hp - amount);
     p.flashTimer = 0.18;
-    p.invulnTimer = getHitInvulnSeconds(this.modifier);
+    p.invulnTimer = getHitInvulnSeconds(this.modifier) * this.getRunRules().hitInvulnMult;
 
     const dir = normalizeVector(p.x - fromX, p.y - fromY);
     p.knockX = dir.x * 135;
@@ -3169,6 +3233,11 @@ export class CoopRoom {
   }
 
   private spawnPickup(kind: 'coin' | 'xp' | 'heart', x: number, y: number, value: number): void {
+    if (kind === 'heart') {
+      const { heartMult } = this.getRunRules();
+      // Big hearts are rewards, so only a curse takes those away
+      if (heartMult === 0 || (value <= 2 && Math.random() >= heartMult)) return;
+    }
     const angle = Math.random() * Math.PI * 2;
     const speed = 24 + Math.random() * 26;
     this.pickups.push({
@@ -3200,7 +3269,7 @@ export class CoopRoom {
       for (const p of this.players.values()) {
         if (p.downed) continue;
         if (p.x > trap.x + 1 && p.x < trap.x + 15 && p.y > trap.y + 1 && p.y < trap.y + 15) {
-          this.damagePlayer(p, 1, trap.x + 8, trap.y + 8);
+          this.damagePlayer(p, 1, trap.x + 8, trap.y + 8, 'spikes');
         }
       }
     }
@@ -3265,7 +3334,7 @@ export class CoopRoom {
             this.pendingEvents.push({ type: 'relic_fx', relicId: 'toad_gullet', x: p.x, y: p.y });
           }
         } else {
-          this.damagePlayer(p, 1, pool.x + 8, pool.y + 8);
+          this.damagePlayer(p, 1, pool.x + 8, pool.y + 8, 'lava');
         }
         break;
       }
@@ -3345,6 +3414,7 @@ export class CoopRoom {
             damage: 1,
             angle,
             owner: 'enemy',
+            by: nameFoe(e),
             style: 'fireball',
             pierce: 0,
             knockSpeed: 0,
@@ -3368,7 +3438,7 @@ export class CoopRoom {
       } else if (act.type === 'hit') {
         for (const p of this.getLivingPlayers()) {
           if (Math.hypot(p.x - act.x, p.y - act.y) < act.radius) {
-            this.damagePlayer(p, act.damage, e.x, e.y);
+            this.damagePlayer(p, act.damage, e.x, e.y, nameFoe(e));
           }
         }
         this.pendingEvents.push({ type: 'foe_fx', fx: act.fx, x: act.x, y: act.y, radius: act.radius });
@@ -3483,6 +3553,7 @@ export class CoopRoom {
                 damage: e.isChampion ? 2 : 1,
                 angle: boltAngle,
                 owner: 'enemy',
+                by: nameFoe(e),
                 style: 'soul',
                 pierce: 0,
                 knockSpeed: 0,
@@ -3569,12 +3640,12 @@ export class CoopRoom {
           }
         } else if (act?.type === 'stomp') {
           for (const p of this.getLivingPlayers()) {
-            if (Math.hypot(p.x - e.x, p.y - e.y) < act.radius) this.damagePlayer(p, e.damage + 1, e.x, e.y);
+            if (Math.hypot(p.x - e.x, p.y - e.y) < act.radius) this.damagePlayer(p, e.damage + 1, e.x, e.y, nameFoe(e));
           }
           this.pendingEvents.push({ type: 'foe_fx', fx: 'stomp', x: e.x, y: e.y, radius: act.radius });
         } else if (act?.type === 'beam') {
           for (const p of this.getLivingPlayers()) {
-            if (isOnBeam(p, e, act.to, WISP_BEAM_HALF_WIDTH + p.radius)) this.damagePlayer(p, e.damage, e.x, e.y);
+            if (isOnBeam(p, e, act.to, WISP_BEAM_HALF_WIDTH + p.radius)) this.damagePlayer(p, e.damage, e.x, e.y, nameFoe(e));
           }
           this.pendingEvents.push({ type: 'foe_fx', fx: 'beam', x: e.x, y: e.y, to: act.to });
         }
@@ -3586,12 +3657,12 @@ export class CoopRoom {
         const act = step.action;
         if (act?.type === 'cut') {
           for (const p of this.getLivingPlayers()) {
-            if (isInMirrorCut(e, act, p)) this.damagePlayer(p, e.damage, e.x, e.y);
+            if (isInMirrorCut(e, act, p)) this.damagePlayer(p, e.damage, e.x, e.y, nameFoe(e));
           }
           this.pendingEvents.push({ type: 'foe_fx', fx: 'mirror_cut', x: e.x, y: e.y, radius: act.radius, to: act.to });
         } else if (act?.type === 'quake') {
           for (const p of this.getLivingPlayers()) {
-            if (Math.hypot(p.x - e.x, p.y - e.y) < act.radius) this.damagePlayer(p, e.damage + 1, e.x, e.y);
+            if (Math.hypot(p.x - e.x, p.y - e.y) < act.radius) this.damagePlayer(p, e.damage + 1, e.x, e.y, nameFoe(e));
           }
           this.pendingEvents.push({ type: 'foe_fx', fx: 'mirror_quake', x: e.x, y: e.y, radius: act.radius });
         } else if (act?.type === 'shots') {
@@ -3606,6 +3677,7 @@ export class CoopRoom {
               damage: 1,
               angle,
               owner: 'enemy',
+              by: nameFoe(e),
               style: act.style,
               pierce: 0,
               knockSpeed: 0,
@@ -3631,7 +3703,7 @@ export class CoopRoom {
           const { x, y } = step.at ?? e;
           for (const p of this.players.values()) {
             if (!p.downed && Math.hypot(p.x - x, p.y - y) < radius) {
-              this.damagePlayer(p, e.damage, e.x, e.y);
+              this.damagePlayer(p, e.damage, e.x, e.y, nameFoe(e));
             }
           }
           this.pendingEvents.push({ type: 'foe_fx', fx: step.fx, x, y, radius, healed });
@@ -3684,6 +3756,7 @@ export class CoopRoom {
                 damage: 1,
                 angle: ang,
                 owner: 'enemy',
+                by: nameFoe(e),
                 style: 'bone',
                 pierce: 0,
                 knockSpeed: 0,
@@ -3745,6 +3818,7 @@ export class CoopRoom {
                     damage: 1,
                     angle: a,
                     owner: 'enemy',
+                    by: nameFoe(e),
                     style: 'fireball',
                     pierce: 0,
                     knockSpeed: 0,
@@ -3845,6 +3919,7 @@ export class CoopRoom {
                     damage: 1,
                     angle: a,
                     owner: 'enemy',
+                    by: nameFoe(e),
                     style: 'soul',
                     pierce: 0,
                     knockSpeed: 0,
@@ -3891,6 +3966,7 @@ export class CoopRoom {
                     damage: 1,
                     angle: a,
                     owner: 'enemy',
+                    by: nameFoe(e),
                     style: 'bolt',
                     pierce: 0,
                     knockSpeed: 0,
@@ -3960,6 +4036,7 @@ export class CoopRoom {
                     damage: 1,
                     angle: a,
                     owner: 'enemy',
+                    by: nameFoe(e),
                     style: 'arrow',
                     pierce: 0,
                     knockSpeed: 0,
@@ -4083,7 +4160,7 @@ export class CoopRoom {
         if (p.downed) continue;
         if (Math.hypot(e.x - p.x, e.y - p.y) < e.radius + p.radius) {
           if (e.kind === 'shieldbearer' && p.invulnTimer <= 0) e.swingTimer = SHIELDBEARER_SWING_SECONDS;
-          this.damagePlayer(p, e.damage, e.x, e.y);
+          this.damagePlayer(p, e.damage, e.x, e.y, nameFoe(e));
         }
       }
     }
@@ -4267,7 +4344,8 @@ export class CoopRoom {
           attacker?.activePowerUp?.id ?? null,
           this.activeCurses,
           this.modifier,
-          relicDamageMult(this.relics, attacker ?? { hp: 1, maxHp: 1 }, this.stats.coins)
+          relicDamageMult(this.relics, attacker ?? { hp: 1, maxHp: 1 }, this.stats.coins),
+        attacker?.weapon
         );
         let consumed = false;
         let ricocheted = false;
@@ -4307,7 +4385,7 @@ export class CoopRoom {
             if (shieldBlocked) {
               this.pendingEvents.push({ type: 'shield_block', x: e.x, y: e.y });
             }
-            const baseColor = pr.style === 'bolt' ? '#38b6d6' : '#f7cf4f';
+            const baseColor = pr.style === 'bolt' ? '#38b6d6' : pr.style === 'flame' ? '#ff8a3b' : '#f7cf4f';
             const hitColor = shieldBlocked
               ? '#9ea2b8'
               : hit.isCrit
@@ -4400,10 +4478,10 @@ export class CoopRoom {
             if (!pr.hitPlayerIds) pr.hitPlayerIds = new Set();
             if (!pr.hitPlayerIds.has(p.id)) {
               pr.hitPlayerIds.add(p.id);
-              this.damagePlayer(p, pr.damage, pr.x, pr.y);
+              this.damagePlayer(p, pr.damage, pr.x, pr.y, pr.by);
             }
           } else {
-            this.damagePlayer(p, pr.damage, pr.x, pr.y);
+            this.damagePlayer(p, pr.damage, pr.x, pr.y, pr.by);
             this.projectiles.splice(i, 1);
             break;
           }
@@ -4424,7 +4502,7 @@ export class CoopRoom {
         const dist = Math.hypot(p.x - sw.x, p.y - sw.y);
         if (Math.abs(dist - sw.radius) < 8) {
           sw.hitIds.add(p.id);
-          this.damagePlayer(p, 2, sw.x, sw.y);
+          this.damagePlayer(p, 2, sw.x, sw.y, getKillerName({ kind: 'boss' }, this.activeBossName));
         }
       }
 
@@ -4453,7 +4531,8 @@ export class CoopRoom {
           near.activePowerUp?.id ?? null,
           this.activeCurses,
           this.modifier,
-          relicDamageMult(this.relics, near, this.stats.coins)
+          relicDamageMult(this.relics, near, this.stats.coins),
+          near.weapon
         );
         const magnetRadius =
           (pk.kind === 'heart' || pk.kind === 'powerup' ? 30 : 48) +
@@ -4526,7 +4605,8 @@ export class CoopRoom {
         p.activePowerUp?.id ?? null,
         this.activeCurses,
         this.modifier,
-        relicDamageMult(this.relics, p, this.stats.coins)
+        relicDamageMult(this.relics, p, this.stats.coins),
+        p.weapon
       );
       const dashReadyRatio =
         derived.dashCooldown <= 0
@@ -4537,6 +4617,7 @@ export class CoopRoom {
         slot: p.slot,
         name: p.name,
         classId: p.classId,
+        weapon: p.weapon,
         x: Math.round(p.x * 10) / 10,
         y: Math.round(p.y * 10) / 10,
         facing: p.facing,
@@ -4622,7 +4703,7 @@ export class CoopRoom {
           : {}),
         ...((e.swingTimer ?? 0) > 0 ? { swingTimer: Math.round((e.swingTimer ?? 0) * 100) / 100 } : {}),
         ...(e.bossKind === 'ember_tyrant' && e.bossAction ? { bossAction: e.bossAction } : {}),
-        ...(e.heroClass ? { heroClass: e.heroClass, heroSlot: e.heroSlot, quaking: Boolean(e.quaking) } : {}),
+        ...(e.heroClass ? { heroClass: e.heroClass, heroWeapon: e.heroWeapon, heroSlot: e.heroSlot, quaking: Boolean(e.quaking) } : {}),
         ...(e.kind === 'volatile' && (e.fuseTimer ?? 0) > 0
           ? { fuseTimer: Math.round((e.fuseTimer ?? 0) * 100) / 100 }
           : {}),

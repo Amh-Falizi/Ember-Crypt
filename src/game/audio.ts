@@ -491,6 +491,34 @@ export class RetroAudio {
     this.growl(120 * p, 62 * p, 0.1, 0.1, 500);
   }
 
+  public sfxHammer(): void {
+    const p = this.vary();
+    this.air('bandpass', 320 * p, 1100 * p, 0.17, 0.4, 0, 0.06);
+    this.thump(170 * p, 34, 0.3, 0.7, 0.05);
+    this.growl(82 * p, 41 * p, 0.2, 0.18, 420, 0.04);
+  }
+
+  public sfxSlice(): void {
+    const p = this.vary();
+    this.air('bandpass', 1300 * p, 5200 * p, 0.14, 0.4, 0, 0.018);
+    this.metal(932 * p, 0.14, 0.035, 0.02);
+  }
+
+  public sfxFlameBurst(): void {
+    if (!this.once('flame')) return;
+    const p = this.vary();
+    this.air('lowpass', 420 * p, 2300 * p, 0.3, 0.42, 0, 0.03, true);
+    this.growl(73 * p, 110 * p, 0.2, 0.2, 800);
+  }
+
+  public sfxCrossbow(): void {
+    if (!this.once('crossbow')) return;
+    const p = this.vary();
+    this.thump(260 * p, 52, 0.15, 0.7);
+    this.air('bandpass', 2600 * p, 700, 0.12, 0.4, 0, 0.001, true);
+    this.metal(233 * p, 0.12, 0.05, 0.03);
+  }
+
   public sfxHit(): void {
     if (!this.once('hit')) return;
     const p = this.vary();

@@ -1,3 +1,4 @@
+import { isSecondWeapon, WeaponId } from './weapons';
 import { PALETTE } from './palette';
 import type { ClassId } from './rules';
 import type { SpriteVariant } from './sprites';
@@ -39,7 +40,7 @@ type Colors = Record<string, string>;
 /** Hero frames are SIZE x SIZE; attacks get ATTACK_MARGIN more on every side for the weapon. */
 export const HERO_FRAME_SIZE = 32;
 const SIZE = HERO_FRAME_SIZE;
-const ATTACK_MARGIN = 8;
+const ATTACK_MARGIN = 12;
 const BODY_X = 7;
 const BODY_Y = 1;
 const LEGS_Y = 20;
@@ -70,6 +71,9 @@ const BASE_COLORS: Colors = {
   // Cloth white
   w: '#f4eedc',
   a: '#b9b3c4',
+  // Fire
+  v: '#d9401f',
+  V: '#ff8a3b',
 };
 
 /** r is the cloth, o the trim. Darker and brighter shades are mixed from them. */
@@ -508,6 +512,7 @@ function drawAlong(
 function drawWeapon(
   g: Grid,
   classId: ClassId,
+  second: boolean,
   hand: Point,
   degrees: number,
   drawn = false,
@@ -518,7 +523,46 @@ function drawWeapon(
     hand[0] + Math.cos(a) * t - Math.sin(a) * off,
     hand[1] + Math.sin(a) * t + Math.cos(a) * off,
   ];
-  if (classId === 'knight') {
+  if (classId === 'knight' && second) {
+    // Warhammer: a long haft and a square steel head with a gold band
+    drawAlong(g, at(-4), degrees, 15, (t) => (t < 1 ? 'Y' : t < 6 && (t * 2) % 4 < 2 ? '5' : 'n'));
+    drawAlong(g, at(8.5), degrees, 5, (t) => (t < 0.5 ? '1222221' : t > 4.5 ? '3444443' : t > 1.5 && t < 3.5 ? '24yYy32' : '2433321'));
+  } else if (classId === 'rogue' && second) {
+    // Katana: a wrapped grip, a small guard and a long blade that bends back a little
+    drawAlong(g, at(-4), degrees, 5, (t) => ((t * 2) % 3 < 1.5 ? 'x' : 'o'));
+    drawAlong(g, at(1), degrees, 0.5, () => 'YyY');
+    for (let t = 2; t <= 17; t += 0.5) {
+      const bend = -((t - 2) * (t - 2)) / 90;
+      plot(g, ...at(t, bend), t > 15.5 ? '4' : '3');
+      if (t < 16) plot(g, ...at(t, bend + 1), '4');
+    }
+  } else if (classId === 'mage' && second) {
+    // Flame staff: a black iron rod with a fire basket on top
+    drawAlong(g, at(-7), degrees, 16, (t) => (t < 1 ? 'Y' : (t * 2) % 6 < 2 ? '2' : '1'));
+    drawAlong(g, at(9), degrees, 2, (t) => (t < 1 ? 'YyY' : 'Y...Y'));
+    const size = glow ? 5 : 3.5;
+    for (let t = 0; t <= size + 1; t += 0.5) {
+      const half = Math.max(0, Math.round((glow ? 2.4 : 1.7) * Math.sin(((t + 0.8) / (size + 1.8)) * Math.PI)));
+      for (let off = -half; off <= half; off++) {
+        const core = Math.abs(off) < half - 0.5 && t < size * 0.7;
+        plot(g, ...at(10.5 + t, off), core ? (glow ? 'w' : 'y') : t > size * 0.75 ? 'v' : 'V');
+      }
+    }
+  } else if (classId === 'archer' && second) {
+    // Crossbow: a wooden stock with short steel arms across its front
+    drawAlong(g, at(-6), degrees, 14, (t) => (t < 4 ? 'n6b' : t > 12.5 ? '3' : '6n'));
+    const pull = drawn ? 0 : 5;
+    for (const side of [-1, 1]) {
+      for (let off = 0; off <= 6; off += 0.5) {
+        plot(g, ...at(6.5 - (off * off) / 14, off * side), off > 5 ? 'y' : off < 1.5 ? '2' : '3');
+      }
+      for (let i = 0; i <= 12; i++) {
+        const t = i / 12;
+        plot(g, ...at(4 + (pull - 4) * t, side * 6 * (1 - t)), 'a');
+      }
+    }
+    if (drawn) drawAlong(g, at(0), degrees, 10, (t) => (t < 1.5 ? 'oo' : t > 8.5 ? '4' : '2'));
+  } else if (classId === 'knight') {
     drawAlong(g, at(-2), degrees, 14.5, (t) => {
       if (t < 1) return 'y';
       if (t < 3) return 'b';
@@ -714,7 +758,91 @@ const ATTACKS: Record<ClassId, Record<View, Pose[]>> = {
   },
 };
 
-function buildGrid(classId: ClassId, view: View, pose: Pose, margin = 0): Grid {
+/** Resting and attack poses that differ with the second weapon in hand. */
+const SECOND_REST: Partial<Record<ClassId, Record<View, Held[]>>> = {
+  knight: {
+    down: [{ hand: [6, 17], angle: -100 }],
+    up: [{ hand: [25, 17], angle: -80 }],
+    side: [{ hand: [19, 19], angle: -58, shoulder: [15, 16] }],
+  },
+  rogue: {
+    down: [{ hand: [7, 18], angle: 128 }],
+    up: [{ hand: [24, 18], angle: 52 }],
+    side: [{ hand: [16, 19], angle: 158, shoulder: [15, 17] }],
+  },
+  archer: {
+    down: [{ hand: [21, 19], angle: 62, shoulder: [23, 16] }],
+    up: [{ hand: [8, 14], angle: -118, shoulder: [9, 16], behind: true }],
+    side: [{ hand: [21, 18], angle: 14, shoulder: [15, 16] }],
+  },
+};
+
+const SECOND_ATTACKS: Partial<Record<ClassId, Record<View, Pose[]>>> = {
+  // The hammer goes up over the head, falls and stays down for a moment
+  knight: {
+    down: [
+      { bodyX: -1, bodyY: -1, lean: -1, held: [{ hand: [7, 8], angle: -118, shoulder: [8, 15] }] },
+      { bodyY: 0, step: 1, held: [{ hand: [8, 16], angle: 165, shoulder: [9, 16] }] },
+      { bodyX: 1, bodyY: 3, lean: 1, step: 1, held: [{ hand: [15, 22], angle: 84, shoulder: [10, 19] }] },
+      { bodyX: 1, bodyY: 2, held: [{ hand: [17, 21], angle: 70, shoulder: [10, 18] }] },
+    ],
+    up: [
+      { bodyX: 1, bodyY: 2, lean: 1, held: [{ hand: [26, 18], angle: 42, shoulder: [23, 18] }] },
+      { bodyY: 0, step: 1, held: [{ hand: [27, 12], angle: -20, shoulder: [23, 16] }] },
+      { bodyX: -1, bodyY: -2, lean: -1, step: 1, held: [{ hand: [17, 4], angle: -92, shoulder: [21, 13], behind: true }] },
+      { bodyX: -1, bodyY: -1, held: [{ hand: [15, 5], angle: -100, shoulder: [20, 14], behind: true }] },
+    ],
+    side: [
+      { bodyX: -1, bodyY: -1, lean: -2, held: [{ hand: [10, 8], angle: -132, shoulder: [13, 15], behind: true }] },
+      { bodyX: 1, lean: 0, step: 1, held: [{ hand: [20, 6], angle: -70, shoulder: [17, 15] }] },
+      { bodyX: 2, bodyY: 2, lean: 3, step: 1.6, held: [{ hand: [24, 18], angle: 18, shoulder: [17, 17] }] },
+      { bodyX: 2, bodyY: 2, lean: 2, step: 1.6, held: [{ hand: [23, 20], angle: 28, shoulder: [17, 17] }] },
+    ],
+  },
+  rogue: {
+    down: [
+      { bodyX: -1, lean: -1, held: [{ hand: [5, 15], angle: 178, shoulder: [8, 16] }] },
+      { bodyY: 1, step: 1, held: [{ hand: [9, 21], angle: 128, shoulder: [9, 17] }] },
+      { bodyX: 1, bodyY: 2, lean: 1, step: 1, held: [{ hand: [19, 22], angle: 52, shoulder: [11, 18] }] },
+      { bodyX: 1, bodyY: 1, held: [{ hand: [22, 19], angle: 12, shoulder: [11, 17] }] },
+    ],
+    up: [
+      { bodyX: 1, bodyY: 1, lean: 1, held: [{ hand: [26, 17], angle: 8, shoulder: [23, 17] }] },
+      { step: 1, held: [{ hand: [25, 10], angle: -42, shoulder: [23, 15] }] },
+      { bodyX: -1, bodyY: -1, lean: -1, step: 1, held: [{ hand: [14, 4], angle: -118, shoulder: [21, 13], behind: true }] },
+      { bodyX: -1, held: [{ hand: [7, 9], angle: -160, shoulder: [9, 15], behind: true }] },
+    ],
+    side: [
+      { bodyX: -1, lean: -1, held: [{ hand: [10, 15], angle: -150, shoulder: [13, 16], behind: true }] },
+      { bodyX: 1, lean: 1, step: 1, held: [{ hand: [23, 11], angle: -46, shoulder: [17, 16] }] },
+      { bodyX: 2, bodyY: 1, lean: 2, step: 1.6, held: [{ hand: [24, 17], angle: 16, shoulder: [17, 17] }] },
+      { bodyX: 1, bodyY: 1, lean: 1, step: 1, held: [{ hand: [20, 20], angle: 62, shoulder: [16, 17] }] },
+    ],
+  },
+  // The crossbow kicks back, then the string is drawn again
+  archer: {
+    down: [
+      { held: [{ hand: [16, 20], angle: 90, shoulder: [22, 16], drawn: true }, { hand: [15, 17], shoulder: [9, 16] }] },
+      { bodyY: -2, held: [{ hand: [16, 17], angle: 90, shoulder: [22, 15] }, { hand: [15, 14], shoulder: [9, 15] }] },
+      { bodyY: -1, held: [{ hand: [16, 18], angle: 88, shoulder: [22, 15] }, { hand: [15, 15], shoulder: [9, 15] }] },
+      { held: [{ hand: [17, 20], angle: 80, shoulder: [22, 16] }, { hand: [15, 21], shoulder: [9, 16] }] },
+    ],
+    up: [
+      { bodyY: 1, held: [{ hand: [16, 1], angle: -90, shoulder: [23, 14], drawn: true, behind: true }] },
+      { bodyY: 3, held: [{ hand: [16, 4], angle: -90, shoulder: [24, 15], behind: true }] },
+      { bodyY: 2, held: [{ hand: [16, 3], angle: -92, shoulder: [24, 15], behind: true }] },
+      { held: [{ hand: [11, 6], angle: -108, shoulder: [9, 16], behind: true }] },
+    ],
+    side: [
+      { held: [{ hand: [22, 16], angle: 0, shoulder: [15, 16], drawn: true }, { hand: [18, 17], shoulder: [13, 17] }] },
+      { bodyX: -2, lean: -2, held: [{ hand: [19, 15], angle: -10, shoulder: [13, 16] }, { hand: [15, 16], shoulder: [11, 16] }] },
+      { bodyX: -1, lean: -1, held: [{ hand: [20, 16], angle: -4, shoulder: [14, 16] }, { hand: [16, 17], shoulder: [12, 16] }] },
+      { held: [{ hand: [21, 17], angle: 10, shoulder: [15, 16] }, { hand: [22, 19], shoulder: [13, 16] }] },
+    ],
+  },
+};
+
+function buildGrid(classId: ClassId, view: View, pose: Pose, margin = 0, second = false): Grid {
   const { step = 0, bodyX = 0, bodyY = 0, lean = 0, held } = pose;
   const g = newGrid(margin);
   const layer = (draw: (l: Grid) => void) => {
@@ -724,7 +852,7 @@ function buildGrid(classId: ClassId, view: View, pose: Pose, margin = 0): Grid {
   };
   const hold = (h: Held) => {
     const { angle } = h;
-    if (angle !== undefined) layer((l) => drawWeapon(l, classId, h.hand, angle, h.drawn, h.glow));
+    if (angle !== undefined) layer((l) => drawWeapon(l, classId, second, h.hand, angle, h.drawn, h.glow));
     if (h.shoulder) layer((l) => drawArm(l, classId, h.shoulder!, h.hand));
   };
   held.filter((h) => h.behind).forEach(hold);
@@ -771,24 +899,26 @@ function makeVariant(render: (flash?: string) => HTMLCanvasElement): SpriteVaria
   return { canvas, flash: render(PALETTE.w), width: canvas.width, height: canvas.height };
 }
 
-function buildSet(classId: ClassId, colors: Colors): HeroSpriteSet {
+function buildSet(classId: ClassId, colors: Colors, second: boolean): HeroSpriteSet {
+  const restHeld = (second && SECOND_REST[classId]) || REST[classId];
+  const attacks = (second && SECOND_ATTACKS[classId]) || ATTACKS[classId];
   const frame = (view: View, pose: Pose, flip = false, margin = 0) => {
-    const g = buildGrid(classId, view, pose, margin);
+    const g = buildGrid(classId, view, pose, margin, second);
     return makeVariant((flash) => paint(g, colors, flip, flash));
   };
   const rest = (view: View, step = 0, bodyY = 0): Pose => ({
     step,
     bodyY,
-    held: shiftHeld(REST[classId][view], bodyY),
+    held: shiftHeld(restHeld[view], bodyY),
   });
   const walk = (view: View, flip = false) =>
     [rest(view), rest(view, 1, 1), rest(view), rest(view, -1, 1)].map((p) => frame(view, p, flip));
   const idle = (view: View, flip = false) =>
     [rest(view), rest(view, 0, 1)].map((p) => frame(view, p, flip));
   const attack = (view: View, flip = false) => {
-    const frames = ATTACKS[classId][view].map((p) => frame(view, p, flip, ATTACK_MARGIN));
+    const frames = attacks[view].map((p) => frame(view, p, flip, ATTACK_MARGIN));
     // Mirrored, the rogue's first hand becomes the upper one
-    return classId === 'rogue' && flip ? [...frames.slice(3), ...frames.slice(0, 3)] : frames;
+    return frames.length === 6 && flip ? [...frames.slice(3), ...frames.slice(0, 3)] : frames;
   };
 
   /** Leans or topples the standing frame around its feet. */
@@ -799,7 +929,7 @@ function buildSet(classId: ClassId, colors: Colors): HeroSpriteSet {
     extra?: (ctx: CanvasRenderingContext2D, flash?: string) => void,
     step = 0
   ) => {
-    const g = buildGrid(classId, view, rest(view, step));
+    const g = buildGrid(classId, view, rest(view, step), 0, second);
     return makeVariant((flash) => {
       const [canvas, ctx] = makeCanvas();
       extra?.(ctx, flash);
@@ -873,14 +1003,16 @@ export function getAttackFrame<T>(frames: T[], progress: number, hand?: number):
 export function getHeroSpritesForClassAndSlot(
   classId: ClassId,
   slot: number,
-  useSlotColor = false
+  useSlotColor = false,
+  weapon?: WeaponId
 ): HeroSpriteSet {
   const idx = ((slot % 4) + 4) % 4;
   const cloth = useSlotColor || idx !== 0 ? idx : null;
-  const key = `${classId}:${cloth}`;
+  const second = isSecondWeapon(classId, weapon);
+  const key = `${classId}:${cloth}:${second}`;
   let set = cachedSets.get(key);
   if (!set) {
-    set = buildSet(classId, heroColors(classId, cloth));
+    set = buildSet(classId, heroColors(classId, cloth), second);
     cachedSets.set(key, set);
   }
   return set;

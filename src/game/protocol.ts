@@ -1,3 +1,5 @@
+import type { FeatId } from './progression';
+import type { WeaponId } from './weapons';
 import {
   ActivePowerUp,
   BiomeId,
@@ -54,6 +56,7 @@ export interface NetPlayerState {
   slot: number; // 0..3
   name: string;
   classId: ClassId;
+  weapon: WeaponId;
   x: number;
   y: number;
   facing: 'down' | 'up' | 'left' | 'right';
@@ -111,6 +114,7 @@ export interface NetEnemyState {
   bossAction?: string;
   /** The hero a mirror shade copies. */
   heroClass?: ClassId;
+  heroWeapon?: WeaponId;
   heroSlot?: number;
   quaking?: boolean;
 }
@@ -218,6 +222,7 @@ export type NetEvent =
       sweep?: number;
       playerId?: string;
       classId?: ClassId;
+      weapon?: WeaponId;
       handIndex?: number;
       finisher?: boolean;
     }
@@ -299,12 +304,14 @@ export type NetEvent =
   | { type: 'ambush'; chest?: Vec2; mirror?: Vec2 }
   | { type: 'countdown' }
   | { type: 'grand_finish' }
+  /** A hero of the party earned something. */
+  | { type: 'feat'; feat: FeatId }
   | { type: 'surprise_done'; kind: SurpriseKind; fallen: Vec2[] }
   | { type: 'dice'; stake: 'gold' | 'blood'; cost: number; won?: boolean }
   | { type: 'soul'; freed: boolean }
   | { type: 'gameover' }
   /** The run is won. Local co-op waits for continueAfterVictory. */
-  | { type: 'victory'; overTyrant: boolean }
+  | { type: 'victory'; overTyrant: boolean; first?: boolean }
   | { type: 'restart' };
 
 // Client -> Server messages

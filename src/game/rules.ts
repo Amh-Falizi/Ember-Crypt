@@ -1,3 +1,4 @@
+import { sanitizeWeapon, WEAPON_DEFS, WeaponId } from './weapons';
 import type { RelicId } from './relics';
 import type { SurpriseKind } from './surpriseRooms';
 
@@ -40,7 +41,7 @@ export type EnemyKind =
 
 export type ClassId = 'knight' | 'rogue' | 'mage' | 'archer';
 export type AttackStyle = 'melee' | 'projectile';
-export type ProjectileStyle = 'arrow' | 'bone' | 'bolt' | 'fireball' | 'soul';
+export type ProjectileStyle = 'arrow' | 'bone' | 'bolt' | 'fireball' | 'soul' | 'flame' | 'quarrel';
 export type BossKind =
   | 'crypt_knight'
   | 'magma_golem'
@@ -227,13 +228,21 @@ export interface ClassDef {
   slashHalfArc?: number;
   dualArc?: boolean;
   slashColor: string;
-  projectileStyle?: 'arrow' | 'bolt';
+  projectileStyle?: 'arrow' | 'bolt' | 'flame' | 'quarrel';
   projectileSpeed?: number;
   projectilePierce?: number;
   projectileDropStartDist?: number;
   projectileMaxDist?: number;
   knockback: number;
   accent: string;
+  /** Seconds a shot lives; only short-range weapons set it. */
+  projectileLife?: number;
+  extraShots?: number;
+  /** Burning the weapon does by itself, in levels of Searing Brand. */
+  burnLevel?: number;
+  breaksShields?: boolean;
+  /** Damage of the first cut after a dash. */
+  dashStrikeMult?: number;
 }
 
 export const CLASS_DEFS: Record<ClassId, ClassDef> = {
@@ -318,6 +327,19 @@ export const CLASS_DEFS: Record<ClassId, ClassDef> = {
     accent: '#e86a24',
   },
 };
+
+const heroDefs = new Map<WeaponId, ClassDef>();
+
+/** A hero's numbers with the weapon in hand. */
+export function getHeroDef(classId: ClassId, weapon?: WeaponId): ClassDef {
+  const id = sanitizeWeapon(classId, weapon);
+  let def = heroDefs.get(id);
+  if (!def) {
+    def = { ...CLASS_DEFS[classId], ...WEAPON_DEFS[id].stats, weapon: WEAPON_DEFS[id].name };
+    heroDefs.set(id, def);
+  }
+  return def;
+}
 
 export function sanitizeClassId(raw: unknown): ClassId {
   if (raw === 'rogue' || raw === 'mage' || raw === 'archer' || raw === 'knight') {
@@ -1066,7 +1088,8 @@ export function resolveProjectileAngles(
   if (total <= 1) return [baseAngle];
   if (total === 2) return [baseAngle - 0.11, baseAngle + 0.11];
   if (total === 3) return [baseAngle, baseAngle - 0.22, baseAngle + 0.22];
-  return [baseAngle - 0.28, baseAngle - 0.095, baseAngle + 0.095, baseAngle + 0.28].slice(0, cap);
+  if (total === 4) return [baseAngle - 0.28, baseAngle - 0.095, baseAngle + 0.095, baseAngle + 0.28];
+  return Array.from({ length: total }, (_, i) => baseAngle - 0.36 + (0.72 * i) / (total - 1));
 }
 
 export function computeDerivedCombat(
@@ -1075,9 +1098,10 @@ export function computeDerivedCombat(
   activePowerUp: PowerUpId | null = null,
   activeCurses: readonly CurseId[] = [],
   modifier: RunModifierId = 'standard',
-  relicDamage = 1
+  relicDamage = 1,
+  weapon?: WeaponId
 ) {
-  const cls = CLASS_DEFS[classId];
+  const cls = getHeroDef(classId, weapon);
   const swift = upgrades.swift_boots ?? 0;
   const edge = upgrades.iron_edge ?? 0;
   const dash = upgrades.quick_dash ?? 0;
@@ -1103,19 +1127,21 @@ export function computeDerivedCombat(
   const hasBloodPact = activeCurses.includes('blood_pact');
   const hasEmberTithe = activeCurses.includes('ember_tithe');
   const hasGildedGamble = activeCurses.includes('gilded_gamble');
+  const hasHeavyHand = activeCurses.includes('heavy_hand');
 
-  const baseMoveSpeed = HERO_WALK_SPEED * cls.speedMult * (1 + swift * 0.16);
+  const baseMoveSpeed = HERO_WALK_SPEED * cls.speedMult * (1 + swift * 0.16) * (hasHeavyHand ? 0.88 : 1);
   const moveSpeed = isHaste ? baseMoveSpeed * 1.2 : baseMoveSpeed;
 
-  const baseDamage =
-    cls.baseDamage *
+  const damageMult =
     (1 + edge * 0.22) *
     (hasBloodPact ? 1.3 : 1) *
     (modifier === 'glass_cannon' ? 2 : 1) *
     relicDamage;
-  const slashDamage = Math.round(isFury ? baseDamage * 1.45 : baseDamage);
+  const slashDamage = Math.round(cls.baseDamage * damageMult * (isFury ? 1.45 : 1));
+  // Special moves and skills are the hero's own, whatever the weapon
+  const heroDamage = Math.round(CLASS_DEFS[classId].baseDamage * damageMult * (isFury ? 1.45 : 1));
 
-  const baseRadius = cls.slashRadius + edge * (cls.dualArc ? 2 : 3);
+  const baseRadius = cls.slashRadius + edge * (cls.dualArc ? 2 : 3) + (hasHeavyHand ? 6 : 0);
   const slashRadius = isOvercharge ? baseRadius + 8 : baseRadius;
 
   const baseCooldown = Math.max(
@@ -1135,10 +1161,13 @@ export function computeDerivedCombat(
     ? POWERUP_DEFS[activePowerUp].accent
     : cls.slashColor;
 
-  const burnLevel = searing + (isFury ? 2 : 0) + (hasEmberTithe ? 1 : 0);
+  const burnLevel = searing + (cls.burnLevel ?? 0) + (isFury ? 2 : 0) + (hasEmberTithe ? 1 : 0);
   const frostLevel = frostbite + (isFrost ? 2 : 0);
 
-  const critChance = Math.min(0.85, wrath * 0.14 + (isWrath ? 0.45 : 0));
+  const critChance = Math.min(
+    0.85,
+    wrath * 0.14 + (isWrath ? 0.45 : 0) + (activeCurses.includes('open_wound') ? 0.25 : 0)
+  );
   const critMultiplier = Math.max(
     wrath > 0 ? 1.65 + wrath * 0.15 : 1.5,
     isWrath ? 2.0 : 0
@@ -1147,13 +1176,16 @@ export function computeDerivedCombat(
   return {
     moveSpeed,
     slashDamage,
+    heroDamage,
+    breaksShields: Boolean(cls.breaksShields),
+    dashStrikeMult: cls.dashStrikeMult ?? 1,
     slashRadius,
     slashHalfArc,
     dualArc: Boolean(cls.dualArc),
     slashCooldown,
     dashCooldown: Math.max(
       0.34,
-      0.92 * cls.dashCooldownMult * Math.pow(0.75, dash) * (1 - swift * 0.06)
+      0.92 * cls.dashCooldownMult * Math.pow(0.75, dash) * (1 - swift * 0.06) * (activeCurses.includes('bound_fury') ? 1.4 : 1)
     ),
     dashInvuln: 0.24 + dash * 0.06,
     twinSlashLevel: twin,
@@ -1168,9 +1200,11 @@ export function computeDerivedCombat(
     projectilePierce:
       (cls.projectilePierce ?? 0) +
       (edge >= 2 && cls.id === 'mage' ? 1 : 0) +
+      (hasHeavyHand ? 1 : 0) +
       (isOvercharge ? 1 : 0),
-    bonusProjectiles: isOvercharge ? 1 : 0,
-    maxProjectiles: isOvercharge ? OVERCHARGE_MAX_PROJECTILES : MAX_PLAYER_PROJECTILES,
+    projectileLife: cls.projectileLife ?? 1.5,
+    bonusProjectiles: (cls.extraShots ?? 0) + (isOvercharge ? 1 : 0),
+    maxProjectiles: (cls.extraShots ?? 0) + (isOvercharge ? OVERCHARGE_MAX_PROJECTILES : MAX_PLAYER_PROJECTILES),
     projectileDropStartDist: cls.projectileDropStartDist ?? 0,
     projectileMaxDist: cls.projectileMaxDist ?? 0,
     knockback: cls.knockback * (isFury ? 1.28 : 1),
@@ -1746,9 +1780,10 @@ export function getMeleeStrikeSpecs(
   originX: number,
   originY: number,
   facingAngle: number,
-  classId: ClassId
+  classId: ClassId,
+  weapon?: WeaponId
 ): MeleeStrikeSpec[] {
-  const cls = CLASS_DEFS[classId];
+  const cls = getHeroDef(classId, weapon);
   if (cls.dualArc) {
     const perpX = -Math.sin(facingAngle);
     const perpY = Math.cos(facingAngle);
@@ -1803,9 +1838,10 @@ export function buildMeleeSlashSchedule(
   twinSlashLevel: number,
   slashColor: string,
   goldColor: string,
-  damage: number
+  damage: number,
+  weapon?: WeaponId
 ): ScheduledMeleeStrike[] {
-  const isDual = Boolean(CLASS_DEFS[classId].dualArc);
+  const isDual = Boolean(getHeroDef(classId, weapon).dualArc);
   const delayed: ScheduledMeleeStrike[] = [];
 
   if (isDual) {
@@ -3963,7 +3999,15 @@ export function scaleCoinValue(baseValue: number, coinValueMult: number): number
 // MERCHANT ECONOMY, PEDESTALS & CURSED SHRINES
 // ============================================================
 
-export type CurseId = 'blood_pact' | 'ember_tithe' | 'gilded_gamble';
+export type CurseId =
+  | 'blood_pact'
+  | 'ember_tithe'
+  | 'gilded_gamble'
+  | 'hollow_heart'
+  | 'heavy_hand'
+  | 'bound_fury'
+  | 'open_wound'
+  | 'scholars_debt';
 
 export interface CurseDef {
   id: CurseId;
@@ -3974,7 +4018,16 @@ export interface CurseDef {
   accent: string;
 }
 
-export const CURSE_ORDER: readonly CurseId[] = ['blood_pact', 'ember_tithe', 'gilded_gamble'];
+export const CURSE_ORDER: readonly CurseId[] = [
+  'blood_pact',
+  'ember_tithe',
+  'gilded_gamble',
+  'hollow_heart',
+  'heavy_hand',
+  'bound_fury',
+  'open_wound',
+  'scholars_debt',
+];
 
 export const CURSE_DEFS: Record<CurseId, CurseDef> = {
   blood_pact: {
@@ -4000,6 +4053,46 @@ export const CURSE_DEFS: Record<CurseId, CurseDef> = {
     gift: '2X COINS',
     curse: '+2 ELITES/WAVE',
     accent: '#f7cf4f',
+  },
+  hollow_heart: {
+    id: 'hollow_heart',
+    name: 'HOLLOW HEART',
+    shortLabel: 'HOLLOW',
+    gift: 'HEAL 1 HEART/WAVE',
+    curse: 'NO HEART DROPS',
+    accent: '#e0668c',
+  },
+  heavy_hand: {
+    id: 'heavy_hand',
+    name: 'HEAVY HAND',
+    shortLabel: 'HEAVY',
+    gift: '+REACH & PIERCE',
+    curse: '-12% MOVE SPD',
+    accent: '#b1b9cf',
+  },
+  bound_fury: {
+    id: 'bound_fury',
+    name: 'BOUND FURY',
+    shortLabel: 'BOUND',
+    gift: 'SPECIAL FILLS +60%',
+    curse: 'DASH 40% SLOWER',
+    accent: '#a86be0',
+  },
+  open_wound: {
+    id: 'open_wound',
+    name: 'OPEN WOUND',
+    shortLabel: 'WOUND',
+    gift: '+25% CRIT',
+    curse: 'LESS SAFE AFTER HIT',
+    accent: '#ff5a4d',
+  },
+  scholars_debt: {
+    id: 'scholars_debt',
+    name: "SCHOLAR'S DEBT",
+    shortLabel: 'DEBT',
+    gift: '+50% XP',
+    curse: 'SHOP COSTS +50%',
+    accent: '#38b6d6',
   },
 };
 

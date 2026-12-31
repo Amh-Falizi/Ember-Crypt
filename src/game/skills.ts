@@ -53,7 +53,7 @@ export function getWardOrbs(hero: Vec2, count: number, elapsed: number): Vec2[] 
 }
 
 export function skillDamage(derived: Derived, mult: number): number {
-  return Math.max(3, Math.round(derived.slashDamage * mult));
+  return Math.max(3, Math.round(derived.heroDamage * mult));
 }
 
 /** The next attack after a rest: harder, wider and it pierces. */

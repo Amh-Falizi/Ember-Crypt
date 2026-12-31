@@ -1,3 +1,4 @@
+import type { WeaponId } from './weapons';
 import type { RelicId } from './relics';
 import { ClassId, normalizeVector, UpgradeDef, UpgradeId, Vec2 } from './rules';
 
@@ -45,20 +46,26 @@ export interface SpecialPower {
   chargeMult: number;
   /** Charge left in the meter after using the move. */
   keep: number;
+  /** How much a landed hit counts for, next to a normal one. */
+  hitCharge: number;
 }
 
-export const NO_SPECIAL_POWER: SpecialPower = { growth: 0, chargeMult: 1, keep: 0 };
+export const NO_SPECIAL_POWER: SpecialPower = { growth: 0, chargeMult: 1, keep: 0, hitCharge: 1 };
 /** What a wound is worth with the Martyr's Bell. */
 export const BELL_CHARGE = 20;
 
 export function getSpecialPower(
   upgrades: Partial<Record<UpgradeId, number>>,
-  relics: readonly RelicId[]
+  relics: readonly RelicId[],
+  weapon?: WeaponId,
+  curseMult = 1
 ): SpecialPower {
   return {
     growth: upgrades.unleashed ?? 0,
-    chargeMult: 1 + (upgrades.rising_fury ?? 0) * 0.3,
+    chargeMult: (1 + (upgrades.rising_fury ?? 0) * 0.3) * curseMult,
     keep: relics.includes('undying_wick') ? SPECIAL_FULL / 3 : 0,
+    // The flame staff lands many small hits, so each one counts for less
+    hitCharge: weapon === 'flame_staff' ? 0.4 : 1,
   };
 }
 
@@ -173,7 +180,7 @@ export function chargeSpecial(
   event: { killed: boolean; direct: boolean },
   power: SpecialPower = NO_SPECIAL_POWER
 ): boolean {
-  const gain = (event.direct ? CHARGE_PER_HIT : 0) + (event.killed ? CHARGE_PER_KILL : 0);
+  const gain = (event.direct ? CHARGE_PER_HIT * power.hitCharge : 0) + (event.killed ? CHARGE_PER_KILL : 0);
   return addCharge(state, gain * power.chargeMult);
 }
 
@@ -183,6 +190,12 @@ export function addCharge(state: SpecialState, gain: number): boolean {
   if (state.cast || state.charge >= SPECIAL_FULL) return false;
   state.charge = Math.min(SPECIAL_FULL, state.charge + gain);
   return state.charge >= SPECIAL_FULL;
+}
+
+/** Foes felled by the Ring of Fire that is rolling now. */
+export function countRingKills(cast: SpecialState['cast']): number {
+  if (cast?.kind !== 'mage') return 0;
+  return [...cast.hit].filter((foe) => (foe as SpecialFoe).hp <= 0).length;
 }
 
 export function isVanished(state: SpecialState): boolean {
