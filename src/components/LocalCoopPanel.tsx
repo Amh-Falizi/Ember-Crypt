@@ -1,3 +1,4 @@
+import { describeUpgrade } from '../game/specials';
 import React from 'react';
 import type { SavedCoopRun } from '../game/coopSave';
 import { HudSnapshot } from '../game/engine';
@@ -727,7 +728,7 @@ export const LocalUpgradeModal: React.FC<LocalUpgradeModalProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#2e223d]">
         <div className="flex flex-wrap items-baseline gap-3 sm:gap-4">
           <span className="text-ui-10 sm:text-xs text-[#38b6d6] tracking-widest">
-            TEAM LV {hud.level}
+            {hud.upgradeGift ?? `TEAM LV ${hud.level}`}
           </span>
           <h2 className="text-sm sm:text-xl text-[#f7cf4f] pixel-text-shadow">
             CHOOSE YOUR UPGRADE
@@ -814,7 +815,7 @@ export const LocalUpgradeModal: React.FC<LocalUpgradeModalProps> = ({
                         {u.name}
                       </span>
                       <span className="text-ui-7 sm:text-ui-8 leading-relaxed text-[#f4eedc]/85">
-                        {u.desc}
+                        {describeUpgrade(u, st.classId)}
                       </span>
                     </button>
                   );

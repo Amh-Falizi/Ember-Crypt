@@ -955,7 +955,7 @@ test('new upgrade cards and curse modifiers extend UPGRADE_POOL and computeDeriv
   for (const id of newIds) {
     assert.ok(UPGRADE_POOL.some((u) => u.id === id), `Missing upgrade ${id}`);
   }
-  assert.equal(UPGRADE_POOL.length, 22);
+  assert.equal(UPGRADE_POOL.length, 24);
 
   const base = computeDerivedCombat({}, 'knight', null, []);
   const upgraded = computeDerivedCombat(

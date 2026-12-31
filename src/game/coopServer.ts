@@ -185,10 +185,13 @@ import {
   WARD_ORB_RADIUS,
 } from './skills';
 import {
+  addCharge,
+  BELL_CHARGE,
   blocksAttack,
   chargeSpecial,
   createSpecialState,
   getLeapHeight,
+  getSpecialPower,
   isVanished,
   SPECIAL_BUFFER_SECONDS,
   SPECIAL_FULL,
@@ -198,17 +201,27 @@ import {
 } from './specials';
 import {
   addSurpriseDoor,
+  clearDiceTable,
   createSurprisePedestals,
+  createSurpriseRoom,
+  DICE_BLOOD_PRICE,
+  DiceRoll,
+  getMirrorSpot,
   getSurpriseFoeLimit,
   getSurpriseGold,
   getSurpriseSpawnSeconds,
+  isDiceWin,
   planSurpriseFight,
   SOUL_BLOOD_PRICE,
+  startsAtOnce,
+  stepDice,
   SURPRISE_DEFS,
   SurpriseKind,
   SurpriseRoom,
   SURVIVE_SECONDS,
+  throwDice,
 } from './surpriseRooms';
+import { isInMirrorCut, stepMirror } from './mirrorFoe';
 import { stepEmberTyrant } from './tyrant';
 import type { CoopRunState } from './coopSave';
 
@@ -305,6 +318,9 @@ interface ServerEnemy {
   detonated?: boolean;
   chain?: number;
   chargeFrom?: { x: number; y: number; dt: number };
+  heroClass?: ClassId;
+  heroSlot?: number;
+  quaking?: boolean;
 }
 
 interface ServerProp {
@@ -883,7 +899,13 @@ export class CoopRoom {
         endlessActive: false,
         inMerchantRoom: this.inMerchantRoom,
         ...(this.surprise
-          ? { surprise: { kind: this.surprise.kind, done: this.surprise.phase === 'done' } }
+          ? {
+              surprise: {
+                kind: this.surprise.kind,
+                done: this.surprise.phase === 'done',
+                throwsLeft: this.surprise.throwsLeft,
+              },
+            }
           : {}),
         ...(this.pendingForcedBossKind ? { bossKind: this.pendingForcedBossKind } : {}),
         ...(cleared
@@ -966,7 +988,7 @@ export class CoopRoom {
     this.wave = run.wave;
     this.inMerchantRoom = Boolean(run.inMerchantRoom);
     this.surprise = run.surprise
-      ? { kind: run.surprise.kind, phase: run.surprise.done ? 'done' : 'waiting', timer: 0 }
+      ? createSurpriseRoom(run.surprise.kind, run.surprise)
       : null;
     this.merchantRerollCount = run.merchantRerollCount ?? 0;
     this.merchantBuysInVisit = run.merchantBuysInVisit ?? 0;
@@ -1508,7 +1530,7 @@ export class CoopRoom {
   }
 
   private enterSurpriseRoom(kind: SurpriseKind): void {
-    this.surprise = { kind, phase: 'waiting', timer: 0 };
+    this.surprise = createSurpriseRoom(kind);
     this.enemies = [];
     this.pendingSpawns = [];
     this.pendingSpawnModifiers = [];
@@ -1525,7 +1547,7 @@ export class CoopRoom {
       this.players.size,
       () => this.nextId++
     );
-    if (kind === 'survival') {
+    if (startsAtOnce(kind)) {
       this.applyWaveLayout(this.wave % 5 === 0 ? this.wave + 1 : this.wave);
       this.startSurpriseFight(this.surprise);
     } else {
@@ -1535,7 +1557,7 @@ export class CoopRoom {
     this.waveBannerTimer = 2.6;
   }
 
-  private startSurpriseFight(room: SurpriseRoom, chest?: Vec2): void {
+  private startSurpriseFight(room: SurpriseRoom, opened: { chest?: Vec2; mirror?: Vec2 } = {}): void {
     const heroes = this.players.size;
     const fight = planSurpriseFight(
       room.kind,
@@ -1549,7 +1571,8 @@ export class CoopRoom {
     room.timer = room.kind === 'survival' ? SURVIVE_SECONDS : 0;
     this.pendingSpawns = fight.spawns;
     this.pendingSpawnModifiers = fight.modifiers;
-    this.hpScale = fight.hpScale * (1 + Math.max(0, heroes - 1) * 0.45);
+    // Every hero has a shadow of their own, so those need no extra health
+    this.hpScale = fight.hpScale * (room.kind === 'mirror' ? 1 : 1 + Math.max(0, heroes - 1) * 0.45);
     this.speedScale = fight.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
     this.spawnTimer = 0.9;
     this.waveClearDelay = 0;
@@ -1558,10 +1581,12 @@ export class CoopRoom {
     this.pendingDoorId = null;
     this.doorCountdown = 0;
     this.layoutVersion += 1;
-    this.pendingEvents.push({ type: 'ambush', ...(chest ? { chest } : {}) });
+    this.pendingEvents.push({ type: 'ambush', ...opened });
   }
 
   private updateSurprise(room: SurpriseRoom, dt: number): void {
+    const landed = stepDice(room, dt);
+    if (landed) this.settleDice(room, landed);
     if (room.phase !== 'fight') return;
     if (room.kind === 'survival') {
       const before = Math.ceil(room.timer);
@@ -1577,7 +1602,9 @@ export class CoopRoom {
       const living = this.enemies.filter((e) => e.dyingTimer <= 0).length;
       if (this.spawnTimer <= 0 && living < getSurpriseFoeLimit(room.kind, this.wave, this.players.size)) {
         const mod = this.pendingSpawnModifiers.shift();
-        this.spawnEnemy(this.pendingSpawns.shift()!, undefined, undefined, undefined, mod?.isElite);
+        const kind = this.pendingSpawns.shift()!;
+        if (kind === 'mirrorShade') this.spawnShadow(this.pendingSpawns.length);
+        else this.spawnEnemy(kind, undefined, undefined, undefined, mod?.isElite);
         this.spawnTimer = getSurpriseSpawnSeconds(room.kind);
       }
       return;
@@ -1585,6 +1612,47 @@ export class CoopRoom {
     if (this.enemies.length > 0) return;
     this.waveClearDelay += dt;
     if (this.waveClearDelay >= 0.6) this.finishSurprise(room);
+  }
+
+  /** The shadow of one of the heroes, counted from the last one to join. */
+  private spawnShadow(fromLast: number): void {
+    const heroes = [...this.players.values()];
+    const index = Math.max(0, heroes.length - 1 - fromLast);
+    const hero = heroes[index];
+    const at = getMirrorSpot(index, heroes.length);
+    this.spawnEnemy('mirrorShade', at.x, at.y);
+    Object.assign(this.enemies[this.enemies.length - 1], {
+      heroClass: hero.classId,
+      heroSlot: hero.slot,
+      cooldown: 1.2,
+    });
+  }
+
+  private settleDice(room: SurpriseRoom, roll: DiceRoll): void {
+    const won = isDiceWin(roll);
+    const thrower = roll.playerId ? this.players.get(roll.playerId) : undefined;
+    if (roll.stake === 'gold') {
+      this.stats.coins = Math.max(0, this.stats.coins + (won ? roll.cost : -roll.cost));
+    } else if (won) {
+      if (thrower) thrower.special.charge = SPECIAL_FULL;
+      this.spawnPowerUpPickup(rollPowerUpDrop('boss', 0) ?? 'fury', 160, 128);
+    } else if (thrower) {
+      thrower.hp = Math.max(1, thrower.hp - DICE_BLOOD_PRICE);
+      thrower.flashTimer = 0.18;
+    }
+    this.pedestals = clearDiceTable(room, this.pedestals, this.stats.coins, () => this.nextId++);
+    this.pendingEvents.push({ type: 'dice', stake: roll.stake, cost: roll.cost, won });
+  }
+
+  /** A hero without the health to pay is turned away. */
+  private denyWeak(pk: MerchantPedestal, buyer: ServerPlayer, price: number): boolean {
+    if (buyer.hp > price) return false;
+    pk.progress = 0;
+    if (!this.pedestalDeniedCooldown.has(pk.id)) {
+      this.pedestalDeniedCooldown.set(pk.id, 0.9);
+      this.pendingEvents.push({ type: 'pedestal_denied', x: pk.x, y: pk.y, reason: 'TOO WEAK' });
+    }
+    return true;
   }
 
   private finishSurprise(room: SurpriseRoom): void {
@@ -1601,9 +1669,9 @@ export class CoopRoom {
       fallen.push({ x: e.x, y: e.y });
     }
     this.projectiles = this.projectiles.filter((pr) => pr.owner !== 'enemy');
-    this.pendingEvents.push({ type: 'surprise_done', fallen });
+    this.pendingEvents.push({ type: 'surprise_done', kind: room.kind, fallen });
 
-    const gold = getSurpriseGold(this.wave);
+    const gold = getSurpriseGold(this.wave, room.kind);
     for (let i = 0; i < 6; i++) this.spawnPickup('coin', 160, 96, Math.ceil(gold / 6));
     const relics =
       room.kind === 'cursed_chest'
@@ -1633,19 +1701,13 @@ export class CoopRoom {
     }
     this.openChamberDoors();
     this.waveBannerText = SURPRISE_DEFS[room.kind].done;
+    if (room.kind === 'mirror' && !this.isUpgradePending()) this.offerUpgrades();
   }
 
   /** The two ways to deal with the trapped soul. Returns false when the team cannot pay. */
   private chooseSoul(pk: MerchantPedestal, buyer: ServerPlayer, room: SurpriseRoom): boolean {
     const freed = pk.kind === 'soul_free';
-    if (freed && buyer.hp <= SOUL_BLOOD_PRICE) {
-      pk.progress = 0;
-      if (!this.pedestalDeniedCooldown.has(pk.id)) {
-        this.pedestalDeniedCooldown.set(pk.id, 0.9);
-        this.pendingEvents.push({ type: 'pedestal_denied', x: pk.x, y: pk.y, reason: 'TOO WEAK' });
-      }
-      return false;
-    }
+    if (freed && this.denyWeak(pk, buyer, SOUL_BLOOD_PRICE)) return false;
     if (!freed) this.stats.coins -= pk.cost;
     for (const p of this.getLivingPlayers()) {
       if (freed) {
@@ -1665,7 +1727,7 @@ export class CoopRoom {
   }
 
   private updatePedestals(dt: number): void {
-    if (this.pedestals.length === 0) return;
+    if (this.pedestals.length === 0 || this.surprise?.roll) return;
     for (const [id, cd] of this.pedestalDeniedCooldown.entries()) {
       const nextCd = cd - dt;
       if (nextCd <= 0) this.pedestalDeniedCooldown.delete(id);
@@ -1711,8 +1773,16 @@ export class CoopRoom {
     if (pk.kind === 'chest' && this.surprise) {
       pk.purchased = true;
       pk.progress = 0;
-      this.startSurpriseFight(this.surprise, { x: pk.x, y: pk.y });
+      this.startSurpriseFight(this.surprise, { chest: { x: pk.x, y: pk.y } });
       this.waveBannerText = 'THEY ARE AWAKE';
+      this.waveBannerTimer = 1.8;
+      return true;
+    }
+
+    if (pk.kind === 'mirror' && this.surprise) {
+      this.pedestals = [];
+      this.startSurpriseFight(this.surprise, { mirror: { x: pk.x, y: pk.y } });
+      this.waveBannerText = 'THEY STEP OUT';
       this.waveBannerTimer = 1.8;
       return true;
     }
@@ -1744,6 +1814,15 @@ export class CoopRoom {
 
     if ((pk.kind === 'soul_free' || pk.kind === 'soul_take') && this.surprise) {
       return this.chooseSoul(pk, buyer, this.surprise);
+    }
+
+    if ((pk.kind === 'stake_gold' || pk.kind === 'stake_blood') && this.surprise) {
+      const stake = pk.kind === 'stake_gold' ? 'gold' : 'blood';
+      if (stake === 'blood' && this.denyWeak(pk, buyer, DICE_BLOOD_PRICE)) return false;
+      pk.progress = 0;
+      throwDice(this.surprise, stake, pk.cost, Math.random, buyer.id);
+      this.pendingEvents.push({ type: 'dice', stake, cost: pk.cost });
+      return true;
     }
 
     if (pk.kind === 'reroll') {
@@ -2299,11 +2378,21 @@ export class CoopRoom {
     stepSpecial(
       p.special,
       p.classId,
-      { x: p.x, y: p.y, damage: derived.slashDamage, attackPressed: striking },
+      {
+        x: p.x,
+        y: p.y,
+        damage: derived.slashDamage,
+        attackPressed: striking,
+        power: getSpecialPower(this.getPlayerUpgrades(p), this.relics),
+      },
       dt,
       {
         foes: this.enemies,
-        hit: (e, amount, kx, ky, color, crit) => this.damageEnemy(e, amount, kx, ky, p, color, crit),
+        hit: (e, amount, kx, ky, color, crit) => {
+          if (this.damageEnemy(e, amount, kx, ky, p, color, crit) && e.kind === 'boss') {
+            this.pendingEvents.push({ type: 'grand_finish' });
+          }
+        },
         shield: (seconds) => {
           p.invulnTimer = Math.max(p.invulnTimer, seconds);
         },
@@ -2773,6 +2862,10 @@ export class CoopRoom {
     }
   }
 
+  private onSpecialReady(p: ServerPlayer): void {
+    this.pendingEvents.push({ type: 'special', playerId: p.id, fx: 'ready', x: p.x, y: p.y });
+  }
+
   private damageEnemy(
     e: ServerEnemy,
     amount: number,
@@ -2802,14 +2895,9 @@ export class CoopRoom {
     } else if (killed) {
       this.incrementTeamCombo(1);
     }
-    if (attacker && !attacker.downed && chargeSpecial(attacker.special, { killed, direct: true })) {
-      this.pendingEvents.push({
-        type: 'special',
-        playerId: attacker.id,
-        fx: 'ready',
-        x: attacker.x,
-        y: attacker.y,
-      });
+    if (attacker && !attacker.downed) {
+      const power = getSpecialPower(this.getPlayerUpgrades(attacker), this.relics);
+      if (chargeSpecial(attacker.special, { killed, direct: true }, power)) this.onSpecialReady(attacker);
     }
 
     this.pendingEvents.push({
@@ -2819,7 +2907,7 @@ export class CoopRoom {
       amount,
       color,
       heavy: killed || e.kind === 'boss' || isCrit,
-      ...(isCrit ? { crit: true } : {}),
+      ...(isCrit ? { crit: true, playerId: attacker?.id } : {}),
     });
 
     if (
@@ -3039,6 +3127,10 @@ export class CoopRoom {
     }
     this.pendingEvents.push({ type: 'hurt', playerId: p.id, x: p.x, y: p.y, amount });
     this.triggerThorns(p);
+    if (this.relics.includes('martyrs_bell') && p.hp > 0) {
+      this.pendingEvents.push({ type: 'relic_fx', relicId: 'martyrs_bell', x: p.x, y: p.y });
+      if (addCharge(p.special, BELL_CHARGE)) this.onSpecialReady(p);
+    }
 
     if (p.hp <= 0) {
       p.downed = true;
@@ -3116,7 +3208,8 @@ export class CoopRoom {
 
   private updateLava(dt: number): void {
     // Periodic mid-wave volcanic fissures that telegraph before erupting
-    this.lavaEruptTimer -= dt;
+    // Surprise rooms stay calm until their fight starts
+    if (!this.surprise || this.surprise.phase === 'fight') this.lavaEruptTimer -= dt;
     if (this.lavaEruptTimer <= 0) {
       this.lavaEruptTimer = 6.0 + Math.random() * 2.0;
       const livingPlayers = this.getLivingPlayers().map((p) => ({ x: p.x, y: p.y }));
@@ -3484,6 +3577,42 @@ export class CoopRoom {
             if (isOnBeam(p, e, act.to, WISP_BEAM_HALF_WIDTH + p.radius)) this.damagePlayer(p, e.damage, e.x, e.y);
           }
           this.pendingEvents.push({ type: 'foe_fx', fx: 'beam', x: e.x, y: e.y, to: act.to });
+        }
+      } else if (e.kind === 'mirrorShade') {
+        const step = stepMirror(e, target, dt, attackTokens < 4);
+        moveX = step.moveX;
+        moveY = step.moveY;
+        if (step.startedAttack) attackTokens += 1;
+        const act = step.action;
+        if (act?.type === 'cut') {
+          for (const p of this.getLivingPlayers()) {
+            if (isInMirrorCut(e, act, p)) this.damagePlayer(p, e.damage, e.x, e.y);
+          }
+          this.pendingEvents.push({ type: 'foe_fx', fx: 'mirror_cut', x: e.x, y: e.y, radius: act.radius, to: act.to });
+        } else if (act?.type === 'quake') {
+          for (const p of this.getLivingPlayers()) {
+            if (Math.hypot(p.x - e.x, p.y - e.y) < act.radius) this.damagePlayer(p, e.damage + 1, e.x, e.y);
+          }
+          this.pendingEvents.push({ type: 'foe_fx', fx: 'mirror_quake', x: e.x, y: e.y, radius: act.radius });
+        } else if (act?.type === 'shots') {
+          for (const angle of act.angles) {
+            this.projectiles.push({
+              id: this.nextId++,
+              x: e.x + Math.cos(angle) * 10,
+              y: e.y + Math.sin(angle) * 10,
+              vx: Math.cos(angle) * act.speed,
+              vy: Math.sin(angle) * act.speed,
+              life: 2.6,
+              damage: 1,
+              angle,
+              owner: 'enemy',
+              style: act.style,
+              pierce: 0,
+              knockSpeed: 0,
+              hitEnemyIds: new Set(),
+            });
+          }
+          this.pendingEvents.push({ type: 'shoot', style: act.style });
         }
       } else if (e.kind === 'tombShade' || e.kind === 'sporecap' || e.kind === 'rimeRam') {
         const canAttack = attackTokens < 4;
@@ -4493,6 +4622,7 @@ export class CoopRoom {
           : {}),
         ...((e.swingTimer ?? 0) > 0 ? { swingTimer: Math.round((e.swingTimer ?? 0) * 100) / 100 } : {}),
         ...(e.bossKind === 'ember_tyrant' && e.bossAction ? { bossAction: e.bossAction } : {}),
+        ...(e.heroClass ? { heroClass: e.heroClass, heroSlot: e.heroSlot, quaking: Boolean(e.quaking) } : {}),
         ...(e.kind === 'volatile' && (e.fuseTimer ?? 0) > 0
           ? { fuseTimer: Math.round((e.fuseTimer ?? 0) * 100) / 100 }
           : {}),
@@ -4545,7 +4675,9 @@ export class CoopRoom {
       doorCountdown: Math.max(0, Math.round(this.doorCountdown * 100) / 100),
       entrySide: this.entrySide,
       inMerchantRoom: this.inMerchantRoom,
-      ...(this.surprise ? { surprise: { ...this.surprise } } : {}),
+      ...(this.surprise
+        ? { surprise: { ...this.surprise, ...(this.surprise.roll ? { roll: { ...this.surprise.roll } } : {}) } }
+        : {}),
       activeCurses: [...this.activeCurses],
       relics: [...this.relics],
       ...(this.decoy ? { decoy: { ...this.decoy } } : {}),

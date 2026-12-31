@@ -23,7 +23,9 @@ export type RelicId =
   | 'winter_crown'
   | 'iron_soles'
   | 'misers_tooth'
-  | 'dying_coal';
+  | 'dying_coal'
+  | 'martyrs_bell'
+  | 'undying_wick';
 
 export interface RelicDef {
   id: RelicId;
@@ -96,6 +98,20 @@ export const RELIC_DEFS: Record<RelicId, RelicDef> = {
     shortLabel: 'COAL',
     desc: '+40% damage while at half health or less.',
     accent: '#ff7b3b',
+  },
+  martyrs_bell: {
+    id: 'martyrs_bell',
+    name: "MARTYR'S BELL",
+    shortLabel: 'BELL',
+    desc: 'Every time you are hurt, a fifth of your special move fills.',
+    accent: '#e0668c',
+  },
+  undying_wick: {
+    id: 'undying_wick',
+    name: 'UNDYING WICK',
+    shortLabel: 'WICK',
+    desc: 'Your special move leaves a third of its meter behind for the next.',
+    accent: '#8fd3e8',
   },
 };
 

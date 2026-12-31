@@ -31,7 +31,7 @@ test('a boss offers two different relics you do not have, until you carry three'
     assert.ok(!offer.includes('iron_soles') && !offer.includes('spent_hourglass'));
     assert.ok(!offer.includes('cracked_hourglass'), 'the hourglass works once per run');
   }
-  assert.equal(RELIC_POOL.length, 8);
+  assert.equal(RELIC_POOL.length, 10);
   assert.deepEqual(rollRelicOffer(RELIC_POOL.slice(0, MAX_RELICS)), []);
 });
 

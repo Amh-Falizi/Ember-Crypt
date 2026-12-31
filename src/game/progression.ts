@@ -36,7 +36,7 @@ import {
 import { GuideStepId, sanitizeGuideSeen } from './guide';
 import { MAX_RELICS, RELIC_DEFS, RELIC_POOL, RelicId } from './relics';
 import { sanitizeCharge } from './specials';
-import { isSurpriseKind, SurpriseKind } from './surpriseRooms';
+import { DICE_THROWS, isSurpriseKind, SURPRISE_KINDS, SurpriseKind } from './surpriseRooms';
 
 // ============================================================
 // DETERMINISTIC SEEDED RNG & DAILY RUN
@@ -224,7 +224,11 @@ export type FeatId =
   | 'overgeared'
   | 'daily_runner'
   | 'synergy_master'
-  | 'tyrant_slain';
+  | 'tyrant_slain'
+  | 'last_standing'
+  | 'grand_finish'
+  | 'mirror_breaker'
+  | 'soul_mercy';
 
 export type FeatReward =
   | { kind: 'class'; classId: ClassId }
@@ -252,6 +256,10 @@ export const FEAT_DEFS: readonly FeatDef[] = [
   { id: 'daily_runner', name: 'DAILY DELVER', desc: 'Finish a Daily Seed run.', accent: '#38b6d6', reward: { kind: 'upgrade', upgradeId: 'swift_boots' } },
   { id: 'synergy_master', name: 'ALCHEMIST', desc: 'Activate an upgrade synergy.', accent: '#9cecff', reward: { kind: 'upgrade', upgradeId: 'chain_lightning' } },
   { id: 'tyrant_slain', name: 'KINGBREAKER', desc: 'Defeat the Ember Tyrant.', accent: '#ff7b3b', reward: { kind: 'upgrade', upgradeId: 'searing_brand' } },
+  { id: 'last_standing', name: 'LAST ONE STANDING', desc: 'Outlive a survival room.', accent: '#ff6b81', reward: { kind: 'upgrade', upgradeId: 'thornmail' } },
+  { id: 'grand_finish', name: 'GRAND FINISH', desc: 'Defeat a boss with a special move.', accent: '#a86be0', reward: { kind: 'upgrade', upgradeId: 'unleashed' } },
+  { id: 'mirror_breaker', name: 'MIRROR BREAKER', desc: 'Beat your own shadow in the dark mirror.', accent: '#b79bf0', reward: { kind: 'upgrade', upgradeId: 'rising_fury' } },
+  { id: 'soul_mercy', name: 'MERCY', desc: 'Pay in blood to free a trapped soul.', accent: '#8fd3e8', reward: { kind: 'upgrade', upgradeId: 'ember_ward' } },
 ];
 
 export interface CodexEnemyDef {
@@ -272,6 +280,7 @@ export const CODEX_ENEMIES: readonly CodexEnemyDef[] = [
   { kind: 'tombShade', name: 'TOMB SHADE', trait: 'Crypt only. Fades away and strikes from the marked spot.', accent: '#b79bf0' },
   { kind: 'sporecap', name: 'SPORECAP', trait: 'Moss only. Its spore cloud hurts you and heals foes.', accent: '#e0668c' },
   { kind: 'rimeRam', name: 'RIME RAM', trait: 'Frost only. Charges, bounces off walls, then gets dizzy.', accent: '#8fd3f0' },
+  { kind: 'mirrorShade', name: 'YOUR SHADOW', trait: 'Dark Mirror only. Fights with your weapon. Every third attack is a quake.', accent: '#a86be0' },
   { kind: 'gravebinder', name: 'GRAVEBINDER', trait: 'Wave 10+. Raises the dead, who fall when it does.', accent: '#6fe0a8' },
   { kind: 'cryptColossus', name: 'CRYPT COLOSSUS', trait: 'Wave 10+. Armour halves damage until it slams and rests.', accent: '#c3cbdc' },
   { kind: 'lanternWisp', name: 'LANTERN WISP', trait: 'Wave 10+. Marks a line, then burns it. Walls stop the beam.', accent: '#ffe08a' },
@@ -307,6 +316,8 @@ export interface ProgressionData {
   discoveredUpgrades: UpgradeId[];
   discoveredCurses: CurseId[];
   discoveredRelics: RelicId[];
+  /** Surprise rooms the player has walked into. */
+  discoveredRooms: SurpriseKind[];
   unlockedFeats: FeatId[];
   totalKills: number;
   totalRuns: number;
@@ -334,6 +345,7 @@ export function createEmptyProgression(): ProgressionData {
     discoveredUpgrades: [],
     discoveredCurses: [],
     discoveredRelics: [],
+    discoveredRooms: [],
     unlockedFeats: [],
     totalKills: 0,
     totalRuns: 0,
@@ -444,6 +456,7 @@ export function sanitizeProgression(p: Partial<ProgressionData>): ProgressionDat
     discoveredUpgrades: uniqueStrings<UpgradeId>(p.discoveredUpgrades, VALID_UPGRADE_SET),
     discoveredCurses: uniqueStrings<CurseId>(p.discoveredCurses, VALID_CURSE_SET),
     discoveredRelics: uniqueStrings<RelicId>(p.discoveredRelics, CODEX_RELIC_SET),
+    discoveredRooms: uniqueStrings<SurpriseKind>(p.discoveredRooms, new Set<string>(SURPRISE_KINDS)),
     unlockedFeats,
     totalKills: Number.isFinite(p.totalKills) ? Math.max(0, Math.floor(p.totalKills!)) : 0,
     totalRuns: Number.isFinite(p.totalRuns) ? Math.max(0, Math.floor(p.totalRuns!)) : 0,
@@ -638,7 +651,7 @@ export interface SavedSoloRun {
   endlessActive: boolean;
   inMerchantRoom?: boolean;
   /** The surprise room the hero is in, and whether it is over. */
-  surprise?: { kind: SurpriseKind; done: boolean };
+  surprise?: { kind: SurpriseKind; done: boolean; throwsLeft?: number };
   /** How full the special meter is; co-op keeps one per hero instead. */
   specialCharge?: number;
   pendingUpgradeIds?: UpgradeId[];
@@ -667,6 +680,9 @@ const VALID_PEDESTAL_SET = new Set<string>([
   'chest',
   'soul_free',
   'soul_take',
+  'mirror',
+  'stake_gold',
+  'stake_blood',
 ]);
 
 export function sanitizeCount(raw: unknown): number {
@@ -803,7 +819,15 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
     endlessActive: Boolean(r.endlessActive),
     inMerchantRoom: Boolean(r.inMerchantRoom),
     ...(isSurpriseKind(r.surprise?.kind)
-      ? { surprise: { kind: r.surprise.kind, done: Boolean(r.surprise.done) } }
+      ? {
+          surprise: {
+            kind: r.surprise.kind,
+            done: Boolean(r.surprise.done),
+            ...(r.surprise.kind === 'gambler'
+              ? { throwsLeft: Math.min(DICE_THROWS, sanitizeCount(r.surprise.throwsLeft ?? DICE_THROWS)) }
+              : {}),
+          },
+        }
       : {}),
     specialCharge: sanitizeCharge(r.specialCharge),
     ...(pendingUpgradeIds.length > 0 ? { pendingUpgradeIds } : {}),

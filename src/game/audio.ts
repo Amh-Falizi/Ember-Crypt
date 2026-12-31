@@ -855,6 +855,39 @@ export class RetroAudio {
     this.thump(130, 28, 0.8, 0.85, 0.5);
   }
 
+  /** The Martyr's Bell: one low, cracked toll. */
+  public sfxBell(): void {
+    this.metal(146.83, 1.1, 0.12);
+    this.metal(155.56, 0.9, 0.06);
+    this.thump(110, 40, 0.3, 0.5);
+  }
+
+  public sfxMirrorBreak(): void {
+    this.air('highpass', 5200, 2600, 0.5, 0.5, 0, 0.002);
+    for (let i = 0; i < 5; i++) this.metal(620 + i * 233, 0.5 - i * 0.05, 0.05, 0.03 + i * 0.05);
+    this.thump(200, 34, 0.5, 0.9);
+    this.growl(98, 49, 0.8, 0.3, 1600, 0.05, 0.03);
+  }
+
+  public sfxDice(): void {
+    for (let i = 0; i < 7; i++) {
+      const at = i * 0.11 + Math.random() * 0.03;
+      this.thump(420 - i * 24, 180, 0.05, 0.4, at);
+      this.air('bandpass', 2600, 1700, 0.04, 0.28, at, 0.001);
+    }
+  }
+
+  public sfxDiceWon(): void {
+    this.thump(160, 40, 0.35, 0.7);
+    this.metal(293.66, 0.7, 0.08);
+    this.metal(440, 0.6, 0.06, 0.09);
+  }
+
+  public sfxDiceLost(): void {
+    this.growl(110, 51.9, 0.7, 0.4, 1200, 0, 0.02);
+    this.thump(110, 30, 0.5, 0.8);
+  }
+
   /** The last seconds of a room that has to be survived. */
   public sfxCountdown(): void {
     this.thump(120, 44, 0.2, 0.6);

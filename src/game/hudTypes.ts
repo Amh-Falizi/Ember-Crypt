@@ -6,6 +6,7 @@ import {
   CurseId,
   GameMode,
   LocalScoreEntry,
+  PedestalKind,
   RunModifierId,
   ScreenShakeMode,
   TextSize,
@@ -26,7 +27,7 @@ import type {
 export interface NearbyPedestalInfo {
   label: string;
   subLabel: string;
-  kind: 'upgrade' | 'supply_heart' | 'supply_xp' | 'supply_powerup' | 'reroll' | 'shrine' | 'relic' | 'chest' | 'soul_free' | 'soul_take';
+  kind: PedestalKind;
   cost: number;
   canAfford: boolean;
   accent: string;
@@ -70,6 +71,7 @@ export interface HudSnapshot {
   screenShake: ScreenShakeMode;
   hitFlashes: boolean;
   damageNumbers: boolean;
+  vibration: boolean;
   directionalPointers: boolean;
   storyText: boolean;
   touchControlsMode: TouchControlsMode;
@@ -91,6 +93,8 @@ export interface HudSnapshot {
   selectedClass: ClassId;
   upgradeChoices: UpgradeDef[];
   selectedUpgradeIndex: number;
+  /** Shown in place of the level when the upgrade is a room's gift. */
+  upgradeGift: string | null;
   activeUpgrades: Partial<Record<UpgradeId, number>>;
   activePowerUp?: ActivePowerUp | null;
   inMerchantRoom?: boolean;

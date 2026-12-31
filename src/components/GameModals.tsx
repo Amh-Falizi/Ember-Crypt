@@ -1,6 +1,6 @@
 import React from 'react';
 import { HudSnapshot } from '../game/engine';
-import { SPECIAL_DEFS } from '../game/specials';
+import { describeUpgrade, SPECIAL_DEFS } from '../game/specials';
 import {
   ActivePowerUp,
   CLASS_DEFS,
@@ -857,7 +857,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
       <div className="pixel-panel-gold w-full max-w-2xl sm:max-h-full overflow-y-auto p-5 sm:p-6 short:p-3 flex flex-col items-center gap-5 short:gap-3">
         <div className="flex flex-col items-center gap-2 text-center">
           <span className="text-ui-10 text-[#38b6d6] tracking-widest">
-            LEVEL {hud.level}
+            {hud.upgradeGift ?? `LEVEL ${hud.level}`}
           </span>
           <h2 className="text-base sm:text-lg text-[#f7cf4f] pixel-text-shadow">
             {canPick ? 'CHOOSE AN UPGRADE' : 'HOST CHOOSES AN UPGRADE'}
@@ -904,7 +904,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                 </div>
 
                 <div className="text-ui-8 leading-relaxed text-[#f4eedc]/85">
-                  {u.desc}
+                  {isCoop ? u.desc : describeUpgrade(u, hud.selectedClass)}
                 </div>
               </button>
             );

@@ -17,13 +17,17 @@ run is available every day.
 ## Features
 
 - **Action roguelike combat** — melee attacks, dashes, finishers, and combo
-  tiers, plus a special move for each hero charged by fighting, with lava pools, spike traps, shifting blocks, and environmental
+  tiers, plus a special move for each hero that is charged by fighting and grows with
+  upgrades, among lava pools, spike traps, shifting blocks, and environmental
   hazards.
+- **Vibration** — controllers and Android phones shake on heavy hits; it can be
+  turned off in Options.
 - **Builds and progression** — character classes, upgrade synergies, curses,
   relics won from bosses, merchant pedestals, and feats that unlock classes and
   starting upgrades.
-- **Surprise rooms** — a door marked ??? may hide a cursed chest, a trapped soul
-  or a fight you only have to survive.
+- **Surprise rooms** — a door marked ??? may hide a cursed chest, a trapped soul,
+  a fight you only have to survive, your own shadow in a dark mirror, a gambler
+  with a pair of dice, or a room with the lights out.
 - **Bosses and a true ending** — five wardens guard the crypt and tougher
   enemies join from wave 10. Each warden holds an Ember stone, kept between runs.
   Win all five and the Ember Tyrant wakes from wave 20 on.
