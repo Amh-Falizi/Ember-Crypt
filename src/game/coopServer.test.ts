@@ -9,6 +9,14 @@ import {
   formatPadButton,
 } from './localInput';
 
+/** Doors are rolled at random; this makes one of them an ordinary way to the next wave. */
+function usePlainDoor(room: CoopRoom) {
+  const door = (room as any).doors[0];
+  delete door.surprise;
+  delete door.isMerchantDoor;
+  return door;
+}
+
 test('CoopRoom allows up to 4 distinct players in the same map', () => {
   const room = new CoopRoom('TEST');
   const p1 = room.addPlayer('id1', 'Alice');
@@ -316,7 +324,7 @@ test('CoopRoom syncs biome, roomShape, shifting blocks, and opens glowing doors 
   assert.equal(openSnap.doors.length, 2);
 
   // Move solo player into first unlocked door to immediately transition chambers
-  const chosen = openSnap.doors.find((d) => !d.surprise)!;
+  const chosen = usePlainDoor(room);
   p1.x = chosen.triggerX;
   p1.y = chosen.triggerY;
   room.drainEvents();
@@ -522,7 +530,7 @@ test('CoopRoom clears pendingSlashes, dashTimer, and input buffers across chambe
     handIndex: 1,
   });
 
-  const chosen = openSnap.doors.find((d) => !d.surprise)!;
+  const chosen = usePlainDoor(room);
   rogue.x = chosen.triggerX;
   rogue.y = chosen.triggerY;
   room.drainEvents();
@@ -694,7 +702,7 @@ test('CoopRoom versions layout changes and omits static geometry in delta snapsh
   assert.equal(openSnap.layoutVersion, vAfterDoors);
 
   // Entering a door transitions chamber and bumps layoutVersion again
-  const chosen = openSnap.doors.find((d) => !d.surprise)!;
+  const chosen = usePlainDoor(room);
   p1.x = chosen.triggerX;
   p1.y = chosen.triggerY;
   room.step(1 / 30);
