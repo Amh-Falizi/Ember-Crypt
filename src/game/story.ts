@@ -333,6 +333,31 @@ export const SHRINE_STORY: Record<CurseId, ShrineStoryDef> = {
     accept: 'The crypt loves a greedy hero.',
     lore: "A cracked golden scale left by the Merchant's predecessors. It always pays—and always sends company.",
   },
+  hollow_heart: {
+    whisper: 'I will mend you after every fight. Ask nobody else.',
+    accept: 'No other hand will heal you now.',
+    lore: 'A stone heart with a hole through it. It beats once when a room falls silent, and never in between.',
+  },
+  heavy_hand: {
+    whisper: 'Longer arms for slower feet?',
+    accept: 'Feel the weight. So will they.',
+    lore: 'An iron gauntlet too large for any living hand. Whoever wears it strikes far and walks like the dead.',
+  },
+  bound_fury: {
+    whisper: 'Stand still a little longer, and your anger will answer sooner.',
+    accept: 'The rage is yours. The running was mine.',
+    lore: 'A chain around a burning lump of coal. It grows hotter the less its owner can flee.',
+  },
+  open_wound: {
+    whisper: 'Leave the wound open. Pain points at weak spots.',
+    accept: 'You bleed. You see. Strike.',
+    lore: 'A knife that never cleans itself. It teaches where to cut by cutting its owner first.',
+  },
+  scholars_debt: {
+    whisper: 'Learn now. Pay the Merchant later. Pay a lot.',
+    accept: 'Every page has its price.',
+    lore: 'A book written in borrowed ink. The Merchant holds the bill and has never forgotten a name.',
+  },
 };
 
 export const BIOME_BANNERS: Record<BiomeId, string> = {

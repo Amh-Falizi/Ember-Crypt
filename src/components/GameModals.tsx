@@ -1,9 +1,14 @@
+import type { WeaponId } from '../game/weapons';
+import { MyRunsPanel } from './MyRunsPanel';
+import { TrialRow } from './TrialRow';
+import { WeaponRow } from './WeaponRow';
 import React from 'react';
 import { HudSnapshot } from '../game/engine';
 import { describeUpgrade, SPECIAL_DEFS } from '../game/specials';
 import {
   ActivePowerUp,
   CLASS_DEFS,
+  getHeroDef,
   CLASS_ORDER,
   ClassId,
   computeDerivedCombat,
@@ -30,6 +35,7 @@ import {
   getUpgradeSynergies,
   isClassUnlocked,
   ProgressionData,
+  getChosenWeapon,
 } from '../game/progression';
 import { CLASS_STORY } from '../game/story';
 import { HeroPreviewCanvas } from './HeroPreviewCanvas';
@@ -112,7 +118,7 @@ const ClassSelectorRow: React.FC<{
           ) : (<>
           {!compact && (
             <span className="max-sm:hidden text-ui-6 sm:text-ui-7 text-[#d6cfe3] leading-none">
-              {def.weapon}
+              {getHeroDef(id, getChosenWeapon(progression, id)).weapon}
             </span>
           )}
           <div className="flex items-center gap-0.5 mt-0.5" aria-label={`${maxHp / 2} hearts`}>
@@ -386,6 +392,8 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
     hud.activeDailyDateKey ? 'daily' : hud.activeModifier ?? 'standard'
   );
 
+  const [page, setPage] = React.useState<'scores' | 'runs'>('scores');
+
   return (
     <div
       className="fixed inset-0 sm:absolute flex items-center justify-center p-3 sm:p-5 bg-[#0d0814]/72 pointer-events-auto z-40 sm:z-30"
@@ -395,9 +403,25 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
     >
       <div className="pixel-panel-gold w-full max-w-lg max-h-full overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-xs sm:text-base text-[#f7cf4f] pixel-text-shadow">
-            LEADERBOARDS
-          </h2>
+          <div className="flex items-center gap-1.5" role="tablist" aria-label="Scores or runs">
+            {(['scores', 'runs'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={page === id}
+                data-page={id}
+                onClick={() => setPage(id)}
+                className={`px-3 py-1.5 text-ui-9 sm:text-ui-11 cursor-pointer whitespace-nowrap ${
+                  page === id
+                    ? 'bg-[#36254b] text-[#f7cf4f] shadow-[inset_0_-2px_0_0_#f7cf4f]'
+                    : 'bg-[#120c1c]/85 text-[#9ea2b8] hover:text-[#f4eedc]'
+                }`}
+              >
+                {id === 'scores' ? 'HIGH SCORES' : 'MY RUNS'}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -406,18 +430,22 @@ export const HighScoresModal: React.FC<HighScoresModalProps> = ({ hud, onClose }
             Close
           </button>
         </div>
-        <ModifierHighScoreBoard
-          highScoresByModifier={hud.highScoresByModifier}
-          fallbackScores={hud.highScores}
-          dailyScores={getDailyScoresForDate(
-            hud.progression,
-            hud.activeDailyDateKey ?? hud.dailyConfig?.dateKey
-          )}
-          dailyLabel={hud.activeDailyDateKey ?? hud.dailyConfig?.dateKey}
-          activeTab={tab}
-          onChangeTab={setTab}
-          maxHeightClass="max-h-[45vh]"
-        />
+        {page === 'runs' ? (
+          <MyRunsPanel runs={hud.progression?.runs ?? []} bestRuns={hud.progression?.bestRuns ?? {}} />
+        ) : (
+          <ModifierHighScoreBoard
+            highScoresByModifier={hud.highScoresByModifier}
+            fallbackScores={hud.highScores}
+            dailyScores={getDailyScoresForDate(
+              hud.progression,
+              hud.activeDailyDateKey ?? hud.dailyConfig?.dateKey
+            )}
+            dailyLabel={hud.activeDailyDateKey ?? hud.dailyConfig?.dateKey}
+            activeTab={tab}
+            onChangeTab={setTab}
+            maxHeightClass="max-h-[45vh]"
+          />
+        )}
       </div>
     </div>
   );
@@ -602,6 +630,8 @@ interface ClassSelectModalProps {
   progression: ProgressionData;
   onSelectClass: (id: ClassId) => void;
   onSelectStartingUpgrade: (id: UpgradeId | null) => void;
+  onSelectWeapon: (id: WeaponId) => void;
+  onSelectTrial: (trial: number) => void;
   onSelectModifier: (id: RunModifierId) => void;
   onStartRun: () => void;
   onBack: () => void;
@@ -613,11 +643,14 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
   progression,
   onSelectClass,
   onSelectStartingUpgrade,
+  onSelectWeapon,
+  onSelectTrial,
   onSelectModifier,
   onStartRun,
   onBack,
 }) => {
-  const def = CLASS_DEFS[selectedClass];
+  const weapon = getChosenWeapon(progression, selectedClass);
+  const def = getHeroDef(selectedClass, weapon);
   const maxHp = applyModifierMaxHp(def.maxHp, activeModifier);
   const fullSlots = Math.ceil(maxHp / 2);
   const speedPct = Math.round(def.speedMult * 100);
@@ -656,7 +689,7 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
         {/* Live Animated Hero Spotlight + Unboxed Stat Readout */}
         <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6 px-2 py-1">
           <div className="w-24 h-24 shrink-0 flex items-center justify-center bg-[#120c1c] shadow-[inset_0_0_0_2px_#463959]">
-            <HeroPreviewCanvas classId={selectedClass} className="w-24 h-24" />
+            <HeroPreviewCanvas classId={selectedClass} weapon={weapon} className="w-24 h-24" />
           </div>
 
           <div className="flex-1 flex flex-col items-center sm:items-start gap-2.5 text-center sm:text-left min-w-0">
@@ -718,10 +751,14 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
           modifier={activeModifier}
         />
 
+        <WeaponRow classId={selectedClass} selected={weapon} progression={progression} onSelect={onSelectWeapon} />
+
         <StartingUpgradeRow progression={progression} onSelect={onSelectStartingUpgrade} />
 
         {/* Run Modifier Selector */}
         <RunModifierRow selected={activeModifier} onSelect={onSelectModifier} compact />
+
+        <TrialRow progression={progression} modifier={activeModifier} onSelect={onSelectTrial} />
 
         {/* Start Action & Quiet Control Hint, kept in view when the panel scrolls */}
         <div className="short:hidden sticky -bottom-4 sm:-bottom-5 -mb-4 sm:-mb-5 pb-4 pt-2 bg-[#1a1226] flex flex-col items-center gap-2">
@@ -753,6 +790,7 @@ interface CoopLobbyModalProps {
   onMenuSound?: () => void;
   onStartLocal: () => void;
   onResumeSaved: () => void;
+  onSelectTrial: (trial: number) => void;
   onSelectModifier: (id: RunModifierId) => void;
   onClose: () => void;
 }
@@ -768,6 +806,7 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
   onMenuSound,
   onStartLocal,
   onResumeSaved,
+  onSelectTrial,
   onSelectModifier,
   onClose,
 }) => {
@@ -811,10 +850,16 @@ export const CoopLobbyModal: React.FC<CoopLobbyModalProps> = ({
           onSelect={onSelectModifier}
           compact
         />
+        {hud.progression && (
+          <div className="pt-2">
+            <TrialRow progression={hud.progression} modifier={hud.activeModifier} onSelect={onSelectTrial} />
+          </div>
+        )}
       </div>
 
       <div className="flex-1 flex flex-col pt-5 min-h-0">
         <LocalCoopLobbyPanel
+          progression={hud.progression}
           roster={localRoster}
           controlSettings={controlSettings}
           connectedPads={connectedPads}
@@ -928,6 +973,8 @@ interface PauseModalProps {
   selectedClass?: ClassId;
   activePowerUp?: ActivePowerUp | null;
   activeModifier?: RunModifierId;
+  weapon?: WeaponId;
+  trial?: number;
   activeUpgrades?: Partial<Record<UpgradeId, number>>;
   activeCurses?: CurseId[];
   relics?: RelicId[];
@@ -948,6 +995,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   selectedClass = 'knight',
   activePowerUp = null,
   activeModifier = 'standard',
+  weapon,
+  trial = 0,
   activeUpgrades = {},
   activeCurses = [],
   relics = [],
@@ -978,7 +1027,9 @@ export const PauseModal: React.FC<PauseModalProps> = ({
     shownClass,
     shownPowerUp?.id ?? null,
     activeCurses,
-    activeModifier
+    activeModifier,
+    1,
+    selectedHero ? selectedHero.weapon : weapon
   );
   const speedPct = Math.round((derived.moveSpeed / HERO_WALK_SPEED) * 100);
   const critPct = Math.round(derived.critChance * 100);
@@ -997,6 +1048,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <h2 className="text-base sm:text-lg text-[#f7cf4f] pixel-text-shadow">
             PAUSED
           </h2>
+          {trial > 0 && (
+            <p className="text-ui-7 text-[#ff9a5c]">
+              TRIAL {trial} · +{trial * 10}% SCORE
+            </p>
+          )}
           {activeModifier !== 'standard' && (
             <p className="text-ui-7" style={{ color: modDef.accent }}>
               {modDef.name} · {modDef.scoreMult.toFixed(2).replace(/\.?0+$/, '')}× SCORE
@@ -1256,6 +1312,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
     return () => window.clearTimeout(id);
   }, [hud.qualifiesForHighScore, hud.lastRunId]);
 
+  const killer = hud.progression?.runs[0]?.killer;
   const activeModScores = hud.highScoresByModifier?.[hud.activeModifier] ?? hud.highScores;
   const dailyDateKey = hud.activeDailyDateKey ?? hud.dailyConfig?.dateKey;
   const dailyScores = getDailyScoresForDate(hud.progression, dailyDateKey);
@@ -1294,6 +1351,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         >
           {isVictory ? 'VICTORY!' : 'GAME OVER'}
         </h2>
+        {!isVictory && killer && (
+          <p className="text-ui-8 sm:text-ui-9 text-[#e06377] pixel-text-shadow" data-testid="killer">
+            Slain by {killer}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-ui-8 sm:text-ui-10 text-[#f4eedc] pixel-text-shadow tabular-nums">
           <span>
@@ -1321,6 +1383,12 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             <>
               <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
               <span className="text-[#38b6d6]">DAILY {hud.activeDailyDateKey}</span>
+            </>
+          )}
+          {(hud.trial ?? 0) > 0 && (
+            <>
+              <span aria-hidden="true" className="text-[#6b5d7a]">·</span>
+              <span className="text-[#ff9a5c]">TRIAL {hud.trial}</span>
             </>
           )}
           {hud.activeModifier !== 'standard' && (

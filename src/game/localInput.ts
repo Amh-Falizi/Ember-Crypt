@@ -1,3 +1,4 @@
+import { sanitizeWeapon, WeaponId } from './weapons';
 import { ClassId, sanitizeClassId } from './rules';
 
 export type LocalDeviceId = 'kb1' | 'kb2' | 'pad0' | 'pad1' | 'pad2' | 'pad3';
@@ -50,6 +51,8 @@ export interface LocalRosterSlot {
   enabled: boolean;
   name: string;
   classId: ClassId;
+  /** Left out for the hero's first weapon. */
+  weapon?: WeaponId;
   deviceId: LocalDeviceId | 'off';
 }
 
@@ -353,6 +356,7 @@ export function sanitizeLocalRoster(parsed: readonly unknown[]): LocalRosterSlot
       enabled: typeof item.enabled === 'boolean' ? item.enabled && deviceId !== 'off' : def.enabled,
       name: cleanedName.length > 0 ? cleanedName : def.name,
       classId: sanitizeClassId(item.classId),
+      ...(item.weapon ? { weapon: sanitizeWeapon(sanitizeClassId(item.classId), item.weapon) } : {}),
       deviceId,
     };
   });

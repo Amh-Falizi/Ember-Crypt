@@ -1,3 +1,15 @@
+import { getKillerName, nameFoe, RunRecord } from './runLog';
+import { getRunRules, promoteElites, raisePrices } from './runRules';
+import { sanitizeTrial } from './trials';
+import { drawFlameShot, drawQuarrel } from './weaponShots';
+import {
+  CLASS_WEAPONS,
+  DASH_STRIKE_SECONDS,
+  getSwingSeconds,
+  sanitizeWeapon,
+  WEAPON_DEFS,
+  WeaponId,
+} from './weapons';
 import { GameOverSceneRenderer } from './gameOverScene';
 import { MusicTrack, RetroAudio } from './audio';
 import { PALETTE_HEX } from './palette';
@@ -45,6 +57,13 @@ import {
   getUnlockedStartingUpgrades,
   isClassUnlocked,
   unlockFeat,
+  DEAD_EYE_WAVE,
+  getChosenWeapon,
+  isWeaponUnlocked,
+  KATANA_COMBO,
+  openNextTrial,
+  PYRE_KILLS,
+  recordRun,
 } from './progression';
 import {
   countWardensSlain,
@@ -318,6 +337,7 @@ import {
   SpecialPower,
   stepSpecial,
   VANISH_SPEED,
+  countRingKills,
 } from './specials';
 import {
   addSurpriseDoor,
@@ -403,7 +423,7 @@ const GAMEOVER_REVEAL_SECONDS = 0.55;
 /** What the renderer needs to know about an enemy, from the solo world or a co-op snapshot. */
 type FoeDrawData = Pick<
   EnemyEntity,
-  'id' | 'kind' | 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX' | 'aimY' | 'heroClass' | 'heroSlot' | 'shieldAngle' | 'swingTimer' | 'fuseTimer'
+  'id' | 'kind' | 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX' | 'aimY' | 'heroClass' | 'heroWeapon' | 'heroSlot' | 'shieldAngle' | 'swingTimer' | 'fuseTimer'
 > & { lunging: boolean };
 
 /** How long the shieldbearer's cut mark shows, from the moment he hits. */
@@ -512,6 +532,7 @@ interface EnemyEntity {
   chain?: number;
   chargeFrom?: { x: number; y: number; dt: number };
   heroClass?: ClassId;
+  heroWeapon?: WeaponId;
   heroSlot?: number;
   quaking?: boolean;
 }
@@ -528,6 +549,8 @@ interface PropEntity {
 }
 
 interface ProjectileEntity {
+  /** Who fired it, for enemy shots. */
+  by?: string;
   x: number;
   y: number;
   vx: number;
@@ -728,6 +751,17 @@ export class EmberCryptEngine {
 
   private mode: GameMode = 'title';
   private selectedClass: ClassId = 'knight';
+  /** The weapon of the current run. */
+  private selectedWeapon: WeaponId = 'broadsword';
+  /** The trial of the current run; 0 is the plain game. */
+  private activeTrial = 0;
+  /** The trial the last win opened, for the victory screen. */
+  private openedTrial = 0;
+  /** Time played in the current solo run. */
+  private runSeconds = 0;
+  private lastHitBy: string | null = null;
+  /** Counts down after a dash; a katana cut in this time hits harder. */
+  private dashStrikeTimer = 0;
   private savedSelectedClass: ClassId = 'knight';
   private selectedModifier: RunModifierId = 'standard';
   private savedSelectedModifier: RunModifierId = 'standard';
@@ -1015,6 +1049,7 @@ export class EmberCryptEngine {
       this.savedSelectedClass = 'knight';
       this.stats = createInitialStats('knight');
     }
+    this.syncWeapon();
     this.dailyConfig = getDailyRunConfig();
     this.guide = new Guide(this.progression.guideSeen);
     if (window.matchMedia?.('(pointer: coarse)').matches) this.lastInput = 'touch';
@@ -1245,15 +1280,20 @@ export class EmberCryptEngine {
     this.coopWaveStart = null;
     this.coopSaveTimer = 0;
     if (saved) this.selectedModifier = saved.run.modifier;
+    this.activeTrial = saved ? saved.run.trial : this.getChosenTrial();
+    this.openedTrial = 0;
 
     const room = new CoopRoom('LOCAL', {
       upgradeMode: 'individual',
       modifier: this.selectedModifier,
       beatenBosses: this.progression.defeatedBosses,
+      trial: this.activeTrial,
     });
+    const holds = (slot: LocalRosterSlot) =>
+      slot.weapon && (saved || isWeaponUnlocked(this.progression, slot.weapon)) ? slot.weapon : undefined;
     active.forEach((slotCfg, idx) => {
       const pid = `local_${idx}`;
-      room.addPlayer(pid, slotCfg.name || `P${slotCfg.slot + 1}`, slotCfg.classId, slotCfg.slot);
+      room.addPlayer(pid, slotCfg.name || `P${slotCfg.slot + 1}`, slotCfg.classId, slotCfg.slot, holds(slotCfg));
       if (slotCfg.deviceId !== 'off') {
         this.localPlayerDevices.set(pid, slotCfg.deviceId);
       }
@@ -1271,6 +1311,7 @@ export class EmberCryptEngine {
     this.coopPlayerId = 'local_0';
     this.coopSlot = active[0].slot;
     this.selectedClass = active[0].classId;
+    this.selectedWeapon = sanitizeWeapon(active[0].classId, holds(active[0]));
     this.upgradeChoices = [];
     this.selectedUpgradeIndex = 0;
     this.endReason = null;
@@ -1367,15 +1408,15 @@ export class EmberCryptEngine {
           const slashClassId =
             ev.classId ?? this.netSnapshot?.players.find((pl) => pl.id === ev.playerId)?.classId ?? 'knight';
           if (ev.playerId) {
-            const dur = slashClassId === 'rogue' ? 0.2 : 0.26;
+            const dual = slashClassId === 'rogue' && ev.weapon !== 'katana';
+            const dur = getSwingSeconds(ev.weapon);
             this.coopAttackAnims.set(ev.playerId, {
               timer: dur,
               duration: dur,
-              hand: slashClassId === 'rogue' ? ev.handIndex : undefined,
+              hand: dual ? ev.handIndex : undefined,
             });
           }
-          if (ev.finisher) this.audio.sfxFinisher(slashClassId);
-          else this.audio.sfxSwing();
+          this.playSwing(slashClassId, ev.weapon, Boolean(ev.finisher), ev.x, ev.y, ev.angle, ev.radius);
           break;
         }
         case 'hit':
@@ -1528,15 +1569,18 @@ export class EmberCryptEngine {
           break;
         case 'shoot':
           if (ev.playerId) {
-            const dur = ev.style === 'bolt' ? 0.22 : 0.2;
+            const dur = 0.22;
             this.coopAttackAnims.set(ev.playerId, { timer: dur, duration: dur });
           }
-          if (ev.finisher && (ev.style === 'bolt' || ev.style === 'arrow')) {
-            this.audio.sfxFinisher(ev.style === 'bolt' ? 'mage' : 'archer');
+          if (ev.finisher && ev.playerId) {
+            this.audio.sfxFinisher(ev.style === 'bolt' || ev.style === 'flame' ? 'mage' : 'archer');
           } else if (ev.style === 'bolt') this.audio.sfxCastBolt();
           else if (ev.style === 'fireball') this.audio.sfxFireball();
           else if (ev.style === 'soul') this.audio.sfxCastBolt();
-          else this.audio.sfxBowShot();
+          else {
+            const from = this.netSnapshot?.players.find((pl) => pl.id === ev.playerId);
+            this.playShot(ev.style, from?.x ?? 160, from?.y ?? 96, from?.facingAngle ?? 0);
+          }
           break;
         case 'arcane_burst':
           this.burstRings.push({
@@ -1805,6 +1849,9 @@ export class EmberCryptEngine {
         case 'grand_finish':
           if (this.isLocalCoop) this.announceFeat('grand_finish');
           break;
+        case 'feat':
+          if (this.isLocalCoop) this.announceFeat(ev.feat);
+          break;
         case 'countdown':
           this.audio.sfxCountdown();
           break;
@@ -1876,6 +1923,10 @@ export class EmberCryptEngine {
           }
           break;
         case 'victory':
+          if (ev.first) this.countWin();
+          else this.openedTrial = 0;
+          this.announceFeat('crypt_victor');
+          saveProgression(this.progression);
           this.victoryModalOpen = true;
           this.victoryOverTyrant = ev.overTyrant;
           this.keysHeld.clear();
@@ -2494,11 +2545,118 @@ export class EmberCryptEngine {
     );
   }
 
+  private getRunRules() {
+    return getRunRules(this.activeTrial, this.activeCurses);
+  }
+
+  /** Daily runs are the same for everyone, so they use the hero's first weapon. */
+  private syncWeapon(): void {
+    this.selectedWeapon = this.activeDailyDateKey
+      ? CLASS_WEAPONS[this.selectedClass][0]
+      : getChosenWeapon(this.progression, this.selectedClass);
+  }
+
+  public setWeapon(weapon: WeaponId): void {
+    const { classId } = WEAPON_DEFS[weapon];
+    if (this.mode !== 'title' || !isWeaponUnlocked(this.progression, weapon)) return;
+    this.progression.weapons = { ...this.progression.weapons, [classId]: weapon };
+    saveProgression(this.progression);
+    this.syncWeapon();
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
+  public setTrial(trial: number): void {
+    const next = Math.min(this.progression.trialsOpen, sanitizeTrial(trial));
+    if (this.progression.selectedTrial === next) return;
+    this.progression.selectedTrial = next;
+    saveProgression(this.progression);
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.emitHud();
+  }
+
+  /** Trials belong to the Standard mode. */
+  private getChosenTrial(): number {
+    return this.selectedModifier === 'standard' && !this.activeDailyDateKey
+      ? this.progression.selectedTrial
+      : 0;
+  }
+
+  /** Curses the altars must not offer: those already taken, and one that does nothing without hearts. */
+  private getClosedCurses(): CurseId[] {
+    return this.selectedModifier === 'no_hearts' ? [...this.activeCurses, 'hollow_heart'] : this.activeCurses;
+  }
+
+  private getCurrentMaxHp(): number {
+    const cls = CLASS_DEFS[this.selectedClass];
+    const rawMax = Math.min(cls.maxHpCap, cls.maxHp + (this.stats.upgrades.max_heart ?? 0) * 2);
+    return Math.max(2, applyModifierMaxHp(rawMax, this.selectedModifier) - this.getRunRules().maxHpLoss);
+  }
+
+  private countWin(): void {
+    this.progression.victories += 1;
+    this.openedTrial = openNextTrial(this.progression, this.activeTrial, this.selectedModifier);
+  }
+
+  /** A run given up by starting another one still belongs in the diary. */
+  private logAbandonedRun(): void {
+    const saved = this.savedSoloRun;
+    if (!saved || (saved.wave < 2 && !saved.waveCleared)) return;
+    recordRun(this.progression, {
+      id: `left_${saved.savedAt}`,
+      endedAt: saved.savedAt,
+      classId: saved.classId,
+      weapon: saved.weapon,
+      mode: 'solo',
+      modifier: saved.modifier,
+      trial: saved.trial,
+      ...(saved.dailyDateKey ? { daily: true } : {}),
+      wave: saved.wave,
+      score: saved.score,
+      kills: saved.kills,
+      level: saved.level,
+      seconds: saved.seconds,
+      result: saved.victoryShown ? 'won' : 'left',
+      killer: null,
+      upgrades: { ...saved.upgrades },
+      curses: [...saved.curses],
+      relics: [...(saved.relics ?? [])],
+    });
+  }
+
+  private logFinishedRun(snap: { runId: string; score: number; wave: number; kills: number }): void {
+    const room = this.isLocalCoop ? this.localCoopRoom?.getRunInfo() : undefined;
+    const first = this.netSnapshot?.players[0];
+    const run: RunRecord = {
+      id: snap.runId,
+      endedAt: Date.now(),
+      classId: this.selectedClass,
+      weapon: this.selectedWeapon,
+      mode: this.isCoop ? 'coop' : 'solo',
+      modifier: this.getActiveRunModifier(),
+      trial: room?.trial ?? this.activeTrial,
+      ...(this.activeDailyDateKey ? { daily: true } : {}),
+      wave: snap.wave,
+      score: snap.score,
+      kills: snap.kills,
+      level: this.isCoop ? this.netSnapshot?.level ?? 1 : this.stats.level,
+      seconds: Math.floor(room?.seconds ?? this.runSeconds),
+      result: this.endReason === 'victory' || (room?.won ?? this.victoryShown) ? 'won' : 'fell',
+      killer: this.endReason === 'victory' ? null : room ? room.lastHitBy : this.lastHitBy,
+      upgrades: { ...(this.isCoop ? first?.activeUpgrades : this.stats.upgrades) },
+      curses: [...(this.isCoop ? this.netSnapshot?.activeCurses ?? [] : this.activeCurses)],
+      relics: [...(this.isCoop ? this.netSnapshot?.relics ?? [] : this.relics)],
+    };
+    recordRun(this.progression, run);
+  }
+
   public startNewRun(preserveOpeningWipe = false): void {
     if (this.isLocalCoop && this.localCoopRoom) {
       this.audio.unlock();
       this.audio.sfxMenuClick();
-      this.localCoopRoom.restartRun(this.selectedModifier);
+      this.localCoopRoom.restartRun(this.selectedModifier, this.getChosenTrial());
       this.localUpgradeCursors.clear();
       this.localInput.clear();
       const events = this.localCoopRoom.drainEvents();
@@ -2527,7 +2685,13 @@ export class EmberCryptEngine {
       this.selectedClass = 'knight';
     }
     this.stats = createInitialStats(this.selectedClass);
-    this.stats.maxHp = applyModifierMaxHp(this.stats.maxHp, this.selectedModifier);
+    this.syncWeapon();
+    this.activeTrial = this.getChosenTrial();
+    this.openedTrial = 0;
+    this.runSeconds = 0;
+    this.lastHitBy = null;
+    this.activeCurses = [];
+    this.stats.maxHp = this.getCurrentMaxHp();
     this.stats.hp = this.stats.maxHp;
     this.wave = 1;
     this.activeBossKind = undefined;
@@ -2620,6 +2784,7 @@ export class EmberCryptEngine {
     if (!this.activeDailyDateKey) {
       this.runSeed = Math.floor(Math.random() * 0xffffffff) >>> 0;
     }
+    this.logAbandonedRun();
     this.clearCurrentSoloCheckpoint();
     this.clearStoryState();
     this.applyStartingUpgrade();
@@ -2658,6 +2823,7 @@ export class EmberCryptEngine {
       this.selectedModifier = this.savedSelectedModifier;
     }
     this.activeDailyDateKey = null;
+    this.syncWeapon();
   }
 
   public resumeSavedSoloRun(): void {
@@ -2681,6 +2847,11 @@ export class EmberCryptEngine {
     this.clearVirtualInputs();
 
     this.selectedClass = saved.classId;
+    this.selectedWeapon = saved.weapon;
+    this.activeTrial = saved.trial;
+    this.openedTrial = 0;
+    this.runSeconds = saved.seconds;
+    this.lastHitBy = null;
     this.selectedModifier = saved.modifier;
     this.activeDailyDateKey = saved.dailyDateKey;
     this.runSeed = saved.runSeed;
@@ -2842,16 +3013,17 @@ export class EmberCryptEngine {
   }
 
   private rollShopPedestals(): MerchantPedestal[] {
-    return rollMerchantRoomPedestals(
+    const offers = rollMerchantRoomPedestals(
       this.wave,
       this.merchantRerollCount,
       this.stats.upgrades,
-      this.activeCurses,
+      this.getClosedCurses(),
       this.seededRng(`shop:${this.wave}:${this.merchantRerollCount}`),
       () => this.nextId++,
       this.merchantBuysInVisit,
       false
     );
+    return raisePrices(offers, this.getRunRules().priceMult);
   }
 
   public continueEndlessAfterVictory(): void {
@@ -2966,7 +3138,10 @@ export class EmberCryptEngine {
       version: 1,
       savedAt: Date.now(),
       classId: this.selectedClass,
+      weapon: this.selectedWeapon,
       modifier: this.selectedModifier,
+      trial: this.activeTrial,
+      seconds: Math.floor(this.runSeconds),
       dailyDateKey: this.activeDailyDateKey,
       runSeed: this.runSeed,
       wave: this.wave,
@@ -3018,6 +3193,7 @@ export class EmberCryptEngine {
         ? {
             ...this.waveCheckpoint,
             savedAt: live.savedAt,
+            seconds: live.seconds,
             hp: Math.min(this.waveCheckpoint.hp, live.hp),
             // An hourglass used this wave stays used
             relics: live.relics,
@@ -3129,6 +3305,8 @@ export class EmberCryptEngine {
     this.selectedClass = this.savedSelectedClass;
     this.selectedModifier = this.savedSelectedModifier;
     this.activeDailyDateKey = null;
+    this.activeTrial = 0;
+    this.syncWeapon();
     this.clearStoryState();
     this.titleView = 'main';
     this.mode = 'title';
@@ -3355,6 +3533,7 @@ export class EmberCryptEngine {
     if (this.selectedClass === next || !isClassUnlocked(this.progression, next)) return;
     this.selectedClass = next;
     this.savedSelectedClass = next;
+    this.syncWeapon();
     this.stats = createInitialStats(next);
     this.audio.unlock();
     this.audio.sfxMenuClick();
@@ -3373,11 +3552,7 @@ export class EmberCryptEngine {
     const prevHp = this.stats.hp;
     this.stats = applyUpgrade(this.stats, picked.id, this.selectedClass);
     if (picked.id === 'max_heart') {
-      const cls = CLASS_DEFS[this.selectedClass];
-      const rawMax = Math.min(cls.maxHpCap, cls.maxHp + (this.stats.upgrades.max_heart ?? 0) * 2);
-      const modMax = applyModifierMaxHp(rawMax, this.selectedModifier);
-      const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
-      const nextMax = Math.max(2, modMax - cursePenalty);
+      const nextMax = this.getCurrentMaxHp();
       const grew = nextMax > prevMaxHp;
       this.stats.maxHp = nextMax;
       this.stats.hp = grew ? Math.min(nextMax, prevHp + 2) : Math.min(nextMax, prevHp);
@@ -3483,6 +3658,7 @@ export class EmberCryptEngine {
     }
 
     this.raiseRecords(this.lastRunSnapshot);
+    this.logFinishedRun(this.lastRunSnapshot);
     if (!this.isCoop) {
       this.clearCurrentSoloCheckpoint();
     }
@@ -3814,6 +3990,10 @@ export class EmberCryptEngine {
     }
     const unlocked = recordProgressionBossDefeated(this.progression, kind);
     for (const id of unlocked) this.showFeatToast(id);
+    const knightHere = this.isCoop
+      ? this.netSnapshot?.players.some((p) => p.classId === 'knight')
+      : this.selectedClass === 'knight';
+    if (knightHere) this.announceFeat('hammer_oath');
     saveProgression(this.progression);
   }
 
@@ -3876,25 +4056,18 @@ export class EmberCryptEngine {
     this.waveSpawnIndex = 0;
     this.pendingSpawns = [...plan.spawns];
     this.pendingSpawnModifiers = [...plan.spawnModifiers];
-    this.hpScale = plan.hpScale;
-    this.speedScale = plan.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
-    if (this.activeCurses.includes('gilded_gamble')) {
-      let boosted = 0;
-      for (let i = 0; i < this.pendingSpawnModifiers.length && boosted < 2; i++) {
-        if (this.pendingSpawns[i] === 'boss') continue;
-        if (!this.pendingSpawnModifiers[i].isElite) {
-          this.pendingSpawnModifiers[i] = { ...this.pendingSpawnModifiers[i], isElite: true };
-          boosted += 1;
-        }
-      }
-    }
+    const rules = this.getRunRules();
+    this.hpScale = plan.hpScale * rules.enemyHpMult;
+    this.speedScale = plan.speedScale * rules.speedMult;
+    promoteElites(this.pendingSpawns, this.pendingSpawnModifiers, rules.extraElites);
     const waveDerived = computeDerivedCombat(
       this.stats.upgrades,
       this.selectedClass,
       this.activePowerUp?.id ?? null,
       this.activeCurses,
       this.selectedModifier,
-      relicDamageMult(this.relics, this.stats, this.stats.coins)
+      relicDamageMult(this.relics, this.stats, this.stats.coins),
+      this.selectedWeapon
     );
     this.comboGuardCharges = waveDerived.comboGuardMax;
     this.spawnTimer = waveNum === 1 ? 0.85 : 0.3;
@@ -3973,7 +4146,8 @@ export class EmberCryptEngine {
     const effectiveHpScale =
       kind === 'boss'
         ? computeEnemyHpScale(this.wave, this.stats.level, true) *
-          getModifierEnemyHpMult(this.selectedModifier)
+          getModifierEnemyHpMult(this.selectedModifier) *
+          this.getRunRules().bossHpMult
         : this.hpScale;
     const baseStats = getEnemyBaseStats(kind, effectiveHpScale, this.speedScale);
     const stats = kind === 'boss' ? baseStats : applyEliteModifiers(baseStats, isElite, isChampion);
@@ -4207,6 +4381,7 @@ export class EmberCryptEngine {
   private update(dt: number): void {
     this.pollSoloPads();
     this.elapsedTime += dt;
+    if (this.mode === 'playing' && !this.isCoop && !this.defeatActive && !this.victoryModalOpen) this.runSeconds += dt;
 
     // Ambient embers always drift even on title/paused screens
     for (const e of this.ambientEmbers) {
@@ -4542,10 +4717,11 @@ export class EmberCryptEngine {
     if (this.isBossWave && !this.inMerchantRoom) {
       this.pedestals = rollPostBossPedestals(
         this.wave,
-        this.activeCurses,
+        this.getClosedCurses(),
         this.seededRng(`rewards:${this.wave}`),
         () => this.nextId++
       );
+      this.pedestals = raisePrices(this.pedestals, this.getRunRules().priceMult);
       this.pedestals.push(
         ...rollRelicPedestals(
           this.relics,
@@ -4706,8 +4882,9 @@ export class EmberCryptEngine {
     room.timer = room.kind === 'survival' ? SURVIVE_SECONDS : 0;
     this.pendingSpawns = fight.spawns;
     this.pendingSpawnModifiers = fight.modifiers;
-    this.hpScale = fight.hpScale;
-    this.speedScale = fight.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
+    const rules = this.getRunRules();
+    this.hpScale = fight.hpScale * rules.enemyHpMult;
+    this.speedScale = fight.speedScale * rules.speedMult;
     this.spawnTimer = 0.9;
     this.waveClearDelay = 0;
     this.doors = [];
@@ -4744,7 +4921,7 @@ export class EmberCryptEngine {
         const at = kind === 'mirrorShade' ? getMirrorSpot(0, 1) : undefined;
         this.spawnEnemy(kind, at?.x, at?.y, undefined, mod?.isElite);
         if (at) {
-          Object.assign(this.enemies[this.enemies.length - 1], { heroClass: this.selectedClass, heroSlot: 0, cooldown: 1.2 });
+          Object.assign(this.enemies[this.enemies.length - 1], { heroClass: this.selectedClass, heroWeapon: this.selectedWeapon, heroSlot: 0, cooldown: 1.2 });
           this.spawnBurst(at.x, at.y, 26, PALETTE_HEX.violet, 90, 2);
         }
         this.spawnTimer = getSurpriseSpawnSeconds(room.kind);
@@ -5045,7 +5222,9 @@ export class EmberCryptEngine {
       pk.purchased = true;
       pk.progress = 0;
       if (!this.activeCurses.includes(pk.curseId)) {
+        const priceBefore = this.getRunRules().priceMult;
         this.activeCurses.push(pk.curseId);
+        this.pedestals = raisePrices(this.pedestals, this.getRunRules().priceMult / priceBefore);
         if (pk.curseId === 'blood_pact') {
           this.stats.maxHp = Math.max(2, this.stats.maxHp - 2);
           this.stats.hp = Math.min(this.stats.hp, this.stats.maxHp);
@@ -5101,7 +5280,7 @@ export class EmberCryptEngine {
       };
       this.spawnFloatText(def.pickupText, pk.x, pk.y - 14, def.accent);
     } else if (pk.kind === 'supply_xp') {
-      const res = addXp(this.stats, 45);
+      const res = addXp(this.stats, Math.round(45 * this.getRunRules().xpMult));
       this.stats = res.next;
       this.spawnFloatText('+45 XP', pk.x, pk.y - 14, pk.accent);
       if (res.leveledUp) {
@@ -5112,11 +5291,7 @@ export class EmberCryptEngine {
       const prevHp = this.stats.hp;
       this.stats = applyUpgrade(this.stats, pk.upgradeId, this.selectedClass);
       if (pk.upgradeId === 'max_heart') {
-        const cls = CLASS_DEFS[this.selectedClass];
-        const rawMax = Math.min(cls.maxHpCap, cls.maxHp + (this.stats.upgrades.max_heart ?? 0) * 2);
-        const modMax = applyModifierMaxHp(rawMax, this.selectedModifier);
-        const cursePenalty = this.activeCurses.includes('blood_pact') ? 2 : 0;
-        const nextMax = Math.max(2, modMax - cursePenalty);
+        const nextMax = this.getCurrentMaxHp();
         const grew = nextMax > prevMaxHp;
         this.stats.maxHp = nextMax;
         this.stats.hp = grew ? Math.min(nextMax, prevHp + 2) : Math.min(nextMax, prevHp);
@@ -5132,7 +5307,9 @@ export class EmberCryptEngine {
       this.announceFeat('merchant_patron');
       this.checkBuildFeats();
       saveProgression(this.progression);
-      const nextCost = getMerchantUpgradeCost(this.wave, this.merchantBuysInVisit, false);
+      const nextCost = Math.round(
+        getMerchantUpgradeCost(this.wave, this.merchantBuysInVisit, false) * this.getRunRules().priceMult
+      );
       for (const other of this.pedestals) {
         if (other.kind === 'upgrade' && !other.purchased) {
           other.cost = nextCost;
@@ -5180,8 +5357,10 @@ export class EmberCryptEngine {
       if (this.waveClearDelay >= clearWait) {
         if (!this.waveTookDamage) {
           this.announceFeat('unscathed_wave');
+          if (this.selectedClass === 'archer' && this.wave >= DEAD_EYE_WAVE) this.announceFeat('dead_eye');
         }
-        const mend = getWaveClearHeal(this.wave, this.stats.upgrades.battle_mend ?? 0);
+        const mend =
+          getWaveClearHeal(this.wave, this.stats.upgrades.battle_mend ?? 0) + this.getRunRules().clearHeal;
         if (mend > 0 && canHeal(this.stats, this.selectedModifier)) {
           this.stats.hp = Math.min(this.stats.maxHp, this.stats.hp + mend);
           this.playSkillFx({ fx: 'mend', x: this.px, y: this.py });
@@ -5191,7 +5370,8 @@ export class EmberCryptEngine {
           (!this.victoryShown && isVictoryMilestoneWave(this.wave, this.selectedModifier))
         ) {
           // A run counts as one victory, even when the Tyrant falls after the first screen
-          if (!this.victoryShown) this.progression.victories += 1;
+          if (!this.victoryShown) this.countWin();
+          else this.openedTrial = 0;
           this.victoryShown = true;
           this.victoryModalOpen = true;
           this.victoryOverTyrant = this.tyrantJustSlain;
@@ -5255,7 +5435,8 @@ export class EmberCryptEngine {
       this.activePowerUp?.id ?? null,
       this.activeCurses,
       this.selectedModifier,
-      relicDamageMult(this.relics, this.stats, this.stats.coins)
+      relicDamageMult(this.relics, this.stats, this.stats.coins),
+      this.selectedWeapon
     );
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -5263,6 +5444,7 @@ export class EmberCryptEngine {
     this.slashBuffer = Math.max(0, this.slashBuffer - dt);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.dashBuffer = Math.max(0, this.dashBuffer - dt);
+    this.dashStrikeTimer = Math.max(0, this.dashStrikeTimer - dt);
     if (this.attackStepTimer > 0) {
       this.attackStepTimer = Math.max(0, this.attackStepTimer - dt);
       if (this.attackStepTimer <= 0) {
@@ -5306,6 +5488,7 @@ export class EmberCryptEngine {
       this.dashBuffer = 0;
       this.dashCooldown = derived.dashCooldown;
       this.dashTimer = DASH_SECONDS;
+      this.dashStrikeTimer = DASH_STRIKE_SECONDS;
       this.invulnTimer = Math.max(this.invulnTimer, derived.dashInvuln);
       if (Math.abs(input.x) > 0.01 || Math.abs(input.y) > 0.01) {
         this.dashDirX = input.x;
@@ -5415,11 +5598,12 @@ export class EmberCryptEngine {
   }
 
   private updateSpecial(derived: ReturnType<typeof computeDerivedCombat>, dt: number): void {
+    const cast = this.special.cast;
     const striking = isVanished(this.special) && this.slashBuffer > 0;
     stepSpecial(
       this.special,
       this.selectedClass,
-      { x: this.px, y: this.py, damage: derived.slashDamage, attackPressed: striking, power: this.getSpecialPower() },
+      { x: this.px, y: this.py, damage: derived.heroDamage, attackPressed: striking, power: this.getSpecialPower() },
       dt,
       {
         foes: this.enemies.filter((e) => !(e.spawnAnimTimer && e.spawnAnimTimer > 0)),
@@ -5452,6 +5636,7 @@ export class EmberCryptEngine {
         fx: (ev) => this.playSpecialFx(ev),
       }
     );
+    if (countRingKills(cast) >= PYRE_KILLS) this.announceFeat('pyre_keeper');
     if (striking && !isVanished(this.special)) {
       // This press was the strike; the next attack starts fresh
       this.slashBuffer = 0;
@@ -5465,7 +5650,7 @@ export class EmberCryptEngine {
   }
 
   private getSpecialPower(): SpecialPower {
-    return getSpecialPower(this.stats.upgrades, this.relics);
+    return getSpecialPower(this.stats.upgrades, this.relics, this.selectedWeapon, this.getRunRules().chargeMult);
   }
 
   private onSpecialReady(): void {
@@ -5614,7 +5799,8 @@ export class EmberCryptEngine {
       this.activePowerUp?.id ?? null,
       this.activeCurses,
       this.selectedModifier,
-      relicDamageMult(this.relics, this.stats, this.stats.coins)
+      relicDamageMult(this.relics, this.stats, this.stats.coins),
+      this.selectedWeapon
     );
     const at: Vec2 = { x: this.px, y: this.py };
     this.playSkillFx({ fx: 'thorns', x: at.x, y: at.y, radius: THORNS_RADIUS });
@@ -5660,6 +5846,51 @@ export class EmberCryptEngine {
     }
   }
 
+  /** The sound and the dust of a swing. */
+  private playSwing(
+    classId: ClassId,
+    weapon: WeaponId | undefined,
+    finisher: boolean,
+    x: number,
+    y: number,
+    angle: number,
+    radius: number
+  ): void {
+    if (finisher) this.audio.sfxFinisher(classId);
+    if (weapon === 'warhammer') {
+      const tip = { x: x + Math.cos(angle) * radius * 0.8, y: y + Math.sin(angle) * radius * 0.8 };
+      if (!finisher) this.audio.sfxHammer();
+      this.spawnBurst(tip.x, tip.y + 3, finisher ? 14 : 8, PALETTE_HEX.steel, 58);
+      this.burstRings.push({
+        x: tip.x,
+        y: tip.y,
+        maxRadius: finisher ? 20 : 13,
+        timer: 0.2,
+        duration: 0.2,
+        outerColor: PALETTE_HEX.steel,
+        innerColor: PALETTE_HEX.gold,
+      });
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.2);
+    } else if (!finisher) {
+      if (weapon === 'katana') this.audio.sfxSlice();
+      else this.audio.sfxSwing();
+    }
+  }
+
+  private playShot(style: ProjectileStyle, x: number, y: number, angle: number): void {
+    const tip = { x: x + Math.cos(angle) * 9, y: y + Math.sin(angle) * 9 };
+    if (style === 'flame') {
+      this.audio.sfxFlameBurst();
+      this.spawnBurst(tip.x, tip.y, 6, PALETTE_HEX.ember, 44);
+    } else if (style === 'quarrel') {
+      this.audio.sfxCrossbow();
+      this.spawnBurst(tip.x, tip.y, 5, PALETTE_HEX.steel, 40);
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.14);
+    } else {
+      this.audio.sfxBowShot();
+    }
+  }
+
   private performAttack(derived: ReturnType<typeof computeDerivedCombat>): void {
     const comboStep = stepAttackCombo(this.attackStep, this.attackStepTimer);
     this.attackStep = comboStep.nextStep;
@@ -5667,9 +5898,14 @@ export class EmberCryptEngine {
     const isFinisher = comboStep.isFinisher;
     const finisherSpec = FINISHER_SPECS[this.selectedClass];
     const comboDmg = applyComboDamageBonus(derived.slashDamage, this.combo);
-    const finalDmg = isFinisher
-      ? Math.max(1, Math.round(comboDmg * finisherSpec.damageMult))
-      : comboDmg;
+    const dashStrike = derived.dashStrikeMult > 1 && this.dashStrikeTimer > 0;
+    if (dashStrike) this.dashStrikeTimer = 0;
+    const finalDmg = Math.max(
+      1,
+      Math.round(
+        comboDmg * (isFinisher ? finisherSpec.damageMult : 1) * (dashStrike ? derived.dashStrikeMult : 1)
+      )
+    );
 
     if (derived.attackStyle === 'projectile') {
       const angles = resolveProjectileAngles(
@@ -5689,7 +5925,7 @@ export class EmberCryptEngine {
           y: this.py + dy * 6,
           vx: dx * derived.projectileSpeed * speedMult,
           vy: dy * derived.projectileSpeed * speedMult,
-          life: 1.5,
+          life: derived.projectileLife,
           damage: finalDmg,
           angle,
           owner: 'player',
@@ -5706,15 +5942,17 @@ export class EmberCryptEngine {
           ...(isFinisher
             ? {
                 finisher: true,
-                splashRadius: finisherSpec.splashRadius,
+                splashRadius:
+                  derived.projectileStyle === 'flame' && angle !== angles[0] ? 0 : finisherSpec.splashRadius,
                 splashDamageRatio: finisherSpec.splashDamageRatio,
               }
             : {}),
         });
       }
-      this.squashX = derived.projectileStyle === 'bolt' ? 1.18 : 1.1;
-      this.squashY = derived.projectileStyle === 'bolt' ? 0.86 : 0.92;
-      this.attackAnimDuration = derived.projectileStyle === 'bolt' ? 0.22 : 0.2;
+      const cast = this.selectedClass === 'mage';
+      this.squashX = cast ? 1.18 : 1.1;
+      this.squashY = cast ? 0.86 : 0.92;
+      this.attackAnimDuration = getSwingSeconds(this.selectedWeapon);
       this.attackAnimTimer = this.attackAnimDuration;
       this.attackAnimHand = undefined;
       if (isFinisher) {
@@ -5736,14 +5974,14 @@ export class EmberCryptEngine {
           40
         );
       } else {
-        this.audio.sfxBowShot();
+        this.playShot(derived.projectileStyle, this.px, this.py, this.facingAngle);
       }
       return;
     }
 
     const slashRadiusMult = isFinisher ? finisherSpec.radiusMult : 1;
     const knockMult = isFinisher ? finisherSpec.knockbackMult : 1;
-    const slashColor = isFinisher ? finisherSpec.color : derived.slashColor;
+    const slashColor = isFinisher || dashStrike ? finisherSpec.color : derived.slashColor;
     const strikeDerived = isFinisher
       ? {
           ...derived,
@@ -5761,7 +5999,7 @@ export class EmberCryptEngine {
       isFinisher
     );
 
-    if (isFinisher && this.selectedClass === 'rogue') {
+    if (isFinisher && derived.dualArc) {
       this.executeMeleeStrike(
         strikeDerived,
         this.facingAngle,
@@ -5777,7 +6015,8 @@ export class EmberCryptEngine {
       derived.twinSlashLevel,
       slashColor,
       PALETTE_HEX.gold,
-      finalDmg
+      finalDmg,
+      this.selectedWeapon
     );
     for (const strike of delayed) {
       this.pendingSlashes.push(strike);
@@ -5792,15 +6031,14 @@ export class EmberCryptEngine {
     handIndex?: number,
     isFinisher = false
   ): void {
-    if (isFinisher) this.audio.sfxFinisher(this.selectedClass);
-    else this.audio.sfxSwing();
+    this.playSwing(this.selectedClass, this.selectedWeapon, isFinisher, this.px, this.py, baseAngle, derived.slashRadius);
     this.squashX = derived.dualArc ? 1.12 : 1.15;
     this.squashY = derived.dualArc ? 0.9 : 0.88;
-    this.attackAnimDuration = derived.dualArc ? 0.2 : 0.26;
+    this.attackAnimDuration = getSwingSeconds(this.selectedWeapon);
     this.attackAnimTimer = this.attackAnimDuration;
     this.attackAnimHand = derived.dualArc ? handIndex : undefined;
 
-    const allStrikes = getMeleeStrikeSpecs(this.px, this.py, baseAngle, this.selectedClass);
+    const allStrikes = getMeleeStrikeSpecs(this.px, this.py, baseAngle, this.selectedClass, this.selectedWeapon);
     const strikes =
       handIndex !== undefined
         ? allStrikes.filter((s) => s.handIndex === handIndex)
@@ -5897,6 +6135,7 @@ export class EmberCryptEngine {
           const shieldBlocked =
             e.kind === 'shieldbearer' &&
             e.shieldAngle !== undefined &&
+            !derived.breaksShields &&
             isShieldBlockingHit(e.shieldAngle, e.x, e.y, this.px, this.py);
           const finalDmg = shieldBlocked
             ? Math.max(1, Math.round(hit.damage * SHIELDBEARER_BLOCK_MULT))
@@ -6081,6 +6320,7 @@ export class EmberCryptEngine {
     if (this.combo > this.maxCombo) {
       this.maxCombo = this.combo;
     }
+    if (this.combo >= KATANA_COMBO && this.selectedClass === 'rogue') this.announceFeat('katana_flow');
     if (this.combo > this.progression.bestCombo) {
       this.progression.bestCombo = this.combo;
       if (this.combo >= 25) {
@@ -6238,7 +6478,7 @@ export class EmberCryptEngine {
       }
       this.recordBossDefeat(bKind, e.x, e.y);
     }
-    const modScoreMult = RUN_MODIFIER_DEFS[this.selectedModifier].scoreMult;
+    const modScoreMult = RUN_MODIFIER_DEFS[this.selectedModifier].scoreMult * this.getRunRules().scoreMult;
     this.stats.score += Math.round(applyComboScoreBonus(e.score, this.combo) * modScoreMult);
     this.raiseSoloRecords();
 
@@ -6249,7 +6489,8 @@ export class EmberCryptEngine {
       this.activePowerUp?.id ?? null,
       this.activeCurses,
       this.selectedModifier,
-      relicDamageMult(this.relics, this.stats, this.stats.coins)
+      relicDamageMult(this.relics, this.stats, this.stats.coins),
+      this.selectedWeapon
     );
     if (derived.vampEveryKills > 0) {
       this.vampKillCounter += 1;
@@ -6270,7 +6511,7 @@ export class EmberCryptEngine {
 
     if (this.relics.includes('bomb_heart')) {
       this.playRelicFx({ relicId: 'bomb_heart', x: e.x, y: e.y, radius: BOMB_HEART_RADIUS });
-      const blast = bombHeartDamage(derived.slashDamage);
+      const blast = bombHeartDamage(derived.heroDamage);
       for (const other of this.enemies) {
         if (other === e || Math.hypot(other.x - e.x, other.y - e.y) > BOMB_HEART_RADIUS + other.radius) {
           continue;
@@ -6398,6 +6639,11 @@ export class EmberCryptEngine {
   }
 
   private spawnPickup(kind: 'coin' | 'xp' | 'heart', x: number, y: number, value: number): void {
+    if (kind === 'heart') {
+      const { heartMult } = this.getRunRules();
+      // Big hearts are rewards, so only a curse takes those away
+      if (heartMult === 0 || (value <= 2 && Math.random() >= heartMult)) return;
+    }
     const angle = Math.random() * Math.PI * 2;
     const speed = 26 + Math.random() * 28;
     this.pickups.push({
@@ -6412,8 +6658,10 @@ export class EmberCryptEngine {
     });
   }
 
-  private damagePlayer(amount: number, fromX: number, fromY: number): void {
+  /** `by` is remembered for the diary: "Slain by a Gloom Bat". */
+  private damagePlayer(amount: number, fromX: number, fromY: number, by?: string): void {
     if (this.defeatActive || this.invulnTimer > 0 || this.mode !== 'playing') return;
+    this.lastHitBy = by ?? null;
 
     amount = getHitDamage(amount, this.selectedModifier, this.wave);
     this.waveTookDamage = true;
@@ -6429,7 +6677,7 @@ export class EmberCryptEngine {
     }
     this.stats.hp = Math.max(0, this.stats.hp - amount);
     this.pFlashTimer = 0.18;
-    this.invulnTimer = getHitInvulnSeconds(this.selectedModifier);
+    this.invulnTimer = getHitInvulnSeconds(this.selectedModifier) * this.getRunRules().hitInvulnMult;
     this.hitstopTimer = 0.045;
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
 
@@ -6490,7 +6738,7 @@ export class EmberCryptEngine {
           this.py < trap.y + 15 &&
           !this.relics.includes('iron_soles')
         ) {
-          this.damagePlayer(1, trap.x + 8, trap.y + 8);
+          this.damagePlayer(1, trap.x + 8, trap.y + 8, 'spikes');
         }
         if (this.relics.includes('iron_soles')) {
           for (const e of this.enemies) {
@@ -6576,7 +6824,7 @@ export class EmberCryptEngine {
         }
       } else {
         const hpBefore = this.stats.hp;
-        this.damagePlayer(1, pool.x + 8, pool.y + 8);
+        this.damagePlayer(1, pool.x + 8, pool.y + 8, 'lava');
         if (this.stats.hp < hpBefore) {
           this.spawnBurst(this.px, this.py + 2, 8, PALETTE_HEX.ember, 44);
           this.audio.sfxLavaSizzle();
@@ -6661,6 +6909,7 @@ export class EmberCryptEngine {
             damage: 1,
             angle,
             owner: 'enemy',
+            by: nameFoe(e),
             style: 'fireball',
             pierce: 0,
             knockSpeed: 0,
@@ -6683,7 +6932,7 @@ export class EmberCryptEngine {
         this.audio.sfxFireball();
       } else if (act.type === 'hit') {
         if (Math.hypot(this.px - act.x, this.py - act.y) < act.radius) {
-          this.damagePlayer(act.damage, e.x, e.y);
+          this.damagePlayer(act.damage, e.x, e.y, nameFoe(e));
         }
         this.playFoeFx({ fx: act.fx, x: act.x, y: act.y, radius: act.radius });
       } else if (act.type === 'fx') {
@@ -6810,6 +7059,7 @@ export class EmberCryptEngine {
                 damage: e.isChampion ? 2 : 1,
                 angle: boltAngle,
                 owner: 'enemy',
+                by: nameFoe(e),
                 style: 'soul',
                 pierce: 0,
                 knockSpeed: 0,
@@ -6898,10 +7148,10 @@ export class EmberCryptEngine {
             this.playFoeFx({ fx: 'raise', x: spot.x, y: spot.y });
           }
         } else if (act?.type === 'stomp') {
-          if (Math.hypot(hero.x - e.x, hero.y - e.y) < act.radius) this.damagePlayer(e.damage + 1, e.x, e.y);
+          if (Math.hypot(hero.x - e.x, hero.y - e.y) < act.radius) this.damagePlayer(e.damage + 1, e.x, e.y, nameFoe(e));
           this.playFoeFx({ fx: 'stomp', x: e.x, y: e.y, radius: act.radius });
         } else if (act?.type === 'beam') {
-          if (isOnBeam(hero, e, act.to, WISP_BEAM_HALF_WIDTH + this.pRadius)) this.damagePlayer(e.damage, e.x, e.y);
+          if (isOnBeam(hero, e, act.to, WISP_BEAM_HALF_WIDTH + this.pRadius)) this.damagePlayer(e.damage, e.x, e.y, nameFoe(e));
           this.playFoeFx({ fx: 'beam', x: e.x, y: e.y, to: act.to });
         }
       } else if (e.kind === 'mirrorShade') {
@@ -6911,10 +7161,10 @@ export class EmberCryptEngine {
         if (step.startedAttack) this.attackTokenCount += 1;
         const act = step.action;
         if (act?.type === 'cut') {
-          if (isInMirrorCut(e, act, { x: this.px, y: this.py })) this.damagePlayer(e.damage, e.x, e.y);
+          if (isInMirrorCut(e, act, { x: this.px, y: this.py })) this.damagePlayer(e.damage, e.x, e.y, nameFoe(e));
           this.playFoeFx({ fx: 'mirror_cut', x: e.x, y: e.y, radius: act.radius, to: act.to });
         } else if (act?.type === 'quake') {
-          if (Math.hypot(this.px - e.x, this.py - e.y) < act.radius) this.damagePlayer(e.damage + 1, e.x, e.y);
+          if (Math.hypot(this.px - e.x, this.py - e.y) < act.radius) this.damagePlayer(e.damage + 1, e.x, e.y, nameFoe(e));
           this.playFoeFx({ fx: 'mirror_quake', x: e.x, y: e.y, radius: act.radius });
         } else if (act?.type === 'shots') {
           for (const angle of act.angles) {
@@ -6927,6 +7177,7 @@ export class EmberCryptEngine {
               damage: 1,
               angle,
               owner: 'enemy',
+              by: nameFoe(e),
               style: act.style,
               pierce: 0,
               knockSpeed: 0,
@@ -6952,7 +7203,7 @@ export class EmberCryptEngine {
           const radius = step.fx === 'puff' ? sporeRadius(e.isElite) : SHADE_STRIKE_RADIUS;
           const healed = step.fx === 'puff' ? healFromSpores(e, this.enemies) : [];
           const { x, y } = step.at ?? e;
-          if (Math.hypot(this.px - x, this.py - y) < radius) this.damagePlayer(e.damage, e.x, e.y);
+          if (Math.hypot(this.px - x, this.py - y) < radius) this.damagePlayer(e.damage, e.x, e.y, nameFoe(e));
           this.playFoeFx({ fx: step.fx, x, y, radius, healed });
         } else if (step.fx) {
           this.playFoeFx({ fx: step.fx, x: e.x, y: e.y });
@@ -7006,6 +7257,7 @@ export class EmberCryptEngine {
                 damage: 1,
                 angle: ang,
                 owner: 'enemy',
+                by: nameFoe(e),
                 style: 'bone',
                 pierce: 0,
                 knockSpeed: 0,
@@ -7066,6 +7318,7 @@ export class EmberCryptEngine {
                     damage: 1,
                     angle: a,
                     owner: 'enemy',
+                    by: nameFoe(e),
                     style: 'fireball',
                     pierce: 0,
                     knockSpeed: 0,
@@ -7147,6 +7400,7 @@ export class EmberCryptEngine {
                     damage: 1,
                     angle: a,
                     owner: 'enemy',
+                    by: nameFoe(e),
                     style: 'bolt',
                     pierce: 0,
                     knockSpeed: 0,
@@ -7222,6 +7476,7 @@ export class EmberCryptEngine {
                     damage: 1,
                     angle: a,
                     owner: 'enemy',
+                    by: nameFoe(e),
                     style: 'arrow',
                     pierce: 0,
                     knockSpeed: 0,
@@ -7285,6 +7540,7 @@ export class EmberCryptEngine {
                     damage: 1,
                     angle: a,
                     owner: 'enemy',
+                    by: nameFoe(e),
                     style: 'soul',
                     pierce: 0,
                     knockSpeed: 0,
@@ -7415,7 +7671,7 @@ export class EmberCryptEngine {
       // Contact damage against hero
       if (Math.hypot(e.x - this.px, e.y - this.py) < e.radius + this.pRadius) {
         if (e.kind === 'shieldbearer' && this.invulnTimer <= 0) e.swingTimer = SHIELDBEARER_SWING_SECONDS;
-        this.damagePlayer(e.damage, e.x, e.y);
+        this.damagePlayer(e.damage, e.x, e.y, nameFoe(e));
       }
     }
   }
@@ -7496,6 +7752,8 @@ export class EmberCryptEngine {
         pr.y += pr.vy * dt;
         if (pr.owner === 'player' && pr.style === 'bolt' && Math.random() < 0.35) {
           this.spawnBurst(pr.x, pr.y, 1, PALETTE_HEX.cyan, 14);
+        } else if (pr.style === 'flame' && Math.random() < 0.4) {
+          this.spawnBurst(pr.x, pr.y, 1, PALETTE_HEX.ember, 16);
         }
       }
 
@@ -7510,7 +7768,7 @@ export class EmberCryptEngine {
           pr.x,
           pr.y + (pr.drop ?? 0),
           arrowLanded ? 3 : 4,
-          pr.style === 'bolt' ? PALETTE_HEX.cyan : PALETTE_HEX.bone,
+          pr.style === 'bolt' ? PALETTE_HEX.cyan : pr.style === 'flame' ? PALETTE_HEX.ember : PALETTE_HEX.bone,
           arrowLanded ? 18 : 28
         );
         this.projectiles.splice(i, 1);
@@ -7623,7 +7881,8 @@ export class EmberCryptEngine {
           this.activePowerUp?.id ?? null,
           this.activeCurses,
           this.selectedModifier,
-          relicDamageMult(this.relics, this.stats, this.stats.coins)
+          relicDamageMult(this.relics, this.stats, this.stats.coins),
+      this.selectedWeapon
         );
         let consumed = false;
         let ricocheted = false;
@@ -7679,7 +7938,9 @@ export class EmberCryptEngine {
                     ? derived.slashColor
                     : pr.style === 'bolt'
                       ? PALETTE_HEX.cyan
-                      : PALETTE_HEX.gold,
+                      : pr.style === 'flame'
+                        ? PALETTE_HEX.ember
+                        : PALETTE_HEX.gold,
               !shieldBlocked && (hit.isCrit || Boolean(pr.finisher))
             );
             if (pr.finisher && pr.splashRadius && pr.splashRadius > 0) {
@@ -7767,11 +8028,11 @@ export class EmberCryptEngine {
         if (pr.style === 'bone') {
           if (!pr.hitPlayerThisPass) {
             pr.hitPlayerThisPass = true;
-            this.damagePlayer(pr.damage, pr.x, pr.y);
+            this.damagePlayer(pr.damage, pr.x, pr.y, pr.by);
             this.spawnBurst(pr.x, pr.y, 4, PALETTE_HEX.bone, 28);
           }
         } else {
-          this.damagePlayer(pr.damage, pr.x, pr.y);
+          this.damagePlayer(pr.damage, pr.x, pr.y, pr.by);
           this.projectiles.splice(i, 1);
         }
       }
@@ -7789,7 +8050,7 @@ export class EmberCryptEngine {
         const dist = Math.hypot(this.px - sw.x, this.py - sw.y);
         if (Math.abs(dist - sw.radius) < 8) {
           sw.hitPlayer = true;
-          this.damagePlayer(2, sw.x, sw.y);
+          this.damagePlayer(2, sw.x, sw.y, getKillerName({ kind: 'boss' }, this.activeBossName));
         }
       }
 
@@ -7819,7 +8080,8 @@ export class EmberCryptEngine {
         this.activePowerUp?.id ?? null,
         this.activeCurses,
         this.selectedModifier,
-        relicDamageMult(this.relics, this.stats, this.stats.coins)
+        relicDamageMult(this.relics, this.stats, this.stats.coins),
+      this.selectedWeapon
       );
       // Magnetize toward player when nearby
       const magnetRadius =
@@ -7853,7 +8115,7 @@ export class EmberCryptEngine {
           this.audio.sfxCoin();
           this.spawnBurst(pk.x, pk.y, 4, PALETTE_HEX.gold, 34);
         } else if (pk.kind === 'xp') {
-          const res = addXp(this.stats, applyComboXpBonus(pk.value, this.combo));
+          const res = addXp(this.stats, Math.round(applyComboXpBonus(pk.value, this.combo) * this.getRunRules().xpMult));
           this.stats = res.next;
           this.audio.sfxXp();
           if (res.leveledUp) {
@@ -8683,9 +8945,10 @@ export class EmberCryptEngine {
     facing: 'down' | 'up' | 'left' | 'right',
     classId: ClassId = this.selectedClass,
     slot = 0,
-    useSlotColor = false
+    useSlotColor = false,
+    weapon = this.selectedWeapon
   ): SpriteVariant {
-    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor);
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor, weapon);
     const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
     if (facing === 'up') return heroSet.upIdle[idleFrame];
     if (facing === 'left') return heroSet.sideIdleFlip[idleFrame];
@@ -8715,6 +8978,10 @@ export class EmberCryptEngine {
       ctx.fillStyle = 'rgba(244, 238, 220, 0.25)';
       ctx.fillRect(rx - 3, ry - 3, 6, 6);
       ctx.drawImage(this.sprites.arcaneBolt, rx - 4, ry - 4);
+    } else if (style === 'flame') {
+      drawFlameShot(ctx, rx, ry, angle, this.elapsedTime);
+    } else if (style === 'quarrel') {
+      drawQuarrel(ctx, x, y, angle, finisher);
     } else if (style === 'fireball') {
       ctx.fillStyle = 'rgba(232, 106, 36, 0.28)';
       ctx.fillRect(rx - 4, ry - 4, 8, 8);
@@ -8817,9 +9084,10 @@ export class EmberCryptEngine {
     facing: 'down' | 'up' | 'left' | 'right',
     classId: ClassId = this.selectedClass,
     slot = 0,
-    useSlotColor = false
+    useSlotColor = false,
+    weapon = this.selectedWeapon
   ): SpriteVariant {
-    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor);
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor, weapon);
     if (facing === 'up') return heroSet.dashUp;
     if (facing === 'left') return heroSet.dashSideFlip;
     if (facing === 'right') return heroSet.dashSide;
@@ -8830,9 +9098,10 @@ export class EmberCryptEngine {
     facing: 'down' | 'up' | 'left' | 'right',
     classId: ClassId = this.selectedClass,
     slot = 0,
-    useSlotColor = false
+    useSlotColor = false,
+    weapon = this.selectedWeapon
   ): SpriteVariant {
-    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor);
+    const heroSet = getHeroSpritesForClassAndSlot(classId, slot, useSlotColor, weapon);
     if (facing === 'up') return heroSet.hurtUp;
     if (facing === 'left') return heroSet.hurtSideFlip;
     if (facing === 'right') return heroSet.hurtSide;
@@ -8940,7 +9209,7 @@ export class EmberCryptEngine {
     this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.55);
     this.audio.sfxBossSlam();
     if (Math.hypot(this.px - e.x, this.py - e.y) <= radius + 5) {
-      this.damagePlayer(VOLATILE_BLAST_PLAYER_DAMAGE, e.x, e.y);
+      this.damagePlayer(VOLATILE_BLAST_PLAYER_DAMAGE, e.x, e.y, nameFoe(e));
     }
     const enemyDmg = getVolatileBlastEnemyDamage(this.wave);
     for (const other of this.enemies) {
@@ -9081,8 +9350,9 @@ export class EmberCryptEngine {
       ctx.setLineDash([]);
     }
     if (decoy) {
-      const { classId, slot } = decoy.hero ?? { classId: this.selectedClass, slot: 0 };
-      const sprite = this.getHeroDashSprite(decoy.facing, classId, slot, Boolean(decoy.hero));
+      const { classId, slot, weapon } =
+        decoy.hero ?? { classId: this.selectedClass, slot: 0, weapon: this.selectedWeapon };
+      const sprite = this.getHeroDashSprite(decoy.facing, classId, slot, Boolean(decoy.hero), weapon);
       const pad = sprite.height > 16 ? (sprite.height - 16) / 2 : 0;
       const x = Math.round(decoy.x);
       const y = Math.round(decoy.y);
@@ -9135,7 +9405,7 @@ export class EmberCryptEngine {
       !this.isAimLocked() &&
       (Math.abs(this.getInputVector().x) > 0.05 || Math.abs(this.getInputVector().y) > 0.05);
 
-    const heroSet = getHeroSpritesForClassAndSlot(this.selectedClass, 0);
+    const heroSet = getHeroSpritesForClassAndSlot(this.selectedClass, 0, false, this.selectedWeapon);
     let variant: SpriteVariant;
     if (this.heroDeathTimer > 0) {
       variant = heroSet.downed;
@@ -9411,7 +9681,7 @@ export class EmberCryptEngine {
     dyingProgress: number,
     hit: boolean
   ): void {
-    const set = getHeroSpritesForClassAndSlot(e.heroClass ?? 'knight', e.heroSlot ?? 0, this.isCoop);
+    const set = getHeroSpritesForClassAndSlot(e.heroClass ?? 'knight', e.heroSlot ?? 0, this.isCoop, e.heroWeapon);
     const facing = getFacing(Math.atan2(e.aimY - y, e.aimX - x));
     const pick = <T,>(down: T, up: T, side: T, flip: T): T =>
       facing === 'down' ? down : facing === 'up' ? up : facing === 'right' ? side : flip;
@@ -9968,7 +10238,7 @@ export class EmberCryptEngine {
     }
     if (snap.surprise) {
       const first = snap.players[0];
-      const reflected = this.getHeroIdleSprite('down', first?.classId ?? 'knight', first?.slot ?? 0, true);
+      const reflected = this.getHeroIdleSprite('down', first?.classId ?? 'knight', first?.slot ?? 0, true, first?.weapon);
       drawSurpriseRoom(ctx, snap.surprise, this.elapsedTime, getShadowCanvas(reflected));
     }
     drawSpecialGround(ctx, this.specialVisuals);
@@ -10178,14 +10448,14 @@ export class EmberCryptEngine {
       drawList.push({
         y: interp.y + 4,
         draw: () => {
-          const heroSet = getHeroSpritesForClassAndSlot(p.classId ?? 'knight', p.slot, true);
+          const heroSet = getHeroSpritesForClassAndSlot(p.classId ?? 'knight', p.slot, true, p.weapon);
           const idleFrame = Math.floor(this.elapsedTime * 3.2) % 2;
           const atkAnim = !p.downed ? this.coopAttackAnims.get(p.id) : undefined;
           let variant: SpriteVariant;
           if (p.downed) {
             variant = heroSet.downed;
           } else if (p.dashing) {
-            variant = this.getHeroDashSprite(p.facing, p.classId ?? 'knight', p.slot, true);
+            variant = this.getHeroDashSprite(p.facing, p.classId ?? 'knight', p.slot, true, p.weapon);
           } else if (atkAnim) {
             const progress = 1 - atkAnim.timer / Math.max(0.01, atkAnim.duration);
             const frames =
@@ -10195,7 +10465,7 @@ export class EmberCryptEngine {
                     : heroSet.attackDown;
             variant = getAttackFrame(frames, progress, atkAnim.hand);
           } else if (p.flash) {
-            variant = this.getHeroHurtSprite(p.facing, p.classId ?? 'knight', p.slot, true);
+            variant = this.getHeroHurtSprite(p.facing, p.classId ?? 'knight', p.slot, true, p.weapon);
           } else if (p.moving) {
             const wf = Math.floor(interp.walkDist / HERO_STRIDE) % 4;
             variant =
@@ -10530,6 +10800,9 @@ export class EmberCryptEngine {
         endReason: this.endReason,
         victoryModalOpen: this.victoryModalOpen,
         victoryOverTyrant: this.victoryOverTyrant,
+        openedTrial: this.openedTrial,
+        trial: this.activeTrial,
+        selectedWeapon: this.selectedWeapon,
         awakeningOpen: this.awakeningOpen,
         endlessActive: this.endlessActive,
         dailyConfig: this.dailyConfig,
@@ -10553,6 +10826,7 @@ export class EmberCryptEngine {
           slot: p.slot,
           name: p.name,
           classId: p.classId ?? 'knight',
+          weapon: p.weapon,
           hp: p.hp,
           maxHp: p.maxHp,
           downed: p.downed,
@@ -10578,7 +10852,8 @@ export class EmberCryptEngine {
       this.activePowerUp?.id ?? null,
       this.activeCurses,
       this.selectedModifier,
-      relicDamageMult(this.relics, this.stats, this.stats.coins)
+      relicDamageMult(this.relics, this.stats, this.stats.coins),
+      this.selectedWeapon
     );
     const dashReadyRatio =
       derived.dashCooldown <= 0
@@ -10662,6 +10937,9 @@ export class EmberCryptEngine {
       endReason: this.endReason,
       victoryModalOpen: this.victoryModalOpen,
       victoryOverTyrant: this.victoryOverTyrant,
+      openedTrial: this.openedTrial,
+      trial: this.activeTrial,
+      selectedWeapon: this.selectedWeapon,
         awakeningOpen: this.awakeningOpen,
       endlessActive: this.endlessActive,
       dailyConfig: this.dailyConfig,

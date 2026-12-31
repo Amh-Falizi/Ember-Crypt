@@ -1,3 +1,5 @@
+import { isWeaponUnlocked, ProgressionData } from '../game/progression';
+import { CLASS_WEAPONS, sanitizeWeapon, WEAPON_DEFS, WeaponId } from '../game/weapons';
 import { describeUpgrade } from '../game/specials';
 import React from 'react';
 import type { SavedCoopRun } from '../game/coopSave';
@@ -46,6 +48,8 @@ const ACTION_LABELS: Record<LocalAction, string> = {
 };
 
 interface LocalCoopLobbyPanelProps {
+  /** Decides which second weapons the party may take. */
+  progression?: ProgressionData;
   roster: LocalRosterSlot[];
   controlSettings: LocalControlSettings;
   connectedPads: ConnectedPadInfo[];
@@ -62,6 +66,7 @@ interface LocalCoopLobbyPanelProps {
  * Full-screen arcade staging roster (Option A): 4 spacious hero columns edge-to-edge.
  */
 export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
+  progression,
   roster,
   controlSettings,
   connectedPads,
@@ -172,6 +177,10 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
         {roster.map((slot, idx) => {
           const color = PLAYER_SLOT_COLORS[idx % PLAYER_SLOT_COLORS.length];
           const classDef = CLASS_DEFS[slot.classId];
+          const canUse = (id: WeaponId) => !progression || isWeaponUnlocked(progression, id);
+          const asked = sanitizeWeapon(slot.classId, slot.weapon);
+          const weapon = canUse(asked) ? asked : CLASS_WEAPONS[slot.classId][0];
+          const second = CLASS_WEAPONS[slot.classId][1];
           const active = slot.enabled && slot.deviceId !== 'off';
           const duplicate = active && (deviceCounts.get(slot.deviceId) ?? 0) > 1;
           const padInfo = isGamepadDevice(slot.deviceId)
@@ -247,6 +256,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                 >
                   <HeroPreviewCanvas
                     classId={slot.classId}
+                    weapon={weapon}
                     slot={idx}
                     useSlotColor
                     glowColor={active ? color : '#463959'}
@@ -262,8 +272,20 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                     {classDef.name}
                   </span>
                   <span className="text-ui-8 sm:text-ui-9 text-[#9ea2b8] leading-snug">
-                    {classDef.weapon} · {classDef.role}
+                    {WEAPON_DEFS[weapon].name} · {classDef.role}
                   </span>
+                  {canUse(second) && (
+                    <button
+                      type="button"
+                      data-swap-weapon={idx}
+                      onClick={() =>
+                        updateSlot(idx, { weapon: weapon === second ? CLASS_WEAPONS[slot.classId][0] : second })
+                      }
+                      className="px-2.5 py-1.5 text-ui-7 sm:text-ui-8 cursor-pointer bg-[#251a34] text-[#f7cf4f] shadow-[inset_0_0_0_1px_#463959] hover:bg-[#36254b]"
+                    >
+                      SWAP TO {WEAPON_DEFS[weapon === second ? CLASS_WEAPONS[slot.classId][0] : second].name}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -282,7 +304,7 @@ export const LocalCoopLobbyPanel: React.FC<LocalCoopLobbyPanelProps> = ({
                       role="radio"
                       aria-checked={selected}
                       title={CLASS_DEFS[cid].name}
-                      onClick={() => updateSlot(idx, { classId: cid })}
+                      onClick={() => updateSlot(idx, { classId: cid, weapon: undefined })}
                       className={`py-2.5 px-1 flex flex-col items-center gap-1.5 cursor-pointer transition-transform ${
                         selected
                           ? 'bg-[#36254b] -translate-y-0.5 shadow-[0_0_0_2px_#f7cf4f]'

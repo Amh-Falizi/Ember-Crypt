@@ -1,3 +1,4 @@
+import { TRIAL_DEFS } from '../game/trials';
 import React from 'react';
 import { HudSnapshot } from '../game/hudTypes';
 import { FEAT_DEFS } from '../game/progression';
@@ -117,6 +118,21 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               )}
             </div>
           )}
+          {hud.openedTrial ? (
+            <div
+              className="flex flex-col gap-1 bg-[#2a1220] px-3 py-2 shadow-[inset_0_0_0_1px_#ff7b3b]"
+              data-testid="trial-opened"
+            >
+              <span className="text-ui-8 sm:text-ui-9 text-[#ff9a5c]">
+                TRIAL {hud.openedTrial} OPEN · {TRIAL_DEFS[hud.openedTrial - 1].name}
+              </span>
+              <span className="text-ui-7 sm:text-ui-8 text-[#d6cfe3] leading-relaxed">
+                {TRIAL_DEFS[hud.openedTrial - 1].desc}. Turn it on where you choose your hero.
+              </span>
+            </div>
+          ) : hud.trial ? (
+            <span className="text-ui-7 text-[#ff9a5c]">WON ON TRIAL {hud.trial}</span>
+          ) : null}
           {hud.activeModifier !== 'standard' && (
             <span className="text-ui-7" style={{ color: modDef.accent }}>
               {modDef.name}

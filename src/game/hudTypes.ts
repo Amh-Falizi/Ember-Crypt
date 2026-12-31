@@ -1,3 +1,4 @@
+import type { WeaponId } from './weapons';
 import {
   ActivePowerUp,
   BossKind,
@@ -106,6 +107,11 @@ export interface HudSnapshot {
   victoryModalOpen?: boolean;
   /** The win was over the Ember Tyrant, not one of the wardens. */
   victoryOverTyrant?: boolean;
+  /** The trial this win opened, or 0. */
+  openedTrial?: number;
+  /** The trial of the run being played. */
+  trial?: number;
+  selectedWeapon?: WeaponId;
   /** The fifth stone was just won: show its story panel over the paused game. */
   awakeningOpen?: boolean;
   endlessActive?: boolean;
@@ -129,6 +135,7 @@ export interface HudSnapshot {
     slot: number;
     name: string;
     classId: ClassId;
+    weapon?: WeaponId;
     hp: number;
     maxHp: number;
     downed: boolean;

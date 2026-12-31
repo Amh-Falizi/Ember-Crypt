@@ -790,7 +790,7 @@ export default function App() {
                   </span>
                 )}
               </div>
-              {hud.nearbyPedestal.subLabel && (
+              {hud.nearbyPedestal.subLabel && !hud.nearbyPedestal.curseId && (
                 <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3] leading-snug">
                   {hud.nearbyPedestal.subLabel}
                 </p>
@@ -961,6 +961,8 @@ export default function App() {
               progression={progression}
               onSelectClass={(id) => engineRef.current?.setSelectedClass(id)}
               onSelectStartingUpgrade={(id) => engineRef.current?.setStartingUpgrade(id)}
+              onSelectWeapon={(id) => engineRef.current?.setWeapon(id)}
+              onSelectTrial={(trial) => engineRef.current?.setTrial(trial)}
               onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
               onStartRun={() => {
                 requestNewRunWithIntro('solo');
@@ -996,6 +998,8 @@ export default function App() {
               musicMuted={hud.musicMuted}
               isLocalCoop={hud.isLocalCoop}
               selectedClass={hud.selectedClass}
+              weapon={hud.selectedWeapon}
+              trial={hud.trial}
               activePowerUp={hud.activePowerUp}
               activeModifier={hud.activeModifier}
               activeUpgrades={hud.activeUpgrades}
@@ -1093,6 +1097,7 @@ export default function App() {
             setShowCoopLobby(false);
             engineRef.current?.resumeSavedCoopRun(true);
           }}
+          onSelectTrial={(trial) => engineRef.current?.setTrial(trial)}
           onSelectModifier={(mod) => engineRef.current?.setRunModifier(mod)}
           onClose={() => {
             setShowCoopLobby(false);

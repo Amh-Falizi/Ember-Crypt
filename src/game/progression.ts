@@ -1,3 +1,6 @@
+import { addRun, RunLog, RunRecord, sanitizeRunLog } from './runLog';
+import { MAX_TRIAL, sanitizeTrial } from './trials';
+import { CLASS_WEAPONS, isSecondWeapon, sanitizeWeapon, WEAPON_DEFS, WeaponId } from './weapons';
 import {
   BiomeId,
   BIOME_ORDER,
@@ -228,11 +231,16 @@ export type FeatId =
   | 'last_standing'
   | 'grand_finish'
   | 'mirror_breaker'
-  | 'soul_mercy';
+  | 'soul_mercy'
+  | 'hammer_oath'
+  | 'katana_flow'
+  | 'pyre_keeper'
+  | 'dead_eye';
 
 export type FeatReward =
   | { kind: 'class'; classId: ClassId }
-  | { kind: 'upgrade'; upgradeId: UpgradeId };
+  | { kind: 'upgrade'; upgradeId: UpgradeId }
+  | { kind: 'weapon'; weaponId: WeaponId };
 
 export interface FeatDef {
   id: FeatId;
@@ -260,7 +268,16 @@ export const FEAT_DEFS: readonly FeatDef[] = [
   { id: 'grand_finish', name: 'GRAND FINISH', desc: 'Defeat a boss with a special move.', accent: '#a86be0', reward: { kind: 'upgrade', upgradeId: 'unleashed' } },
   { id: 'mirror_breaker', name: 'MIRROR BREAKER', desc: 'Beat your own shadow in the dark mirror.', accent: '#b79bf0', reward: { kind: 'upgrade', upgradeId: 'rising_fury' } },
   { id: 'soul_mercy', name: 'MERCY', desc: 'Pay in blood to free a trapped soul.', accent: '#8fd3e8', reward: { kind: 'upgrade', upgradeId: 'ember_ward' } },
+  { id: 'hammer_oath', name: 'HAMMER OATH', desc: 'Defeat a boss as the Knight.', accent: '#ffb35c', reward: { kind: 'weapon', weaponId: 'warhammer' } },
+  { id: 'katana_flow', name: 'FLOWING BLADE', desc: 'Reach a 20 hit combo as the Rogue.', accent: '#e8edff', reward: { kind: 'weapon', weaponId: 'katana' } },
+  { id: 'pyre_keeper', name: 'PYRE KEEPER', desc: 'Defeat 4 foes with one Ring of Fire.', accent: '#ff8a3b', reward: { kind: 'weapon', weaponId: 'flame_staff' } },
+  { id: 'dead_eye', name: 'DEAD EYE', desc: 'Clear a wave from 5 on unhurt as the Archer.', accent: '#cfd8a8', reward: { kind: 'weapon', weaponId: 'crossbow' } },
 ];
+
+/** What the feats that earn a weapon ask for. */
+export const KATANA_COMBO = 20;
+export const PYRE_KILLS = 4;
+export const DEAD_EYE_WAVE = 5;
 
 export interface CodexEnemyDef {
   kind: Exclude<EnemyKind, 'boss'>;
@@ -309,7 +326,7 @@ export const CODEX_BOSSES: readonly CodexBossDef[] = [
 
 const PROGRESSION_STORAGE_KEY = 'ember_crypt_progression_v1';
 
-export interface ProgressionData {
+export interface ProgressionData extends RunLog {
   discoveredEnemies: Exclude<EnemyKind, 'boss'>[];
   discoveredBosses: BossKind[];
   defeatedBosses: BossKind[];
@@ -332,6 +349,11 @@ export interface ProgressionData {
   /** Set for players from before classes had to be unlocked, who keep all of them. */
   allClassesUnlocked: boolean;
   startingUpgrade: UpgradeId | null;
+  /** The weapon picked for each hero; heroes left out carry their first one. */
+  weapons: Partial<Record<ClassId, WeaponId>>;
+  /** The highest trial open to the player; the first win opens one. */
+  trialsOpen: number;
+  selectedTrial: number;
   dailyBestScore: Record<string, number>;
   dailyHighScores: LocalScoreEntry[];
   dailyHighScoresByDate: Record<string, LocalScoreEntry[]>;
@@ -357,6 +379,11 @@ export function createEmptyProgression(): ProgressionData {
     guideSeen: [],
     allClassesUnlocked: false,
     startingUpgrade: null,
+    weapons: {},
+    trialsOpen: 0,
+    selectedTrial: 0,
+    runs: [],
+    bestRuns: {},
     dailyBestScore: {},
     dailyHighScores: [],
     dailyHighScoresByDate: {},
@@ -449,6 +476,14 @@ export function sanitizeProgression(p: Partial<ProgressionData>): ProgressionDat
   }
   const unlockedFeats = uniqueStrings<FeatId>(p.unlockedFeats, VALID_FEAT_SET);
   const startingUpgrade = p.startingUpgrade ?? null;
+  const victories = sanitizeCount(p.victories);
+  // Wins from before trials existed open the first one
+  const trialsOpen = Math.max(sanitizeTrial(p.trialsOpen), victories > 0 ? 1 : 0);
+  const weapons: ProgressionData['weapons'] = {};
+  for (const id of CLASS_ORDER) {
+    const weapon = sanitizeWeapon(id, p.weapons?.[id]);
+    if (isSecondWeapon(id, weapon) && isWeaponUnlocked({ unlockedFeats }, weapon)) weapons[id] = weapon;
+  }
   return {
     discoveredEnemies: uniqueStrings<Exclude<EnemyKind, 'boss'>>(p.discoveredEnemies, VALID_ENEMY_SET),
     discoveredBosses: uniqueStrings<BossKind>(p.discoveredBosses, VALID_BOSS_SET),
@@ -460,7 +495,7 @@ export function sanitizeProgression(p: Partial<ProgressionData>): ProgressionDat
     unlockedFeats,
     totalKills: Number.isFinite(p.totalKills) ? Math.max(0, Math.floor(p.totalKills!)) : 0,
     totalRuns: Number.isFinite(p.totalRuns) ? Math.max(0, Math.floor(p.totalRuns!)) : 0,
-    victories: Number.isFinite(p.victories) ? Math.max(0, Math.floor(p.victories!)) : 0,
+    victories,
     bestCombo: Number.isFinite(p.bestCombo) ? Math.max(0, Math.floor(p.bestCombo!)) : 0,
     merchantBuys: Number.isFinite(p.merchantBuys) ? Math.max(0, Math.floor(p.merchantBuys!)) : 0,
     hasMetMerchant: Boolean(p.hasMetMerchant),
@@ -472,6 +507,14 @@ export function sanitizeProgression(p: Partial<ProgressionData>): ProgressionDat
       startingUpgrade && getUnlockedStartingUpgrades({ unlockedFeats }).includes(startingUpgrade)
         ? startingUpgrade
         : null,
+    weapons,
+    trialsOpen,
+    selectedTrial: Math.min(trialsOpen, sanitizeTrial(p.selectedTrial)),
+    ...sanitizeRunLog(p.runs, p.bestRuns, {
+      upgrades: sanitizeUpgradeLevels,
+      curses: (raw) => uniqueStrings<CurseId>(raw, VALID_CURSE_SET),
+      relics: (raw) => uniqueStrings<RelicId>(raw, VALID_RELIC_SET),
+    }),
     dailyBestScore: dailyBest,
     dailyHighScores: dailyScores,
     dailyHighScoresByDate: dailyByDate,
@@ -533,6 +576,37 @@ export function getAdjacentUnlockedClass(
   return open[(open.indexOf(current) + step + open.length) % open.length];
 }
 
+/** The feat that earns a weapon, or null for a hero's first one. */
+export function getWeaponUnlockFeat(weapon: WeaponId): FeatDef | null {
+  return FEAT_DEFS.find((f) => f.reward.kind === 'weapon' && f.reward.weaponId === weapon) ?? null;
+}
+
+export function isWeaponUnlocked(data: Pick<ProgressionData, 'unlockedFeats'>, weapon: WeaponId): boolean {
+  const feat = getWeaponUnlockFeat(weapon);
+  return !feat || data.unlockedFeats.includes(feat.id);
+}
+
+/** What a hero starts a run with. */
+export function getChosenWeapon(
+  data: Pick<ProgressionData, 'unlockedFeats' | 'weapons'>,
+  classId: ClassId
+): WeaponId {
+  const weapon = sanitizeWeapon(classId, data.weapons[classId]);
+  return isWeaponUnlocked(data, weapon) ? weapon : CLASS_WEAPONS[classId][0];
+}
+
+/** Any first win opens trial 1; after that a Standard win on the hardest open trial opens the next. Returns the trial it opened, or 0. */
+export function openNextTrial(data: ProgressionData, wonTrial: number, modifier: RunModifierId): number {
+  if (data.trialsOpen >= MAX_TRIAL) return 0;
+  if (data.trialsOpen > 0 && (modifier !== 'standard' || wonTrial < data.trialsOpen)) return 0;
+  data.trialsOpen += 1;
+  return data.trialsOpen;
+}
+
+export function recordRun(data: ProgressionData, run: RunRecord): void {
+  addRun(data, run);
+}
+
 export function getUnlockedStartingUpgrades(
   data: Pick<ProgressionData, 'unlockedFeats'>
 ): UpgradeId[] {
@@ -544,6 +618,10 @@ export function getUnlockedStartingUpgrades(
 export function getFeatRewardLabel(feat: FeatDef): string {
   const { reward } = feat;
   if (reward.kind === 'class') return `${CLASS_DEFS[reward.classId].name} CLASS`;
+  if (reward.kind === 'weapon') {
+    const weapon = WEAPON_DEFS[reward.weaponId];
+    return `${CLASS_DEFS[weapon.classId].name}'S ${weapon.name}`;
+  }
   const upgrade = UPGRADE_POOL.find((u) => u.id === reward.upgradeId);
   return `START WITH ${upgrade?.name ?? reward.upgradeId}`;
 }
@@ -627,7 +705,11 @@ export interface SavedSoloRun {
   version: 1;
   savedAt: number;
   classId: ClassId;
+  weapon: WeaponId;
   modifier: RunModifierId;
+  trial: number;
+  /** Time played so far. */
+  seconds: number;
   dailyDateKey: string | null;
   runSeed: number;
   wave: number;
@@ -790,7 +872,10 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
     version: 1,
     savedAt: typeof r.savedAt === 'number' && Number.isFinite(r.savedAt) ? r.savedAt : Date.now(),
     classId: sanitizeClassId(r.classId),
+    weapon: sanitizeWeapon(sanitizeClassId(r.classId), r.weapon),
     modifier,
+    trial: modifier === 'standard' ? sanitizeTrial(r.trial) : 0,
+    seconds: sanitizeCount(r.seconds),
     dailyDateKey,
     runSeed: typeof r.runSeed === 'number' && Number.isFinite(r.runSeed) ? r.runSeed >>> 0 : 0,
     wave,

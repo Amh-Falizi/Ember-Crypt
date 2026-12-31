@@ -22,9 +22,15 @@ run is available every day.
   hazards.
 - **Vibration** — controllers and Android phones shake on heavy hits; it can be
   turned off in Options.
-- **Builds and progression** — character classes, upgrade synergies, curses,
-  relics won from bosses, merchant pedestals, and feats that unlock classes and
-  starting upgrades.
+- **Two weapons per hero** — a warhammer, a katana, a flame staff and a crossbow
+  join the first four weapons, each unlocked by a feat with that hero.
+- **Builds and progression** — character classes, upgrade synergies, eight curses,
+  relics won from bosses, merchant pedestals, and 21 feats that unlock classes,
+  weapons and starting upgrades.
+- **Trials** — eight harder levels for Standard runs. Each win opens the next one;
+  their rules add up, and so does the score bonus.
+- **My Runs** — your last 20 runs with what ended them and what you carried, plus
+  the best solo run of each hero.
 - **Surprise rooms** — a door marked ??? may hide a cursed chest, a trapped soul,
   a fight you only have to survive, your own shadow in a dark mirror, a gambler
   with a pair of dice, or a room with the lights out.
