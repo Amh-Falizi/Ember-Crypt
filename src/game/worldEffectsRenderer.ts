@@ -1,5 +1,6 @@
 import { getMerchantSprite, MERCHANT_FRAME } from './merchantSprite';
 import { PALETTE_HEX } from './palette';
+import { drawChest } from './specialFxRenderer';
 import {
   BIOME_DEFS,
   BiomeId,
@@ -74,6 +75,7 @@ export const MINI_FONT: Record<string, string[]> = {
   '-': ['000', '000', '111', '000', '000'],
   '!': ['010', '010', '010', '000', '010'],
   "'": ['010', '010', '000', '000', '000'],
+  '?': ['111', '001', '010', '000', '010'],
   ' ': ['000', '000', '000', '000', '000'],
   A: ['010', '101', '111', '101', '101'],
   B: ['110', '101', '110', '101', '110'],
@@ -215,16 +217,21 @@ export function drawChamberDoors(
   for (const door of doors) {
     const target = BIOME_DEFS[door.targetBiome];
     const isShop = Boolean(door.isMerchantDoor);
+    const isSurprise = Boolean(door.surprise);
     const accent = door.isBossDoor
       ? PALETTE_HEX.crimson
       : isShop
         ? PALETTE_HEX.gold
-        : target.accent;
+        : isSurprise
+          ? PALETTE_HEX.violet
+          : target.accent;
     const glow = door.isBossDoor
       ? PALETTE_HEX.gold
       : isShop
         ? '#fff3b0'
-        : target.accent;
+        : isSurprise
+          ? '#b98be6'
+          : target.accent;
 
     ctx.fillStyle = PALETTE_HEX.ink;
     ctx.fillRect(door.x, door.y, door.w, door.h);
@@ -254,7 +261,7 @@ export function drawChamberDoors(
     ctx.fillStyle = isShop ? PALETTE_HEX.ember : PALETTE_HEX.bone;
     ctx.fillRect(rx - 1, ry - 1, 2, 2);
 
-    const label = door.isBossDoor ? 'BOSS' : isShop ? 'SHOP' : target.shortName;
+    const label = door.isBossDoor ? 'BOSS' : isShop ? 'SHOP' : isSurprise ? '???' : target.shortName;
     const lx =
       door.side === 'west'
         ? door.triggerX + 8
@@ -322,6 +329,22 @@ export function drawMerchantKeeper(
   ctx.restore();
 }
 
+function drawPedestalProgress(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  progress: number,
+  color: string
+): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy + 2, PEDESTAL_TRIGGER_RADIUS - 3, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function drawPedestals(
   ctx: CanvasRenderingContext2D,
   pedestals: readonly MerchantPedestal[],
@@ -349,6 +372,12 @@ export function drawPedestals(
       ctx.arc(cx, cy + 2, PEDESTAL_TRIGGER_RADIUS - 3, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
+    }
+
+    if (pk.kind === 'chest') {
+      drawChest(ctx, cx, cy, pk.purchased, elapsedTime);
+      if (pk.progress > 0) drawPedestalProgress(ctx, cx, cy, pk.progress, PALETTE_HEX.crimson);
+      continue;
     }
 
     ctx.fillStyle = PALETTE_HEX.ink;
@@ -395,6 +424,24 @@ export function drawPedestals(
       ctx.fillRect(cx - 2, iy + 1, 4, 2);
       ctx.fillStyle = PALETTE_HEX.bone;
       ctx.fillRect(cx - 3, iy - 4, 2, 2);
+    } else if (pk.kind === 'soul_free') {
+      // Broken chain
+      ctx.fillRect(cx - 3, iy - 3, 3, 1);
+      ctx.fillRect(cx - 3, iy - 2, 1, 3);
+      ctx.fillRect(cx - 3, iy + 1, 2, 1);
+      ctx.fillRect(cx + 1, iy - 2, 2, 1);
+      ctx.fillRect(cx + 2, iy - 1, 1, 3);
+      ctx.fillRect(cx, iy + 2, 3, 1);
+    } else if (pk.kind === 'soul_take') {
+      // Open jaws
+      ctx.fillRect(cx - 3, iy - 3, 6, 1);
+      ctx.fillRect(cx - 3, iy + 2, 6, 1);
+      ctx.fillRect(cx - 3, iy - 2, 1, 2);
+      ctx.fillRect(cx - 1, iy - 2, 1, 2);
+      ctx.fillRect(cx + 1, iy - 2, 1, 2);
+      ctx.fillRect(cx - 2, iy, 1, 2);
+      ctx.fillRect(cx, iy, 1, 2);
+      ctx.fillRect(cx + 2, iy, 1, 2);
     } else if (pk.kind === 'supply_xp') {
       ctx.fillRect(cx - 2, iy - 2, 4, 4);
       ctx.fillStyle = PALETTE_HEX.bone;
@@ -406,23 +453,17 @@ export function drawPedestals(
     }
 
     if (pk.progress > 0) {
-      ctx.save();
-      ctx.strokeStyle = isShrine ? pk.accent : canAfford ? PALETTE_HEX.gold : PALETTE_HEX.crimson;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(
+      drawPedestalProgress(
+        ctx,
         cx,
-        cy + 2,
-        PEDESTAL_TRIGGER_RADIUS - 3,
-        -Math.PI / 2,
-        -Math.PI / 2 + Math.PI * 2 * pk.progress
+        cy,
+        pk.progress,
+        isShrine ? pk.accent : canAfford ? PALETTE_HEX.gold : PALETTE_HEX.crimson
       );
-      ctx.stroke();
-      ctx.restore();
     }
 
-    const priceText = isShrine ? 'CURSE' : isRelic ? 'RELIC' : `${pk.cost}G`;
-    const priceColor = isShrine || isRelic
+    const priceText = isShrine ? 'CURSE' : isRelic ? 'RELIC' : pk.kind === 'soul_free' ? 'BLOOD' : `${pk.cost}G`;
+    const priceColor = isShrine || isRelic || pk.kind === 'soul_free'
       ? pk.accent
       : canAfford
         ? PALETTE_HEX.gold

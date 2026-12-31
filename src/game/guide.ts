@@ -10,13 +10,14 @@ import {
 // FIRST-RUN GUIDE: one short hint at a time, each shown once
 // ============================================================
 
-export type GuideStepId = 'move' | 'attack' | 'dash' | 'pedestal' | 'curse' | 'door';
+export type GuideStepId = 'move' | 'attack' | 'dash' | 'special' | 'pedestal' | 'curse' | 'door';
 export type GuideInput = 'keys' | 'touch' | 'pad';
 
 export const GUIDE_STEPS: readonly GuideStepId[] = [
   'move',
   'attack',
   'dash',
+  'special',
   'pedestal',
   'curse',
   'door',
@@ -29,6 +30,7 @@ const MAX_SECONDS: Record<GuideStepId, number> = {
   move: 12,
   attack: 12,
   dash: 12,
+  special: 12,
   pedestal: 7,
   curse: 7,
   door: 12,
@@ -45,6 +47,8 @@ export interface GuideScene {
   moved: boolean;
   attacked: boolean;
   dashed: boolean;
+  /** The meter is full right now. */
+  specialReady: boolean;
   bought: boolean;
 }
 
@@ -101,6 +105,7 @@ export class Guide {
     if (id === 'pedestal') return scene.doorsOpen && scene.hasPedestal;
     if (id === 'curse') return scene.doorsOpen && scene.hasCurse;
     if (id === 'door') return scene.doorsOpen;
+    if (id === 'special') return scene.teachControls && !scene.doorsOpen && scene.specialReady;
     return scene.teachControls && !scene.doorsOpen;
   }
 }
@@ -114,7 +119,7 @@ export function sanitizeGuideSeen(raw: unknown, hasPlayedBefore: boolean): Guide
 export function getGuideText(
   step: GuideStepId,
   input: GuideInput,
-  pad: Pick<PadBindings, 'attack' | 'dash'>,
+  pad: Pick<PadBindings, 'attack' | 'dash' | 'special'>,
   keys: KeyBindings
 ): string {
   switch (step) {
@@ -131,6 +136,11 @@ export function getGuideText(
       const tail = 'to dash. Nothing can hurt you during a dash';
       if (input === 'touch') return `Tap B ${tail}`;
       return `${input === 'pad' ? formatPadButton(pad.dash) : formatKeyCode(keys.dash)} ${tail}`;
+    }
+    case 'special': {
+      const tail = 'to use your special move. Fighting charges it again';
+      if (input === 'touch') return `Tap SPECIAL ${tail}`;
+      return `${input === 'pad' ? formatPadButton(pad.special) : formatKeyCode(keys.special)} ${tail}`;
     }
     case 'pedestal':
       return 'Stand on a pedestal to take what it holds. The price is in gold';

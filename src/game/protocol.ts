@@ -24,6 +24,8 @@ import {
   Vec2,
 } from './rules';
 import type { SkillFx } from './skills';
+import type { SpecialFx } from './specials';
+import type { SurpriseKind, SurpriseRoom } from './surpriseRooms';
 import type { Decoy, RelicId } from './relics';
 
 export const PLAYER_SLOT_COLORS = [
@@ -74,6 +76,11 @@ export interface NetPlayerState {
   comboGuardCharges?: number;
   /** Patient Blade is charged. */
   heavyReady?: boolean;
+  /** 0 to 1 */
+  specialRatio: number;
+  /** Height above the ground during the Knight's leap. */
+  leap?: number;
+  vanished?: boolean;
 }
 
 export interface NetEnemyState {
@@ -182,6 +189,7 @@ export interface NetRoomSnapshot {
   doorCountdown: number;
   entrySide: DoorSide;
   inMerchantRoom?: boolean;
+  surprise?: SurpriseRoom;
   activeCurses?: CurseId[];
   relics?: RelicId[];
   decoy?: Decoy;
@@ -257,7 +265,7 @@ export type NetEvent =
   | { type: 'shift_lock'; blocks: { x: number; y: number }[] }
   | { type: 'shift_drop'; blocks: { x: number; y: number }[] }
   | { type: 'doors_open'; isBossDoor: boolean }
-  | { type: 'chamber_enter'; side: DoorSide; biome: BiomeId; shape: RoomShapeId; isMerchantRoom?: boolean }
+  | { type: 'chamber_enter'; side: DoorSide; biome: BiomeId; shape: RoomShapeId; isMerchantRoom?: boolean; surprise?: SurpriseKind }
   | { type: 'shatter'; x: number; y: number; radius: number }
   | { type: 'thermal_shock'; x: number; y: number; radius: number }
   | { type: 'wildfire'; x: number; y: number }
@@ -265,7 +273,7 @@ export type NetEvent =
   | { type: 'combo_guard'; x: number; y: number; playerId?: string }
   | { type: 'purchase'; x: number; y: number; label: string; accent: string; cost: number; relicId?: RelicId }
   | { type: 'shrine_accept'; x: number; y: number; curseId: CurseId; label: string; accent: string }
-  | { type: 'pedestal_denied'; x: number; y: number }
+  | { type: 'pedestal_denied'; x: number; y: number; reason?: string }
   | { type: 'shield_block'; x: number; y: number }
   | { type: 'volatile_blast'; x: number; y: number; radius: number }
   | {
@@ -280,6 +288,12 @@ export type NetEvent =
     }
   | { type: 'relic_fx'; relicId: RelicId; x: number; y: number; radius?: number }
   | { type: 'skill_fx'; fx: SkillFx; x: number; y: number; radius?: number }
+  | { type: 'special'; playerId: string; fx: SpecialFx; x: number; y: number; radius?: number; from?: Vec2 }
+  /** The chest is open and the room wakes, or a survival room begins. */
+  | { type: 'ambush'; chest?: Vec2 }
+  | { type: 'countdown' }
+  | { type: 'surprise_done'; fallen: Vec2[] }
+  | { type: 'soul'; freed: boolean }
   | { type: 'gameover' }
   /** The run is won. Local co-op waits for continueAfterVictory. */
   | { type: 'victory'; overTyrant: boolean }

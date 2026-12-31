@@ -41,6 +41,7 @@ const ACTION_LABELS: Record<LocalAction, string> = {
   attack: 'ATTACK',
   dash: 'DASH',
   aim: 'AIM',
+  special: 'SPECIAL',
 };
 
 interface LocalCoopLobbyPanelProps {
@@ -403,7 +404,7 @@ interface ControlsRemapModalProps {
 
 type CaptureTarget =
   | { kind: 'kb'; deviceId: 'solo' | 'kb1' | 'kb2'; action: LocalAction }
-  | { kind: 'pad'; deviceId: 'pad0' | 'pad1' | 'pad2' | 'pad3'; action: 'attack' | 'dash' | 'aim' | 'pause' };
+  | { kind: 'pad'; deviceId: 'pad0' | 'pad1' | 'pad2' | 'pad3'; action: 'attack' | 'dash' | 'aim' | 'special' | 'pause' };
 
 export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
   settings,
@@ -636,8 +637,8 @@ export const ControlsRemapModal: React.FC<ControlsRemapModalProps> = ({
             <p className="text-ui-9 sm:text-ui-10 text-[#9ea2b8] leading-relaxed">
               Left Stick and D-Pad move automatically. Click an action below and press a gamepad button (Esc cancels).
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {(['attack', 'dash', 'aim', 'pause'] as const).map((action) => {
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              {(['attack', 'dash', 'aim', 'special', 'pause'] as const).map((action) => {
                 const listening =
                   capture?.kind === 'pad' &&
                   capture.deviceId === selectedPad &&

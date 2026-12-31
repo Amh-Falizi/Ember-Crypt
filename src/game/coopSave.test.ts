@@ -59,8 +59,8 @@ test('a room with open doors comes back as it was left', () => {
   const strip = (list: any[]) => list.map(({ id, ...rest }) => ({ ...rest, progress: 0 }));
   assert.deepEqual(strip(next.pedestals), strip(room.pedestals));
   assert.deepEqual(
-    next.doors.map((d: any) => [d.side, d.targetBiome, d.targetShape]),
-    room.doors.map((d: any) => [d.side, d.targetBiome, d.targetShape])
+    next.doors.map((d: any) => [d.side, d.targetBiome, d.targetShape, d.surprise]),
+    room.doors.map((d: any) => [d.side, d.targetBiome, d.targetShape, d.surprise])
   );
   assert.equal(next.doorsOpen, true);
   assert.equal(next.wave, 5);
@@ -80,7 +80,7 @@ test('a room with open doors comes back as it was left', () => {
     assert.ok(next.pedestals.every((k: any) => Math.hypot(p.x - k.x, p.y - k.y) > PEDESTAL_TRIGGER_RADIUS));
   }
   // The run goes on from here
-  next.enterChamberDoor(next.doors[0]);
+  next.enterChamberDoor(next.doors.find((d: any) => !d.surprise));
   assert.ok(next.inMerchantRoom || next.wave === 6);
 });
 

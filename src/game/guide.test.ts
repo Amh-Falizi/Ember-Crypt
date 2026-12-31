@@ -11,6 +11,7 @@ const FIGHT: GuideScene = {
   moved: false,
   attacked: false,
   dashed: false,
+  specialReady: false,
   bought: false,
 };
 
@@ -56,6 +57,17 @@ test('a cleared room explains pedestals, curses and doors, in co-op too', () => 
   assert.deepEqual(run(rushed, 1, room), ['pedestal']);
 });
 
+test('the special move is explained once its meter is full', () => {
+  const guide = new Guide(['move', 'attack', 'dash']);
+  assert.deepEqual(run(guide, 5), []);
+  assert.deepEqual(run(guide, 0.3, { specialReady: true }), ['special']);
+  assert.deepEqual(run(guide, 1), []);
+  assert.deepEqual(run(guide, 3, { specialReady: true }), ['special'], 'used before it could be read: shown again');
+  assert.deepEqual(run(guide, 1), []);
+  assert.ok(guide.step === null);
+  assert.deepEqual(run(guide, 1, { specialReady: true }), []);
+});
+
 test('people who already played do not get the guide', () => {
   assert.deepEqual(sanitizeGuideSeen(undefined, true), GUIDE_STEPS);
   assert.deepEqual(sanitizeGuideSeen(undefined, false), []);
@@ -63,8 +75,8 @@ test('people who already played do not get the guide', () => {
 });
 
 test('hints name the right control for each kind of input', () => {
-  const pad = { attack: 0, dash: 1 };
+  const pad = { attack: 0, dash: 1, special: 3 };
   assert.match(getGuideText('attack', 'keys', pad, DEFAULT_SOLO_BINDINGS), /^SPACE/);
   assert.match(getGuideText('attack', 'touch', pad, DEFAULT_SOLO_BINDINGS), /^Tap A/);
-  assert.notEqual(getGuideText('dash', 'pad', pad, DEFAULT_SOLO_BINDINGS), getGuideText('dash', 'pad', { attack: 0, dash: 5 }, DEFAULT_SOLO_BINDINGS));
+  assert.notEqual(getGuideText('dash', 'pad', pad, DEFAULT_SOLO_BINDINGS), getGuideText('dash', 'pad', { ...pad, dash: 5 }, DEFAULT_SOLO_BINDINGS));
 });

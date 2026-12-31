@@ -17,11 +17,13 @@ run is available every day.
 ## Features
 
 - **Action roguelike combat** — melee attacks, dashes, finishers, and combo
-  tiers, with lava pools, spike traps, shifting blocks, and environmental
+  tiers, plus a special move for each hero charged by fighting, with lava pools, spike traps, shifting blocks, and environmental
   hazards.
 - **Builds and progression** — character classes, upgrade synergies, curses,
   relics won from bosses, merchant pedestals, and feats that unlock classes and
   starting upgrades.
+- **Surprise rooms** — a door marked ??? may hide a cursed chest, a trapped soul
+  or a fight you only have to survive.
 - **Bosses and a true ending** — five wardens guard the crypt and tougher
   enemies join from wave 10. Each warden holds an Ember stone, kept between runs.
   Win all five and the Ember Tyrant wakes from wave 20 on.
@@ -46,6 +48,7 @@ run is available every day.
 | Attack | Space / Z / J | A / X |
 | Dash | Shift / X / K | B / RB |
 | Aim (hold) | C / L | LB |
+| Special move (when charged) | V / E / I | Y |
 | Pause | Esc / P | Start |
 | Restart (while paused) | R | |
 | Toggle sound effects | M | |

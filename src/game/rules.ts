@@ -1,4 +1,5 @@
 import type { RelicId } from './relics';
+import type { SurpriseKind } from './surpriseRooms';
 
 export const GAME_W = 320;
 export const GAME_H = 180;
@@ -3168,6 +3169,8 @@ export interface ChamberDoorDef {
   isBossDoor: boolean;
   targetBossKind?: BossKind;
   isMerchantDoor?: boolean;
+  /** Hides a surprise room. The door itself does not say which. */
+  surprise?: SurpriseKind;
 }
 
 export type ShiftBlockPhase = 'retracted' | 'telegraph_rise' | 'solid' | 'telegraph_drop';
@@ -3968,7 +3971,7 @@ export const CURSE_DEFS: Record<CurseId, CurseDef> = {
 
 /** Boss rewards that cost nothing: a curse's price is the curse, a relic is a gift. */
 export function isFreePedestal(kind: PedestalKind): boolean {
-  return kind === 'shrine' || kind === 'relic';
+  return kind === 'shrine' || kind === 'relic' || kind === 'chest' || kind === 'soul_free';
 }
 
 export type PedestalKind =
@@ -3978,7 +3981,10 @@ export type PedestalKind =
   | 'upgrade'
   | 'reroll'
   | 'shrine'
-  | 'relic';
+  | 'relic'
+  | 'chest'
+  | 'soul_free'
+  | 'soul_take';
 
 export interface MerchantPedestal {
   id: number;
