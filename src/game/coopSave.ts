@@ -7,6 +7,7 @@ import {
   sanitizeUpgradeLevels,
 } from './progression';
 import type { UpgradeId } from './rules';
+import { sanitizeCharge } from './specials';
 
 // ============================================================
 // LOCAL CO-OP SAVE / RESUME
@@ -21,6 +22,7 @@ export interface SavedCoopHero {
   upgrades: Partial<Record<UpgradeId, number>>;
   kills: number;
   coins: number;
+  specialCharge?: number;
   /** Upgrades this hero was choosing between. */
   pendingUpgradeIds?: UpgradeId[];
 }
@@ -76,6 +78,7 @@ export function sanitizeSavedCoopRun(raw: unknown): SavedCoopRun | null {
       upgrades: sanitizeUpgradeLevels(h?.upgrades),
       kills: sanitizeCount(h?.kills),
       coins: sanitizeCount(h?.coins),
+      specialCharge: sanitizeCharge(h?.specialCharge),
       ...(pendingUpgradeIds.length > 0 ? { pendingUpgradeIds } : {}),
     };
   });

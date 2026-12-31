@@ -916,3 +916,92 @@ test('a dash covers about 40 pixels at any screen rate and is safe throughout', 
   }
   assert.ok(DASH_SECONDS < computeDerivedCombat({}, 'knight').dashInvuln);
 });
+
+test('solo: every hero can use the special move once it is charged', () => {
+  for (const classId of ['knight', 'rogue', 'mage', 'archer']) {
+    const e = newRun();
+    e.selectedClass = classId;
+    e.pendingSpawns = ['skeleton'];
+    e.triggerVirtualSpecial();
+    e.update(1 / 60);
+    assert.equal(e.special.cast, null, 'not charged yet');
+    e.special.charge = 99.5;
+    e.spawnEnemy('skeleton', e.px + 24, e.py);
+    const foe = e.enemies.at(-1);
+    Object.assign(foe, { spawnAnimTimer: 0, hp: 5000, maxHp: 5000 });
+    e.damageEnemy(foe, 1, 0, 0, '#fff');
+    assert.equal(e.special.charge, 100);
+    const hp = foe.hp;
+    window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'v', code: 'KeyV', repeat: false }));
+    for (let i = 0; i < 200; i++) {
+      e.invulnTimer = 9;
+      if (i === 40) e.slashBuffer = 0.14;
+      e.update(1 / 60);
+      e.render(e.canvas.getContext('2d'));
+    }
+    assert.equal(e.special.cast, null, classId);
+    assert.ok(foe.hp < hp, classId);
+    e.destroy();
+  }
+});
+
+test('solo: surprise rooms keep the wave, pay out, and survive a resume', () => {
+  const run = (kind: string) => {
+    const e = newRun();
+    e.wave = 4;
+    e.stats.coins = 100;
+    e.pendingDoorTransition = door({ surprise: kind });
+    e.completeSoloDoorTransition(e.pendingDoorTransition);
+    return e;
+  };
+  const play = (e: any, seconds: number) => {
+    for (let i = 0; i < seconds * 30; i++) {
+      for (const foe of [...e.enemies]) e.damageEnemy(foe, 99999, 0, 0, '#fff');
+      e.updateEnemies?.(1 / 30);
+      e.enemies = e.enemies.filter((x: any) => x.dyingTimer <= 0);
+      e.updateWaveSpawns(1 / 30);
+    }
+  };
+  const find = (e: any, kind: string) => e.pedestals.find((p: any) => p.kind === kind);
+
+  let e = run('cursed_chest');
+  assert.equal(e.wave, 4);
+  assert.equal(e.doorsOpen, true);
+  e.completeSoloPedestalPurchase(find(e, 'chest'));
+  assert.equal(e.doorsOpen, false);
+  // Quitting in the middle of the fight brings back the closed chest
+  e = quitAndResume(e);
+  assert.equal(e.surprise.phase, 'waiting');
+  assert.equal(find(e, 'chest').purchased, false);
+  e.completeSoloPedestalPurchase(find(e, 'chest'));
+  play(e, 25);
+  assert.equal(e.surprise.phase, 'done');
+  assert.equal(e.pedestals.filter((p: any) => p.kind === 'relic').length, 2);
+  // The open chest and its relics are still there afterwards
+  e.mode = 'playing';
+  e.saveCurrentSoloCheckpoint();
+  e = quitAndResume(e);
+  assert.equal(e.surprise.phase, 'done');
+  assert.equal(find(e, 'chest').purchased, true);
+  assert.equal(e.doorsOpen, true);
+
+  e = run('survival');
+  assert.equal(e.surprise.phase, 'fight');
+  for (let i = 0; i < 26 * 30; i++) e.updateWaveSpawns(1 / 30);
+  assert.equal(e.surprise.phase, 'done');
+  assert.equal(e.doorsOpen, true);
+
+  e = run('trapped_soul');
+  e.stats.hp = 6;
+  assert.equal(e.completeSoloPedestalPurchase(find(e, 'soul_free')), true);
+  assert.equal(e.stats.hp, 2);
+  assert.equal(e.mode, 'upgrade');
+  e.chooseUpgrade(0);
+  assert.equal(e.mode, 'playing');
+
+  e = run('trapped_soul');
+  e.stats.hp = 1;
+  assert.equal(e.completeSoloPedestalPurchase(find(e, 'soul_free')), false);
+  assert.equal(e.completeSoloPedestalPurchase(find(e, 'soul_take')), true);
+  assert.deepEqual([e.stats.hp, e.stats.coins, e.special.charge], [e.stats.maxHp, 50, 100]);
+});

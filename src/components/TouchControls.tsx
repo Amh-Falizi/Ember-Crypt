@@ -6,6 +6,10 @@ interface TouchControlsProps {
   onMove: (dx: number, dy: number) => void;
   onAttack: () => void;
   onDash: () => void;
+  onSpecial: () => void;
+  /** 0 to 1; the button lights up at 1. */
+  specialRatio: number;
+  specialAccent: string;
   onAimChange?: (locked: boolean) => void;
 }
 
@@ -68,6 +72,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onMove,
   onAttack,
   onDash,
+  onSpecial,
+  specialRatio,
+  specialAccent,
   onAimChange,
 }) => {
   const touchSeen = useTouchSeen();
@@ -151,6 +158,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   };
 
   if (mode === 'off') return null;
+  const specialReady = specialRatio >= 1;
 
   return (
     <div
@@ -193,6 +201,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
       {/* Action Buttons */}
       <div className="touch-surface flex flex-col items-end gap-2 pointer-events-auto pb-1">
+        <div className="flex items-center gap-3">
         {onAimChange && (
           <button
             type="button"
@@ -214,6 +223,29 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             AIM
           </button>
         )}
+          <button
+            type="button"
+            aria-label={specialReady ? 'Special move, ready' : 'Special move, charging'}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              onSpecial();
+            }}
+            className={`touch-surface pixel-btn-secondary w-16 h-10 text-ui-6 ${
+              specialReady ? 'opacity-100' : 'opacity-85'
+            }`}
+            style={{
+              // Fills from the bottom as the meter charges
+              backgroundImage: `linear-gradient(to top, ${specialAccent}${specialReady ? '' : '66'} ${Math.floor(
+                specialRatio * 100
+              )}%, transparent 0)`,
+              color: specialReady ? '#0d0814' : undefined,
+              textShadow: specialReady ? 'none' : undefined,
+              boxShadow: specialReady ? `0 0 0 2px ${specialAccent}, 0 0 12px ${specialAccent}` : undefined,
+            }}
+          >
+            SPECIAL
+          </button>
+        </div>
         <div className="flex items-end gap-3">
           <button
             type="button"

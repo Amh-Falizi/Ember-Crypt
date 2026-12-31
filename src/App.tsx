@@ -49,6 +49,7 @@ import {
   POWERUP_EXPIRE_WARN_SECONDS,
 } from './game/rules';
 import { RELIC_DEFS } from './game/relics';
+import { SPECIAL_DEFS } from './game/specials';
 
 const EMPTY_PROGRESSION = createEmptyProgression();
 const INITIAL_RECORDS = loadRecords();
@@ -106,6 +107,7 @@ const INITIAL_HUD: HudSnapshot = {
   bossHp: 0,
   bossMaxHp: 0,
   dashReadyRatio: 1,
+  specialRatio: 0,
   activePowerUp: null,
   selectedClass: INITIAL_RECORDS.selectedClass,
   upgradeChoices: [],
@@ -402,6 +404,21 @@ export default function App() {
                           <span className="text-[#f4eedc]">
                             {pl.downed ? 'DOWN' : `${pl.hp}/${pl.maxHp}`}
                           </span>
+                          {!pl.downed && (
+                            <span
+                              className="w-7 h-1 bg-[#1c1428]"
+                              role="img"
+                              aria-label={`Special ${Math.floor(pl.specialRatio * 100)}%`}
+                            >
+                              <span
+                                className="block h-full"
+                                style={{
+                                  width: `${Math.floor(pl.specialRatio * 100)}%`,
+                                  backgroundColor: pl.specialRatio >= 1 ? '#f7cf4f' : '#8a5a2b',
+                                }}
+                              />
+                            </span>
+                          )}
                           {!pl.downed && pl.activePowerUp && (
                             <PixelPowerUpIcon
                               id={pl.activePowerUp.id}
@@ -658,6 +675,36 @@ export default function App() {
                       />
                     </div>
                   </div>
+                  {!hud.isLocalCoop && (
+                    <div
+                      className="flex items-center gap-1.5 bg-[#0d0814]/80 sm:bg-[#0d0814]/65 px-2 py-1"
+                      style={{
+                        boxShadow: `0 0 0 1px ${
+                          hud.specialRatio >= 1 ? SPECIAL_DEFS[hud.selectedClass].accent : '#2e223d'
+                        }`,
+                      }}
+                      data-testid="hud-special"
+                    >
+                      <span
+                        className="text-ui-7"
+                        style={{
+                          color: hud.specialRatio >= 1 ? SPECIAL_DEFS[hud.selectedClass].accent : '#9ea2b8',
+                        }}
+                      >
+                        SPECIAL
+                      </span>
+                      <div className="w-12 sm:w-16 h-1.5 bg-[#1c1428]">
+                        <div
+                          className="h-full transition-[width] duration-75"
+                          style={{
+                            width: `${Math.floor(hud.specialRatio * 100)}%`,
+                            backgroundColor:
+                              hud.specialRatio >= 1 ? SPECIAL_DEFS[hud.selectedClass].accent : '#8a5a2b',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                   {hud.activePowerUp && (() => {
                     const def = POWERUP_DEFS[hud.activePowerUp.id];
                     const ratio =
@@ -756,6 +803,8 @@ export default function App() {
               <span className="text-ui-5 sm:text-ui-6 text-[#9ea2b8]">
                 {hud.nearbyPedestal.kind === 'relic'
                   ? 'STAND TO TAKE · YOU CAN ONLY TAKE ONE'
+                  : hud.nearbyPedestal.kind === 'chest'
+                    ? 'STAND TO OPEN · OR LEAVE THROUGH A DOOR'
                   : hud.nearbyPedestal.canAfford
                     ? 'STAND TO CLAIM'
                     : 'NEED MORE GOLD'}
@@ -1162,6 +1211,9 @@ export default function App() {
           onMove={(dx, dy) => engineRef.current?.setVirtualMove(dx, dy)}
           onAttack={() => engineRef.current?.triggerVirtualAttack()}
           onDash={() => engineRef.current?.triggerVirtualDash()}
+          onSpecial={() => engineRef.current?.triggerVirtualSpecial()}
+          specialRatio={hud.specialRatio}
+          specialAccent={SPECIAL_DEFS[hud.selectedClass].accent}
           onAimChange={(locked) => engineRef.current?.setVirtualAimLock(locked)}
         />
       )}

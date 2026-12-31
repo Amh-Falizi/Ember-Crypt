@@ -316,7 +316,7 @@ test('CoopRoom syncs biome, roomShape, shifting blocks, and opens glowing doors 
   assert.equal(openSnap.doors.length, 2);
 
   // Move solo player into first unlocked door to immediately transition chambers
-  const chosen = openSnap.doors[0];
+  const chosen = openSnap.doors.find((d) => !d.surprise)!;
   p1.x = chosen.triggerX;
   p1.y = chosen.triggerY;
   room.drainEvents();
@@ -522,7 +522,7 @@ test('CoopRoom clears pendingSlashes, dashTimer, and input buffers across chambe
     handIndex: 1,
   });
 
-  const chosen = openSnap.doors[0];
+  const chosen = openSnap.doors.find((d) => !d.surprise)!;
   rogue.x = chosen.triggerX;
   rogue.y = chosen.triggerY;
   room.drainEvents();
@@ -694,7 +694,7 @@ test('CoopRoom versions layout changes and omits static geometry in delta snapsh
   assert.equal(openSnap.layoutVersion, vAfterDoors);
 
   // Entering a door transitions chamber and bumps layoutVersion again
-  const chosen = openSnap.doors[0];
+  const chosen = openSnap.doors.find((d) => !d.surprise)!;
   p1.x = chosen.triggerX;
   p1.y = chosen.triggerY;
   room.step(1 / 30);

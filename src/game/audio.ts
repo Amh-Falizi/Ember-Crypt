@@ -48,6 +48,11 @@ export class RetroAudio {
   private musicGain: GainNode | null = null;
   private musicFilter: BiquadFilterNode | null = null;
   private sfxGain: GainNode | null = null;
+  private output: DynamicsCompressorNode | null = null;
+  private sfxClean: AudioNode | null = null;
+  private sfxDrive: AudioNode | null = null;
+  private noise: AudioBuffer | null = null;
+  private lastPlayed = new Map<string, number>();
   private muted = false;
   private musicMuted = false;
   private sfxVolume = 1;
@@ -163,12 +168,10 @@ export class RetroAudio {
         this.musicGain.gain.value =
           (this.musicDucked ? DUCKED_MUSIC_GAIN : OPEN_MUSIC_GAIN) * this.musicVolume;
         this.musicFilter.connect(this.musicGain);
-        this.musicGain.connect(this.ctx.destination);
+        this.musicGain.connect(this.connectOutput(this.ctx));
         this.player = new MusicPlayer(this.ctx, this.musicFilter);
         void this.warmUpMusic();
-        this.sfxGain = this.ctx.createGain();
-        this.sfxGain.gain.value = this.sfxVolume;
-        this.sfxGain.connect(this.ctx.destination);
+        this.connectSfx(this.ctx);
       }
       if (this.ctx.state === 'suspended') {
         void this.ctx
@@ -308,7 +311,84 @@ export class RetroAudio {
       this.musicFilter = null;
       this.player = null;
       this.sfxGain = null;
+      this.output = null;
+      this.sfxClean = null;
+      this.sfxDrive = null;
+      this.noise = null;
+      this.lastPlayed.clear();
     }
+  }
+
+  /** Music and effects meet here, so that a big hit over a loud song does not crackle. */
+  private connectOutput(ctx: BaseAudioContext): AudioNode {
+    this.output = ctx.createDynamicsCompressor();
+    this.output.threshold.value = -3;
+    this.output.knee.value = 0;
+    this.output.ratio.value = 20;
+    this.output.attack.value = 0.001;
+    this.output.release.value = 0.08;
+    this.output.connect(ctx.destination);
+    return this.output;
+  }
+
+  /** Effects go through a limiter, and the heavy ones through distortion before that. */
+  private connectSfx(ctx: BaseAudioContext): void {
+    this.sfxGain = ctx.createGain();
+    this.sfxGain.gain.value = this.sfxVolume;
+    this.sfxGain.connect(this.output ?? ctx.destination);
+
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -9;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.12;
+    // Loud enough to land over the music without drowning it
+    const trim = ctx.createGain();
+    trim.gain.value = 0.5;
+    limiter.connect(trim);
+    trim.connect(this.sfxGain);
+    this.sfxClean = limiter;
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = Float32Array.from({ length: 2049 }, (_, i) => Math.tanh((i / 1024 - 1) * 3.4));
+    shaper.oversample = '2x';
+    const dull = ctx.createBiquadFilter();
+    dull.type = 'lowpass';
+    dull.frequency.value = 5200;
+    const level = ctx.createGain();
+    level.gain.value = 0.42;
+    shaper.connect(dull);
+    dull.connect(level);
+    level.connect(limiter);
+    this.sfxDrive = shaper;
+
+    this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = this.noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+
+  /** A volume that rises fast and dies away, feeding the clean or the distorted path. */
+  private envelope(at: number, seconds: number, volume: number, attack: number, drive: boolean): GainNode {
+    const gain = this.ctx!.createGain();
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.linearRampToValueAtTime(volume, at + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + Math.max(attack + 0.01, seconds));
+    gain.connect((drive ? this.sfxDrive : this.sfxClean) ?? this.ctx!.destination);
+    return gain;
+  }
+
+  private canPlay(): boolean {
+    return !this.muted && this.ctx?.state === 'running';
+  }
+
+  /** False when this sound started a moment ago: a blow that lands on ten foes is still one blow. */
+  private once(name: string, seconds = 0.03): boolean {
+    if (!this.canPlay()) return false;
+    const now = this.ctx!.currentTime;
+    if (now - (this.lastPlayed.get(name) ?? -1) < seconds) return false;
+    this.lastPlayed.set(name, now);
+    return true;
   }
 
   private playTone(
@@ -319,307 +399,466 @@ export class RetroAudio {
     endFreq?: number,
     delay = 0
   ): void {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime + delay;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    if (!this.canPlay()) return;
+    const at = this.ctx!.currentTime + delay;
+    const osc = this.ctx!.createOscillator();
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.setValueAtTime(freq, at);
     if (endFreq !== undefined) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), at + duration);
     }
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(volume, now + 0.008);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-    osc.connect(gain);
-    gain.connect(this.sfxGain ?? this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + duration + 0.02);
+    osc.connect(this.envelope(at, duration, volume, 0.008, false));
+    osc.start(at);
+    osc.stop(at + duration + 0.02);
   }
 
-  private playNoise(duration: number, volume: number, cutoff = 1800, delay = 0): void {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
-    const sampleCount = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
-    const buffer = this.ctx.createBuffer(1, sampleCount, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < sampleCount; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
-    const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
+  /** A distorted drum hit: the pitch drops at once and the low end rings on. */
+  private thump(from: number, to: number, seconds: number, volume: number, delay = 0): void {
+    if (!this.canPlay()) return;
+    const at = this.ctx!.currentTime + delay;
+    const osc = this.ctx!.createOscillator();
+    osc.frequency.setValueAtTime(from, at);
+    osc.frequency.exponentialRampToValueAtTime(to, at + seconds * 0.4);
+    osc.connect(this.envelope(at, seconds, volume, 0.002, true));
+    osc.start(at);
+    osc.stop(at + seconds + 0.02);
+  }
 
-    const filter = this.ctx.createBiquadFilter();
+  /** Two saws slightly out of tune, muffled and distorted: the snarl of the music's bass. */
+  private growl(from: number, to: number, seconds: number, volume: number, cutoff = 900, delay = 0, attack = 0.006): void {
+    if (!this.canPlay()) return;
+    const ctx = this.ctx!;
+    const at = ctx.currentTime + delay;
+    const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = cutoff;
+    filter.Q.value = 4;
+    filter.frequency.setValueAtTime(cutoff, at);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(90, cutoff * 0.25), at + seconds);
+    filter.connect(this.envelope(at, seconds, volume, attack, true));
+    for (const detune of [-14, 14]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.detune.value = detune;
+      osc.frequency.setValueAtTime(from, at);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), at + seconds);
+      osc.connect(filter);
+      osc.start(at);
+      osc.stop(at + seconds + 0.02);
+    }
+  }
 
-    const gain = this.ctx.createGain();
-    const now = this.ctx.currentTime + delay;
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
+  /** Filtered noise that sweeps from one pitch to another: air, grit, rubble or fire. */
+  private air(
+    type: BiquadFilterType,
+    from: number,
+    to: number,
+    seconds: number,
+    volume: number,
+    delay = 0,
+    attack = 0.003,
+    drive = false
+  ): void {
+    if (!this.canPlay() || !this.noise) return;
+    const ctx = this.ctx!;
+    const at = ctx.currentTime + delay;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noise;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = type === 'bandpass' ? 1.1 : 0.7;
+    filter.frequency.setValueAtTime(from, at);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, to), at + seconds);
     source.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.sfxGain ?? this.ctx.destination);
-    source.start(now);
-    source.stop(now + duration + 0.01);
+    filter.connect(this.envelope(at, seconds, volume, attack, drive));
+    source.start(at, Math.random());
+    source.stop(at + seconds + 0.02);
+  }
+
+  /** Struck metal: tones that do not belong to one chord. */
+  private metal(hz: number, seconds: number, volume: number, delay = 0): void {
+    for (const [ratio, level] of [[1, 1], [2.27, 0.7], [3.62, 0.5], [5.24, 0.3]]) {
+      this.playTone(hz * ratio, 'sine', seconds / Math.sqrt(ratio), volume * level, undefined, delay);
+    }
+  }
+
+  private vary(amount = 0.08): number {
+    return 1 + (Math.random() * 2 - 1) * amount;
   }
 
   public sfxSwing(): void {
-    const pitch = 0.92 + Math.random() * 0.16;
-    this.playNoise(0.09, 0.09, 1400 * pitch);
-    this.playTone(420 * pitch, 'sawtooth', 0.08, 0.04, 150 * pitch);
+    const p = this.vary();
+    this.air('bandpass', 700 * p, 2600 * p, 0.13, 0.34, 0, 0.03);
+    this.growl(120 * p, 62 * p, 0.1, 0.1, 500);
   }
 
   public sfxHit(): void {
-    const pitch = 0.92 + Math.random() * 0.16;
-    this.playTone(210 * pitch, 'square', 0.06, 0.075, 78 * pitch);
-    this.playNoise(0.045, 0.07, 900);
+    if (!this.once('hit')) return;
+    const p = this.vary();
+    this.thump(300 * p, 62 * p, 0.13, 0.5);
+    this.air('bandpass', 1500 * p, 700, 0.06, 0.4, 0, 0.001, true);
   }
 
   public sfxEnemyPop(): void {
-    const pitch = 0.92 + Math.random() * 0.16;
-    this.playTone(260 * pitch, 'square', 0.05, 0.08, 520 * pitch);
-    this.playTone(540 * pitch, 'triangle', 0.09, 0.065, 110 * pitch, 0.035);
-    this.playNoise(0.07, 0.06, 1100, 0.01);
+    if (!this.once('pop')) return;
+    const p = this.vary();
+    this.thump(240 * p, 46 * p, 0.22, 0.6);
+    this.air('lowpass', 2600 * p, 260, 0.2, 0.34, 0.008, 0.002, true);
+    this.growl(150 * p, 48 * p, 0.18, 0.2, 800, 0.02);
   }
 
   public sfxCrateBreak(): void {
-    this.playNoise(0.11, 0.09, 850);
-    this.playTone(170, 'square', 0.06, 0.055, 70);
+    if (!this.once('crate')) return;
+    const p = this.vary();
+    this.thump(210 * p, 80, 0.1, 0.4);
+    this.air('bandpass', 1100 * p, 500, 0.09, 0.42, 0, 0.001, true);
+    this.air('bandpass', 1900 * p, 900, 0.07, 0.26, 0.05, 0.001);
+    this.air('bandpass', 1400 * p, 700, 0.07, 0.18, 0.1, 0.001);
   }
 
   public sfxCoin(): void {
-    this.playTone(987.77, 'square', 0.06, 0.055);
-    this.playTone(1318.51, 'square', 0.13, 0.06, undefined, 0.055);
+    if (!this.once('coin', 0.04)) return;
+    const p = this.vary(0.03);
+    this.metal(1175 * p, 0.17, 0.055);
+    this.metal(1397 * p, 0.14, 0.035, 0.045);
   }
 
   public sfxXp(): void {
-    const pitch = 0.94 + Math.random() * 0.14;
-    this.playTone(660 * pitch, 'triangle', 0.065, 0.045, 880 * pitch);
+    if (!this.once('xp', 0.04)) return;
+    const p = this.vary();
+    this.playTone(440 * p, 'triangle', 0.09, 0.07, 587 * p);
   }
 
   public sfxHeart(): void {
-    this.playTone(523.25, 'triangle', 0.08, 0.06);
-    this.playTone(659.25, 'triangle', 0.08, 0.06, undefined, 0.06);
-    this.playTone(783.99, 'triangle', 0.14, 0.065, undefined, 0.12);
+    this.thump(95, 48, 0.16, 0.42);
+    this.thump(95, 44, 0.22, 0.5, 0.15);
+    this.playTone(293.66, 'triangle', 0.3, 0.09, undefined, 0.02);
+    this.playTone(440, 'triangle', 0.34, 0.07, undefined, 0.15);
   }
 
   public sfxDash(): void {
-    this.playNoise(0.12, 0.08, 2200);
-    this.playTone(310, 'triangle', 0.1, 0.045, 120);
+    const p = this.vary();
+    this.air('bandpass', 2600 * p, 420, 0.22, 0.44, 0, 0.012);
+    this.thump(150 * p, 48, 0.13, 0.3);
   }
 
   public sfxHurt(): void {
-    this.playTone(165, 'sawtooth', 0.16, 0.1, 62);
-    this.playTone(115, 'square', 0.14, 0.08, 52, 0.02);
-    this.playNoise(0.1, 0.08, 600);
+    this.thump(190, 40, 0.28, 0.75);
+    this.growl(140, 52, 0.26, 0.4, 1300);
+    this.air('lowpass', 2200, 300, 0.12, 0.36, 0, 0.001, true);
   }
 
   public sfxArrow(): void {
-    this.playTone(680, 'square', 0.06, 0.04, 240);
+    if (!this.once('arrow')) return;
+    const p = this.vary();
+    this.air('bandpass', 3000 * p, 900, 0.12, 0.26, 0, 0.004);
+    this.thump(220 * p, 90, 0.06, 0.2);
   }
 
   public sfxBoneThrow(): void {
-    const pitch = 0.92 + Math.random() * 0.16;
-    // Crisp hollow clatter + spinning air whoosh
-    this.playTone(480 * pitch, 'triangle', 0.055, 0.05, 860 * pitch);
-    this.playTone(320 * pitch, 'square', 0.045, 0.03, 180 * pitch, 0.03);
-    this.playNoise(0.065, 0.045, 1900 * pitch);
+    if (!this.once('bone')) return;
+    const p = this.vary();
+    this.air('bandpass', 900 * p, 1900, 0.13, 0.22, 0, 0.02);
+    this.playTone(310 * p, 'triangle', 0.05, 0.12, 190 * p);
+    this.playTone(250 * p, 'triangle', 0.05, 0.09, 150 * p, 0.05);
   }
 
   public sfxBoneCatch(): void {
-    const pitch = 0.94 + Math.random() * 0.12;
-    this.playTone(540 * pitch, 'triangle', 0.035, 0.025, 290 * pitch);
+    this.playTone(260 * this.vary(), 'triangle', 0.045, 0.07, 150);
   }
 
   public sfxBowShot(): void {
-    const pitch = 0.94 + Math.random() * 0.12;
-    this.playTone(760 * pitch, 'triangle', 0.07, 0.055, 290 * pitch);
-    this.playNoise(0.05, 0.05, 2400);
+    if (!this.once('bow')) return;
+    const p = this.vary();
+    this.thump(330 * p, 95 * p, 0.09, 0.4);
+    this.air('bandpass', 3400 * p, 1100, 0.14, 0.32, 0.006, 0.002);
   }
 
   public sfxCastBolt(): void {
-    const pitch = 0.92 + Math.random() * 0.16;
-    this.playTone(520 * pitch, 'sine', 0.11, 0.06, 980 * pitch);
-    this.playTone(780 * pitch, 'triangle', 0.08, 0.035, 360 * pitch, 0.02);
+    if (!this.once('bolt')) return;
+    const p = this.vary();
+    this.growl(98 * p, 233 * p, 0.17, 0.24, 1700);
+    this.air('bandpass', 700, 2400 * p, 0.15, 0.2, 0, 0.03);
   }
 
   public sfxFireball(): void {
-    this.playNoise(0.16, 0.09, 780);
-    this.playTone(185, 'sawtooth', 0.18, 0.07, 68);
+    if (!this.once('fireball')) return;
+    this.thump(160, 44, 0.26, 0.48);
+    this.air('lowpass', 500, 1900, 0.34, 0.42, 0, 0.05, true);
   }
 
   public sfxSummon(): void {
-    this.playTone(220, 'triangle', 0.14, 0.06, 330);
-    this.playTone(330, 'square', 0.18, 0.045, 520, 0.06);
+    this.growl(55, 82.4, 0.5, 0.36, 900, 0, 0.16);
+    this.growl(58.3, 87.3, 0.46, 0.24, 1200, 0.05, 0.16);
+    this.air('bandpass', 400, 1500, 0.45, 0.2, 0, 0.2);
   }
 
   public sfxLightning(): void {
-    this.playTone(1100, 'sawtooth', 0.07, 0.045, 220);
-    this.playNoise(0.06, 0.06, 3200);
+    if (!this.once('lightning')) return;
+    this.air('highpass', 2600, 900, 0.09, 0.5, 0, 0.001, true);
+    this.air('lowpass', 1600, 160, 0.4, 0.4, 0.03, 0.002, true);
+    this.thump(210, 40, 0.24, 0.42, 0.02);
   }
 
   public sfxBossSlam(): void {
-    this.playTone(110, 'sawtooth', 0.28, 0.11, 36);
-    this.playNoise(0.24, 0.12, 480);
+    if (!this.once('slam', 0.06)) return;
+    this.thump(170, 29, 0.75, 1.1);
+    this.growl(73.4, 30, 0.6, 0.5, 700);
+    this.air('lowpass', 1900, 110, 0.6, 0.65, 0, 0.002, true);
+    this.air('bandpass', 700, 260, 0.35, 0.22, 0.14, 0.02);
   }
 
   public sfxLavaCrack(): void {
-    this.playTone(95, 'sawtooth', 0.16, 0.055, 52);
-    this.playNoise(0.11, 0.05, 620);
+    if (!this.once('crack', 0.05)) return;
+    this.thump(120, 42, 0.18, 0.34);
+    this.air('bandpass', 850, 260, 0.2, 0.3, 0, 0.002, true);
+    this.air('bandpass', 1200, 500, 0.07, 0.2, 0.09, 0.001);
   }
 
   public sfxLavaErupt(): void {
-    this.playTone(135, 'triangle', 0.22, 0.075, 42);
-    this.playNoise(0.22, 0.085, 1150);
+    if (!this.once('erupt', 0.05)) return;
+    this.thump(140, 32, 0.45, 0.7);
+    this.air('lowpass', 420, 2200, 0.45, 0.5, 0, 0.05, true);
   }
 
   public sfxLavaSizzle(): void {
-    this.playNoise(0.1, 0.055, 2900);
+    if (!this.once('sizzle', 0.05)) return;
+    this.air('highpass', 2400, 4200, 0.22, 0.16);
   }
 
   public sfxLevelUp(): void {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((n, idx) => {
-      this.playTone(n, 'square', 0.11, 0.06, undefined, idx * 0.065);
-    });
+    // D minor, low and heavy, with the drum under the last note
+    [146.83, 174.61, 220].forEach((n, i) => this.growl(n, n, 0.24, 0.3, 2200, i * 0.09));
+    this.growl(293.66, 293.66, 0.75, 0.34, 2800, 0.27);
+    this.growl(73.42, 73.42, 0.75, 0.3, 700, 0.27);
+    this.thump(170, 40, 0.5, 0.75, 0.27);
   }
 
   public sfxWaveStart(): void {
-    this.playTone(293.66, 'square', 0.09, 0.045);
-    this.playTone(440, 'square', 0.14, 0.055, undefined, 0.08);
+    this.thump(150, 38, 0.4, 0.7);
+    this.thump(150, 38, 0.5, 0.85, 0.2);
+    this.growl(73.42, 73.42, 0.6, 0.34, 1100, 0.2);
+    this.growl(77.78, 73.42, 0.6, 0.2, 1100, 0.2);
   }
 
   public sfxGameOver(): void {
-    const notes = [392, 349.23, 311.13, 261.63];
-    notes.forEach((n, idx) => {
-      this.playTone(n, 'sawtooth', 0.18, 0.07, n * 0.9, idx * 0.14);
+    [146.83, 138.59, 116.54, 73.42].forEach((n, i) => {
+      this.growl(n, n * 0.97, i === 3 ? 1.4 : 0.42, 0.4, 1300, i * 0.26);
+      this.thump(130, 34, i === 3 ? 0.9 : 0.3, 0.6, i * 0.26);
     });
   }
 
   public sfxMenuClick(): void {
-    this.playTone(587.33, 'square', 0.05, 0.04);
+    this.thump(260, 95, 0.06, 0.3);
+    this.metal(740, 0.06, 0.03);
   }
 
   public sfxDoorOpen(): void {
-    this.playTone(130.81, 'triangle', 0.28, 0.09, 98);
-    this.playTone(261.63, 'square', 0.12, 0.045, 329.63, 0.12);
-    this.playTone(392.0, 'square', 0.16, 0.05, undefined, 0.22);
+    // Stone dragging, then the bolt
+    this.air('lowpass', 260, 520, 0.6, 0.55, 0, 0.1, true);
+    this.growl(41.2, 55, 0.6, 0.3, 420, 0, 0.1);
+    this.thump(170, 36, 0.5, 0.8, 0.5);
+    this.metal(196, 0.5, 0.07, 0.5);
   }
 
   public sfxWallShift(locking = false): void {
     if (locking) {
-      this.playTone(110, 'sawtooth', 0.16, 0.08, 65);
-      this.playNoise(0.11, 0.05, 220);
+      this.thump(150, 34, 0.35, 0.7);
+      this.air('lowpass', 900, 140, 0.25, 0.4, 0, 0.002, true);
     } else {
-      this.playTone(146.83, 'triangle', 0.24, 0.06, 110);
-      this.playNoise(0.18, 0.03, 180);
+      this.air('lowpass', 200, 380, 0.4, 0.42, 0, 0.08, true);
+      this.growl(48, 41, 0.38, 0.2, 380, 0, 0.06);
     }
   }
 
   public sfxChamberWipe(): void {
-    this.playTone(220, 'triangle', 0.14, 0.055, 329.63);
-    this.playTone(329.63, 'triangle', 0.16, 0.05, 440, 0.09);
+    this.air('bandpass', 280, 1500, 0.4, 0.4, 0, 0.16);
+    this.thump(90, 34, 0.4, 0.42, 0.06);
   }
 
   public sfxPowerUp(): void {
-    const notes = [440, 554.37, 659.25, 880];
-    notes.forEach((n, idx) => {
-      this.playTone(n, 'triangle', 0.11, 0.065, n * 1.04, idx * 0.045);
-    });
-    this.playTone(1174.66, 'square', 0.1, 0.035, 1318.51, 0.15);
+    this.growl(73.42, 146.83, 0.4, 0.4, 2600, 0, 0.05);
+    this.growl(110, 220, 0.4, 0.26, 2600, 0.02, 0.05);
+    this.thump(180, 40, 0.45, 0.7, 0.3);
+    this.metal(587.33, 0.5, 0.06, 0.3);
   }
 
   public sfxPowerUpExpire(): void {
-    this.playTone(440, 'triangle', 0.12, 0.045, 293.66);
-    this.playTone(293.66, 'sine', 0.16, 0.035, 196, 0.08);
+    this.growl(146.83, 65, 0.4, 0.26, 1400);
   }
 
   public sfxCrit(): void {
-    this.playTone(220, 'sawtooth', 0.09, 0.085, 64);
-    this.playTone(987.77, 'square', 0.07, 0.05, 523.25, 0.01);
-    this.playNoise(0.06, 0.07, 2600);
+    if (!this.once('crit')) return;
+    const p = this.vary(0.05);
+    this.thump(380 * p, 44, 0.28, 0.9);
+    this.air('bandpass', 2600 * p, 700, 0.1, 0.6, 0, 0.001, true);
+    this.metal(466 * p, 0.32, 0.07);
   }
 
   public sfxFrost(): void {
-    this.playTone(1318.51, 'sine', 0.07, 0.035, 1760);
-    this.playNoise(0.04, 0.03, 4200);
+    if (!this.once('frost')) return;
+    this.air('highpass', 5200, 3000, 0.1, 0.13);
+    this.metal(1108 * this.vary(), 0.12, 0.03);
   }
 
   public sfxComboTier(tierIndex: number): void {
-    const base = [440, 523.25, 659.25, 783.99, 987.77][Math.max(0, Math.min(4, tierIndex))];
-    this.playTone(base, 'triangle', 0.1, 0.055, base * 1.12);
-    this.playTone(base * 1.25, 'square', 0.12, 0.04, base * 1.5, 0.055);
+    const tier = Math.max(0, Math.min(4, tierIndex));
+    const base = [73.42, 87.31, 98, 110, 146.83][tier];
+    this.growl(base, base, 0.4, 0.3 + tier * 0.04, 1500 + tier * 500);
+    this.growl(base * 1.5, base * 1.5, 0.4, 0.2, 1500 + tier * 500);
+    this.thump(170, 40, 0.35, 0.55 + tier * 0.07);
   }
 
   public sfxComboBreak(): void {
-    this.playTone(320, 'sawtooth', 0.11, 0.07, 140);
-    this.playTone(210, 'triangle', 0.16, 0.06, 95, 0.05);
-    this.playNoise(0.11, 0.065, 900);
+    this.growl(130, 38, 0.42, 0.38, 1500);
+    this.air('bandpass', 2400, 420, 0.26, 0.36, 0, 0.002, true);
   }
 
   public sfxFinisher(kind: 'knight' | 'rogue' | 'archer' | 'mage'): void {
+    const p = this.vary(0.05);
     if (kind === 'mage') {
-      this.playTone(260, 'triangle', 0.14, 0.07, 620);
-      this.playTone(780, 'square', 0.1, 0.04, 340, 0.04);
-      this.playNoise(0.09, 0.055, 2200);
+      this.growl(65 * p, 196 * p, 0.3, 0.42, 2400);
+      this.thump(200, 38, 0.36, 0.7, 0.05);
+      this.air('bandpass', 600, 2600, 0.28, 0.34, 0, 0.05, true);
     } else if (kind === 'archer') {
-      this.playTone(540, 'triangle', 0.08, 0.06, 1280);
-      this.playNoise(0.07, 0.06, 3000);
+      this.thump(420 * p, 70, 0.2, 0.7);
+      this.air('bandpass', 3800, 700, 0.28, 0.5, 0.01, 0.002, true);
     } else if (kind === 'rogue') {
-      this.playTone(760, 'square', 0.05, 0.045, 360);
-      this.playTone(920, 'square', 0.06, 0.045, 420, 0.045);
-      this.playNoise(0.05, 0.045, 3200);
+      for (const delay of [0, 0.06]) {
+        this.air('bandpass', 1500 * p, 4200, 0.1, 0.44, delay, 0.012);
+        this.thump(340 * p, 80, 0.12, 0.5, delay);
+      }
+      this.metal(784 * p, 0.2, 0.04, 0.06);
     } else {
-      this.playTone(185, 'sawtooth', 0.12, 0.08, 72);
-      this.playTone(520, 'square', 0.07, 0.045, 240, 0.02);
-      this.playNoise(0.08, 0.07, 1600);
+      this.air('bandpass', 420, 1800 * p, 0.16, 0.5, 0, 0.05);
+      this.thump(230 * p, 34, 0.42, 0.95, 0.05);
+      this.metal(311 * p, 0.4, 0.07, 0.05);
     }
   }
 
   public sfxPurchase(): void {
-    this.playTone(587.33, 'triangle', 0.07, 0.065, 880);
-    this.playTone(880, 'square', 0.09, 0.045, 1174.66, 0.055);
-    this.playTone(1318.51, 'sine', 0.11, 0.04, 1567.98, 0.11);
+    this.thump(200, 60, 0.16, 0.5);
+    this.metal(587.33, 0.3, 0.07);
+    this.metal(698.46, 0.4, 0.06, 0.09);
   }
 
   public sfxDenied(): void {
-    this.playTone(165, 'square', 0.09, 0.05, 120);
-    this.playTone(120, 'square', 0.09, 0.04, 98, 0.06);
+    this.growl(82, 73, 0.12, 0.36, 700);
+    this.growl(65, 58, 0.18, 0.4, 700, 0.13);
   }
 
   public sfxShrineAccept(): void {
-    this.playTone(110, 'sawtooth', 0.24, 0.085, 65);
-    this.playTone(233.08, 'triangle', 0.22, 0.06, 155.56, 0.03);
-    this.playNoise(0.18, 0.075, 1200);
+    this.growl(55, 41.2, 0.95, 0.5, 1100, 0, 0.05);
+    this.growl(77.78, 58.27, 0.95, 0.34, 1300, 0, 0.05);
+    this.thump(140, 30, 0.8, 0.8);
+    this.air('bandpass', 1900, 240, 0.8, 0.26, 0.05, 0.1);
   }
 
   public sfxShatter(): void {
-    this.playTone(1567.98, 'triangle', 0.09, 0.06, 2349.32);
-    this.playTone(1046.5, 'square', 0.08, 0.045, 523.25, 0.02);
-    this.playNoise(0.09, 0.065, 4200);
+    if (!this.once('shatter')) return;
+    this.thump(300, 52, 0.2, 0.55);
+    this.air('highpass', 1900, 4500, 0.24, 0.36, 0, 0.001);
+    this.metal(1244, 0.24, 0.05);
+    this.metal(932, 0.2, 0.04, 0.05);
   }
 
   public sfxThermalShock(): void {
-    this.playTone(280, 'sawtooth', 0.12, 0.075, 92);
-    this.playTone(987.77, 'sine', 0.1, 0.045, 440, 0.02);
-    this.playNoise(0.12, 0.075, 2200);
+    if (!this.once('thermal')) return;
+    this.thump(240, 36, 0.4, 0.8);
+    this.air('highpass', 1700, 3800, 0.3, 0.34, 0, 0.002);
+    this.growl(110, 46, 0.32, 0.32, 1700);
   }
 
   public sfxWildfire(): void {
-    this.playTone(190, 'sawtooth', 0.14, 0.075, 480);
-    this.playNoise(0.14, 0.07, 1400);
+    if (!this.once('wildfire')) return;
+    this.air('lowpass', 420, 2600, 0.4, 0.5, 0, 0.07, true);
+    this.growl(62, 104, 0.36, 0.26, 1200, 0, 0.05);
   }
 
   public sfxFrostNova(): void {
-    this.playTone(880, 'triangle', 0.11, 0.055, 1760);
-    this.playTone(1318.51, 'sine', 0.14, 0.045, 659.25, 0.04);
-    this.playNoise(0.08, 0.05, 3800);
+    if (!this.once('nova')) return;
+    this.thump(200, 42, 0.32, 0.6);
+    this.air('highpass', 4800, 1500, 0.42, 0.32, 0, 0.004);
+    this.metal(659, 0.5, 0.05);
+    this.metal(698, 0.5, 0.04, 0.02);
   }
 
   public sfxComboGuard(): void {
-    this.playTone(523.25, 'triangle', 0.09, 0.065, 783.99);
-    this.playTone(1046.5, 'sine', 0.16, 0.05, 1318.51, 0.035);
+    this.metal(293.66, 0.5, 0.11);
+    this.thump(210, 58, 0.2, 0.55);
+  }
+
+  /** The special move is charged. */
+  public sfxSpecialReady(): void {
+    this.growl(73.42, 146.83, 0.5, 0.36, 2400, 0, 0.2);
+    this.growl(110, 220, 0.5, 0.24, 2400, 0, 0.2);
+    this.thump(170, 36, 0.5, 0.8, 0.42);
+    this.metal(440, 0.7, 0.07, 0.42);
+  }
+
+  public sfxSpecial(kind: 'knight' | 'rogue' | 'archer' | 'mage'): void {
+    if (kind === 'knight') {
+      this.sfxSlamDeep();
+      this.metal(147, 0.9, 0.09);
+    } else if (kind === 'mage') {
+      this.thump(180, 32, 0.6, 0.95);
+      this.growl(55, 110, 0.7, 0.42, 1900, 0, 0.06);
+      this.air('lowpass', 360, 3200, 0.9, 0.62, 0, 0.09, true);
+    } else if (kind === 'archer') {
+      for (let i = 0; i < 6; i++) this.air('bandpass', 1200, 3600, 0.16, 0.3, i * 0.045, 0.02);
+      this.thump(300, 50, 0.3, 0.75);
+      this.growl(73.42, 146.83, 0.5, 0.3, 1800, 0, 0.05);
+    } else {
+      this.air('bandpass', 2800, 260, 0.5, 0.5, 0, 0.02);
+      this.growl(98, 41, 0.55, 0.34, 1000, 0, 0.03);
+      this.thump(120, 34, 0.35, 0.55);
+    }
+  }
+
+  /** The Rogue coming out of the dark. */
+  public sfxShadeStrike(): void {
+    this.air('bandpass', 900, 4600, 0.12, 0.6, 0, 0.03);
+    this.sfxSlamDeep(0.05, 0.75);
+    this.metal(622, 0.45, 0.08, 0.05);
+  }
+
+  private sfxSlamDeep(delay = 0, level = 1): void {
+    this.thump(210, 27, 0.95, 1.2 * level, delay);
+    this.growl(65.4, 28, 0.8, 0.55 * level, 900, delay);
+    this.air('lowpass', 2600, 90, 0.8, 0.75 * level, delay, 0.002, true);
+    this.air('bandpass', 900, 260, 0.5, 0.26 * level, delay + 0.18, 0.03);
+  }
+
+  public sfxChestOpen(): void {
+    this.growl(52, 74, 0.34, 0.26, 700, 0, 0.12);
+    this.thump(190, 44, 0.35, 0.7, 0.3);
+    this.metal(233, 0.8, 0.1, 0.3);
+    this.metal(349, 0.6, 0.05, 0.38);
+  }
+
+  /** Something in the room wakes up. */
+  public sfxAmbush(): void {
+    for (const hz of [73.42, 77.78, 110, 116.54]) this.growl(hz, hz, 1.1, 0.28, 2200, 0, 0.02);
+    this.thump(170, 28, 0.9, 1.1);
+    this.air('lowpass', 2000, 120, 0.7, 0.45, 0, 0.002, true);
+  }
+
+  public sfxSoulFreed(): void {
+    this.air('bandpass', 420, 2400, 1.2, 0.26, 0, 0.4);
+    [293.66, 349.23, 440].forEach((n, i) => this.playTone(n, 'triangle', 1.3 - i * 0.15, 0.08, n * 1.01, i * 0.16));
+    this.metal(587.33, 0.9, 0.04, 0.5);
+  }
+
+  public sfxSoulTaken(): void {
+    this.growl(174.61, 36.7, 1, 0.5, 2200, 0, 0.02);
+    this.growl(185, 38.9, 1, 0.36, 2200, 0, 0.02);
+    this.air('bandpass', 2600, 200, 0.9, 0.4, 0, 0.05, true);
+    this.thump(130, 28, 0.8, 0.85, 0.5);
+  }
+
+  /** The last seconds of a room that has to be survived. */
+  public sfxCountdown(): void {
+    this.thump(120, 44, 0.2, 0.6);
+    this.metal(294, 0.16, 0.05);
   }
 
   public sfxTypeBlip(

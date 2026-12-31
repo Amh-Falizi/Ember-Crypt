@@ -1,4 +1,5 @@
 import type {
+  ClassId,
   EnemyKind,
   MerchantPedestal,
   Rect,
@@ -117,6 +118,8 @@ export interface Decoy {
   y: number;
   life: number;
   facing: 'down' | 'up' | 'left' | 'right';
+  /** Whose shadow it is, in co-op. */
+  hero?: { classId: ClassId; slot: number };
 }
 
 export function rollRelicOffer(owned: readonly RelicId[], rng: () => number = Math.random): RelicId[] {

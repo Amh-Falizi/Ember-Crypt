@@ -26,7 +26,7 @@ import type {
 export interface NearbyPedestalInfo {
   label: string;
   subLabel: string;
-  kind: 'upgrade' | 'supply_heart' | 'supply_xp' | 'supply_powerup' | 'reroll' | 'shrine' | 'relic';
+  kind: 'upgrade' | 'supply_heart' | 'supply_xp' | 'supply_powerup' | 'reroll' | 'shrine' | 'relic' | 'chest' | 'soul_free' | 'soul_take';
   cost: number;
   canAfford: boolean;
   accent: string;
@@ -86,6 +86,8 @@ export interface HudSnapshot {
   bossHp: number;
   bossMaxHp: number;
   dashReadyRatio: number;
+  /** 0 to 1; the special move can be used at 1. */
+  specialRatio: number;
   selectedClass: ClassId;
   upgradeChoices: UpgradeDef[];
   selectedUpgradeIndex: number;
@@ -127,6 +129,7 @@ export interface HudSnapshot {
     maxHp: number;
     downed: boolean;
     color: string;
+    specialRatio: number;
     activePowerUp?: ActivePowerUp | null;
     activeUpgrades?: Partial<Record<UpgradeId, number>>;
   }>;

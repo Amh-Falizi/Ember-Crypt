@@ -1,5 +1,6 @@
 import React from 'react';
 import { HudSnapshot } from '../game/engine';
+import { SPECIAL_DEFS } from '../game/specials';
 import {
   ActivePowerUp,
   CLASS_DEFS,
@@ -585,8 +586,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
 
       {/* Single flat borderless control hint line */}
       <div className="hidden sm:block short:hidden text-ui-9 text-[#d6cfe3] pixel-text-shadow text-center leading-relaxed tracking-wide">
-        {keyHelp.move} MOVE · {keyHelp.attack} ATTACK · {keyHelp.dash} DASH · {keyHelp.aim} AIM · ESC PAUSE ·
-        M SFX · N MUSIC
+        {keyHelp.move} MOVE · {keyHelp.attack} ATTACK · {keyHelp.dash} DASH · {keyHelp.aim.split('/')[0]} AIM · {keyHelp.special.split('/')[0]} SPECIAL · ESC PAUSE ·
+        M/N SOUND
       </div>
       <div className="sm:hidden text-ui-7 text-[#9ea2b8] pixel-text-shadow text-center tracking-wide">
         TOUCH CONTROLS ENABLE IN RUN
@@ -702,6 +703,10 @@ export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
                 CD <strong className="text-[#f4eedc] font-normal">{def.attackCooldown.toFixed(2)}s</strong>
               </span>
             </div>
+            <p className="text-ui-7 sm:text-ui-8 text-[#d6cfe3] leading-relaxed" data-testid="class-special">
+              SPECIAL · <span style={{ color: SPECIAL_DEFS[selectedClass].accent }}>{SPECIAL_DEFS[selectedClass].name}</span>
+              {' '}{SPECIAL_DEFS[selectedClass].desc}
+            </p>
           </div>
         </div>
 

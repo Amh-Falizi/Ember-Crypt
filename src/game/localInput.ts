@@ -1,7 +1,7 @@
 import { ClassId, sanitizeClassId } from './rules';
 
 export type LocalDeviceId = 'kb1' | 'kb2' | 'pad0' | 'pad1' | 'pad2' | 'pad3';
-export type LocalAction = 'up' | 'down' | 'left' | 'right' | 'attack' | 'dash' | 'aim';
+export type LocalAction = 'up' | 'down' | 'left' | 'right' | 'attack' | 'dash' | 'aim' | 'special';
 
 export const LOCAL_ACTIONS: readonly LocalAction[] = [
   'up',
@@ -11,6 +11,7 @@ export const LOCAL_ACTIONS: readonly LocalAction[] = [
   'attack',
   'dash',
   'aim',
+  'special',
 ];
 
 export interface KeyBindings {
@@ -21,12 +22,14 @@ export interface KeyBindings {
   attack: string;
   dash: string;
   aim: string;
+  special: string;
 }
 
 export interface PadBindings {
   attack: number;
   dash: number;
   aim: number;
+  special: number;
   pause: number;
   up: number;
   down: number;
@@ -55,6 +58,7 @@ export interface LocalPlayerInputFrame {
   dy: number;
   slash: boolean;
   dash: boolean;
+  special: boolean;
   aimLock: boolean;
 }
 
@@ -90,6 +94,7 @@ export const DEFAULT_SOLO_BINDINGS: KeyBindings = {
   attack: 'Space',
   dash: 'ShiftLeft',
   aim: 'KeyC',
+  special: 'KeyV',
 };
 
 const SOLO_SPARE_KEYS: Record<LocalAction, readonly string[]> = {
@@ -100,6 +105,7 @@ const SOLO_SPARE_KEYS: Record<LocalAction, readonly string[]> = {
   attack: ['KeyZ', 'KeyJ'],
   dash: ['ShiftRight', 'KeyX', 'KeyK'],
   aim: ['KeyL'],
+  special: ['KeyE', 'KeyI'],
 };
 
 /** Keys a solo action cannot use: Escape pauses, the others belong to the browser. */
@@ -133,7 +139,7 @@ export function formatSoloMoveKeys(keys: KeyBindings): string {
 }
 
 /** Every key that works for each action, for the help texts. */
-export function getSoloKeyHelp(keys: KeyBindings): Record<'move' | 'attack' | 'dash' | 'aim', string> {
+export function getSoloKeyHelp(keys: KeyBindings): Record<'move' | 'attack' | 'dash' | 'aim' | 'special', string> {
   const list = (action: LocalAction) => {
     const codes = [keys[action], ...SOLO_SPARE_KEYS[action]].filter(
       (code, i, all) => all.indexOf(code) === i && getSoloAction(code, keys) === action
@@ -148,6 +154,7 @@ export function getSoloKeyHelp(keys: KeyBindings): Record<'move' | 'attack' | 'd
     attack: list('attack'),
     dash: list('dash'),
     aim: list('aim'),
+    special: list('special'),
   };
 }
 
@@ -159,6 +166,7 @@ export const DEFAULT_KB1_BINDINGS: KeyBindings = {
   attack: 'KeyA',
   dash: 'KeyS',
   aim: 'KeyD',
+  special: 'KeyF',
 };
 
 export const DEFAULT_KB2_BINDINGS: KeyBindings = {
@@ -169,12 +177,14 @@ export const DEFAULT_KB2_BINDINGS: KeyBindings = {
   attack: 'KeyK',
   dash: 'KeyL',
   aim: 'KeyJ',
+  special: 'KeyH',
 };
 
 export const DEFAULT_PAD_BINDINGS: PadBindings = {
   attack: 0, // A / Cross
   dash: 1, // B / Circle
   aim: 4, // LB / L1
+  special: 3, // Y / Triangle
   pause: 9, // Start / Options
   up: 12, // D-pad Up
   down: 13, // D-pad Down
@@ -224,9 +234,20 @@ function sanitizePadButton(raw: unknown, fallback: number): number {
   return raw;
 }
 
-function sanitizeKeyBindings(raw: unknown, fallback: KeyBindings): KeyBindings {
+/** Buttons saved before the special move existed may already use its key: take a free one. */
+function pickSpecialKey(raw: unknown, fallback: string, taken: readonly string[]): string {
+  const spare = ['KeyV', 'KeyE', 'KeyF', 'KeyH', 'KeyG', 'KeyB', 'KeyT', 'KeyY', 'KeyU'];
+  if (typeof raw === 'string' && raw.trim()) return sanitizeKeyCode(raw, fallback);
+  return [fallback, ...spare].find((code) => !taken.includes(code)) ?? fallback;
+}
+
+function sanitizeKeyBindings(
+  raw: unknown,
+  fallback: KeyBindings,
+  alsoTaken: readonly string[] = []
+): KeyBindings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  return {
+  const keys = {
     up: sanitizeKeyCode(obj.up, fallback.up),
     down: sanitizeKeyCode(obj.down, fallback.down),
     left: sanitizeKeyCode(obj.left, fallback.left),
@@ -235,6 +256,8 @@ function sanitizeKeyBindings(raw: unknown, fallback: KeyBindings): KeyBindings {
     dash: sanitizeKeyCode(obj.dash, fallback.dash),
     aim: sanitizeKeyCode(obj.aim, fallback.aim),
   };
+  const taken = [...Object.values(keys), ...alsoTaken];
+  return { ...keys, special: pickSpecialKey(obj.special, fallback.special, taken) };
 }
 
 function sanitizeSoloBindings(raw: unknown): KeyBindings {
@@ -246,7 +269,10 @@ function sanitizeSoloBindings(raw: unknown): KeyBindings {
 
 function sanitizePadBindings(raw: unknown): PadBindings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const taken = Object.values(obj);
+  const special = [DEFAULT_PAD_BINDINGS.special, 2, 5, 6, 7].find((b) => !taken.includes(b));
   return {
+    special: sanitizePadButton(obj.special, special ?? DEFAULT_PAD_BINDINGS.special),
     attack: sanitizePadButton(obj.attack, DEFAULT_PAD_BINDINGS.attack),
     dash: sanitizePadButton(obj.dash, DEFAULT_PAD_BINDINGS.dash),
     aim: sanitizePadButton(obj.aim, DEFAULT_PAD_BINDINGS.aim),
@@ -265,11 +291,19 @@ export function loadLocalControlSettings(): LocalControlSettings {
     const raw = window.localStorage.getItem(CONTROL_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const codesOf = (saved: unknown) =>
+      saved && typeof saved === 'object' ? Object.values(saved).map(String) : [];
+    const kb1 = sanitizeKeyBindings(
+      parsed.kb1,
+      DEFAULT_KB1_BINDINGS,
+      parsed.kb2 ? codesOf(parsed.kb2) : Object.values(DEFAULT_KB2_BINDINGS)
+    );
+    const kb2 = sanitizeKeyBindings(parsed.kb2, DEFAULT_KB2_BINDINGS, Object.values(kb1));
     const padObj = parsed.pad && typeof parsed.pad === 'object' ? (parsed.pad as Record<string, unknown>) : {};
     return {
       solo: sanitizeSoloBindings(parsed.solo),
-      kb1: sanitizeKeyBindings(parsed.kb1, DEFAULT_KB1_BINDINGS),
-      kb2: sanitizeKeyBindings(parsed.kb2, DEFAULT_KB2_BINDINGS),
+      kb1,
+      kb2,
       pad: {
         pad0: sanitizePadBindings(padObj.pad0),
         pad1: sanitizePadBindings(padObj.pad1),
@@ -486,10 +520,10 @@ export function getActionSummary(deviceId: LocalDeviceId | 'off', settings: Loca
   if (deviceId === 'off') return 'Inactive';
   if (deviceId === 'kb1' || deviceId === 'kb2') {
     const b = settings[deviceId];
-    return `${formatKeyCode(b.up)}/${formatKeyCode(b.down)}/${formatKeyCode(b.left)}/${formatKeyCode(b.right)} · ${formatKeyCode(b.attack)} ATK · ${formatKeyCode(b.dash)} DASH · ${formatKeyCode(b.aim)} AIM`;
+    return `${formatKeyCode(b.up)}/${formatKeyCode(b.down)}/${formatKeyCode(b.left)}/${formatKeyCode(b.right)} · ${formatKeyCode(b.attack)} ATK · ${formatKeyCode(b.dash)} DASH · ${formatKeyCode(b.aim)} AIM · ${formatKeyCode(b.special)} SPECIAL`;
   }
   const pb = settings.pad[deviceId];
-  return `Stick/D-pad · ${formatPadButton(pb.attack)} ATK · ${formatPadButton(pb.dash)} DASH · ${formatPadButton(pb.aim)} AIM`;
+  return `Stick/D-pad · ${formatPadButton(pb.attack)} ATK · ${formatPadButton(pb.dash)} DASH · ${formatPadButton(pb.aim)} AIM · ${formatPadButton(pb.special)} SPECIAL`;
 }
 
 export class LocalInputManager {
@@ -609,12 +643,13 @@ export class LocalInputManager {
         dy,
         slash: this.keyJustPressed.has(b.attack),
         dash: this.keyJustPressed.has(b.dash),
+        special: this.keyJustPressed.has(b.special),
         aimLock: this.keysDown.has(b.aim),
       };
     }
 
     const gp = this.getGamepad(padDeviceIndex(deviceId));
-    if (!gp) return { dx: 0, dy: 0, slash: false, dash: false, aimLock: false };
+    if (!gp) return { dx: 0, dy: 0, slash: false, dash: false, special: false, aimLock: false };
 
     const pb = this.settings.pad[deviceId];
     const edges = this.readPadButtonEdges(gp);
@@ -634,13 +669,15 @@ export class LocalInputManager {
     dx = Math.max(-1, Math.min(1, dx));
     dy = Math.max(-1, Math.min(1, dy));
 
-    const altAttack = pb.attack === 0 && Boolean(edges[2]);
-    const altDash = pb.dash === 1 && Boolean(edges[5]);
+    // The spare buttons, unless the player gave them to the special move
+    const altAttack = pb.attack === 0 && pb.special !== 2 && Boolean(edges[2]);
+    const altDash = pb.dash === 1 && pb.special !== 5 && Boolean(edges[5]);
     return {
       dx,
       dy,
       slash: Boolean(edges[pb.attack]) || altAttack,
       dash: Boolean(edges[pb.dash]) || altDash,
+      special: Boolean(edges[pb.special]),
       aimLock: Boolean(gp.buttons[pb.aim]?.pressed),
     };
   }

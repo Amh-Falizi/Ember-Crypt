@@ -35,6 +35,8 @@ import {
 } from './rules';
 import { GuideStepId, sanitizeGuideSeen } from './guide';
 import { MAX_RELICS, RELIC_DEFS, RELIC_POOL, RelicId } from './relics';
+import { sanitizeCharge } from './specials';
+import { isSurpriseKind, SurpriseKind } from './surpriseRooms';
 
 // ============================================================
 // DETERMINISTIC SEEDED RNG & DAILY RUN
@@ -635,6 +637,10 @@ export interface SavedSoloRun {
   tyrantSlain?: boolean;
   endlessActive: boolean;
   inMerchantRoom?: boolean;
+  /** The surprise room the hero is in, and whether it is over. */
+  surprise?: { kind: SurpriseKind; done: boolean };
+  /** How full the special meter is; co-op keeps one per hero instead. */
+  specialCharge?: number;
   pendingUpgradeIds?: UpgradeId[];
   /** Boss rolled for this wave, so resuming cannot re-roll it. */
   bossKind?: BossKind;
@@ -658,6 +664,9 @@ const VALID_PEDESTAL_SET = new Set<string>([
   'reroll',
   'shrine',
   'relic',
+  'chest',
+  'soul_free',
+  'soul_take',
 ]);
 
 export function sanitizeCount(raw: unknown): number {
@@ -684,6 +693,7 @@ function sanitizeSavedDoors(raw: unknown): ChamberDoorDef[] {
       isBossDoor: Boolean(d.isBossDoor),
       ...(targetBossKind ? { targetBossKind } : {}),
       ...(d.isMerchantDoor ? { isMerchantDoor: true } : {}),
+      ...(isSurpriseKind(d.surprise) ? { surprise: d.surprise } : {}),
     });
   }
   return doors;
@@ -792,6 +802,10 @@ export function sanitizeSavedSoloRun(raw: unknown): SavedSoloRun | null {
     tyrantSlain: Boolean(r.tyrantSlain ?? r.victoryShown),
     endlessActive: Boolean(r.endlessActive),
     inMerchantRoom: Boolean(r.inMerchantRoom),
+    ...(isSurpriseKind(r.surprise?.kind)
+      ? { surprise: { kind: r.surprise.kind, done: Boolean(r.surprise.done) } }
+      : {}),
+    specialCharge: sanitizeCharge(r.specialCharge),
     ...(pendingUpgradeIds.length > 0 ? { pendingUpgradeIds } : {}),
     ...(bossKind ? { bossKind } : {}),
     waveCleared: Boolean(r.waveCleared),

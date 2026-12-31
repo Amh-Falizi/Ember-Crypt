@@ -290,6 +290,43 @@ import {
   WARD_HIT_SECONDS,
   WARD_ORB_RADIUS,
 } from './skills';
+import {
+  createSpecialVisual,
+  drawSpecialAir,
+  drawSpecialGround,
+  drawSpecialReady,
+  drawSurpriseRoom,
+  drawSurviveTimer,
+  SpecialVisual,
+  stepSpecialVisuals,
+} from './specialFxRenderer';
+import {
+  blocksAttack,
+  chargeSpecial,
+  createSpecialState,
+  getLeapHeight,
+  isVanished,
+  LEAP_SECONDS,
+  SPECIAL_BUFFER_SECONDS,
+  SPECIAL_DEFS,
+  SPECIAL_FULL,
+  SpecialFxEvent,
+  stepSpecial,
+  VANISH_SPEED,
+} from './specials';
+import {
+  addSurpriseDoor,
+  createSurprisePedestals,
+  getSurpriseFoeLimit,
+  getSurpriseGold,
+  getSurpriseSpawnSeconds,
+  planSurpriseFight,
+  SOUL_BLOOD_PRICE,
+  SURPRISE_DEFS,
+  SurpriseKind,
+  SurpriseRoom,
+  SURVIVE_SECONDS,
+} from './surpriseRooms';
 import { getTyrantPhase, stepEmberTyrant } from './tyrant';
 import {
   NetEvent,
@@ -352,6 +389,16 @@ const WALK_CYCLE = ['idle0', 'idle1', 'idle2', 'idle3'] as const;
 const FOE_DRAW_BACK_SECONDS = 0.14;
 const FOE_STRIKE_SECONDS = 0.08;
 const FOE_FOLLOW_SECONDS = 0.28;
+
+/** A vanished Rogue stays faintly visible, so the player does not lose track. */
+const VANISHED_ALPHA = 0.28;
+
+function getFacing(angle: number): 'down' | 'up' | 'left' | 'right' {
+  const x = Math.cos(angle);
+  const y = Math.sin(angle);
+  if (Math.abs(x) >= Math.abs(y)) return x < 0 ? 'left' : 'right';
+  return y < 0 ? 'up' : 'down';
+}
 
 /** One hop of a slime: gathers itself, springs up, hangs in the air, comes down. */
 function getHopFrame(phase: number): FoePose {
@@ -610,6 +657,9 @@ export class EmberCryptEngine {
   /** 0 to 1: how far the Ember Tyrant's darkness has closed in. */
   private tyrantDark = 0;
   private inMerchantRoom = false;
+  private surprise: SurpriseRoom | null = null;
+  private special = createSpecialState();
+  private specialVisuals: SpecialVisual[] = [];
   private activeCurses: CurseId[] = [];
   private relics: RelicId[] = [];
   private decoy?: Decoy;
@@ -1556,6 +1606,13 @@ export class EmberCryptEngine {
               this.netSnapshot?.wave ?? this.wave,
               this.netSnapshot?.players.length ?? 2
             );
+          } else if (ev.surprise) {
+            const def = SURPRISE_DEFS[ev.surprise];
+            this.merchantBubble = null;
+            this.whisperedShrineIds.clear();
+            this.showStoryBanner('biome', 'biome', def.name, def.line, def.accent, 3.6);
+            // Leaving in the middle of the fight brings the team back to the start of it
+            this.coopWaveStart = this.localCoopRoom?.exportRun() ?? null;
           } else {
             this.merchantBubble = null;
             this.whisperedShrineIds.clear();
@@ -1669,7 +1726,7 @@ export class EmberCryptEngine {
           }
           break;
         case 'pedestal_denied':
-          this.spawnFloatText('LOW GOLD', ev.x, ev.y - 14, PALETTE_HEX.crimson);
+          this.spawnFloatText(ev.reason ?? 'LOW GOLD', ev.x, ev.y - 14, PALETTE_HEX.crimson);
           this.audio.sfxDenied();
           if (this.netSnapshot?.inMerchantRoom) {
             this.setMerchantBubbleQuip('broke');
@@ -1679,6 +1736,27 @@ export class EmberCryptEngine {
           this.spawnBurst(ev.x, ev.y, 6, PALETTE_HEX.steel, 44, 1);
           this.spawnFloatText('BLOCK', ev.x, ev.y - 12, PALETTE_HEX.steel);
           this.audio.sfxHit();
+          break;
+        case 'special':
+          this.playSpecialFx(ev, ev.playerId);
+          break;
+        case 'ambush':
+          if (ev.chest) {
+            this.storyBanner = null;
+            this.spawnBurst(ev.chest.x, ev.chest.y - 6, 26, PALETTE_HEX.gold, 80, 2);
+            this.audio.sfxChestOpen();
+          }
+          this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.5);
+          this.audio.sfxAmbush();
+          break;
+        case 'countdown':
+          this.audio.sfxCountdown();
+          break;
+        case 'surprise_done':
+          for (const at of ev.fallen) this.spawnBurst(at.x, at.y, 10, PALETTE_HEX.bone, 60);
+          break;
+        case 'soul':
+          this.playSoulFx(ev.freed);
           break;
         case 'skill_fx':
           this.playSkillFx(ev);
@@ -1932,6 +2010,11 @@ export class EmberCryptEngine {
       this.audio.unlock();
       this.dashBuffer = 0.14;
     }
+
+    if (action === 'special') {
+      this.audio.unlock();
+      this.special.buffer = SPECIAL_BUFFER_SECONDS;
+    }
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
@@ -2124,6 +2207,7 @@ export class EmberCryptEngine {
     this.shockwaves = [];
     this.afterimages = [];
     this.bolts = [];
+    this.specialVisuals = [];
     this.clearPools();
   }
 
@@ -2425,6 +2509,9 @@ export class EmberCryptEngine {
     this.vampKillCounter = 0;
     this.comboGuardCharges = 0;
     this.inMerchantRoom = false;
+    this.surprise = null;
+    this.special = createSpecialState();
+    this.specialVisuals = [];
     this.activeCurses = [];
     this.relics = [];
     this.decoy = undefined;
@@ -2595,6 +2682,12 @@ export class EmberCryptEngine {
     this.coopEnemyDeathTimers.clear();
     this.activePowerUp = null;
     this.inMerchantRoom = false;
+    this.surprise = saved.surprise
+      ? { kind: saved.surprise.kind, phase: saved.surprise.done ? 'done' : 'waiting', timer: 0 }
+      : null;
+    this.special = createSpecialState(saved.specialCharge);
+    this.specialVisuals = [];
+    this.decoy = undefined;
     this.pedestals = [];
     this.merchantRerollCount = 0;
     this.merchantBuysInVisit = 0;
@@ -2632,6 +2725,8 @@ export class EmberCryptEngine {
     this.syncMusicState(this.classIdToMusicTrack(this.selectedClass));
     if (saved.inMerchantRoom || saved.waveCleared) {
       this.restoreClearedRoom(saved);
+    } else if (saved.surprise) {
+      this.enterSurpriseRoom(saved.surprise.kind);
     } else {
       this.pendingForcedBossKind = saved.bossKind;
       this.beginWave(saved.wave);
@@ -2837,6 +2932,10 @@ export class EmberCryptEngine {
       tyrantSlain: this.tyrantSlain,
       endlessActive: this.endlessActive,
       inMerchantRoom: this.inMerchantRoom,
+      ...(this.surprise
+        ? { surprise: { kind: this.surprise.kind, done: this.surprise.phase === 'done' } }
+        : {}),
+      specialCharge: this.special.charge,
       ...(this.mode === 'upgrade' && this.upgradeChoices.length > 0
         ? { pendingUpgradeIds: this.upgradeChoices.map((u) => u.id) }
         : {}),
@@ -2948,6 +3047,9 @@ export class EmberCryptEngine {
     this.wipeKind = 'door';
     this.pendingDoorTransition = null;
     this.inMerchantRoom = false;
+    this.surprise = null;
+    this.special = createSpecialState();
+    this.specialVisuals = [];
     this.activeCurses = [];
     this.relics = [];
     this.decoy = undefined;
@@ -3082,7 +3184,10 @@ export class EmberCryptEngine {
     if (this.getNearbyPedestalInfo()) return;
     const doorsOpen = this.isCoop ? Boolean(this.netSnapshot?.doorsOpen) : this.doorsOpen;
     const pedestals = (this.isCoop ? this.netSnapshot?.pedestals : this.pedestals) ?? [];
-    const unsold = pedestals.filter((pk) => !pk.purchased);
+    // The chest and the soul explain themselves
+    const unsold = pedestals.filter(
+      (pk) => !pk.purchased && pk.kind !== 'chest' && pk.kind !== 'soul_free' && pk.kind !== 'soul_take'
+    );
     const step = this.guide.step;
     // Not the hero's position: a hit or a new room moves that too
     const steer = this.getInputVector();
@@ -3094,6 +3199,7 @@ export class EmberCryptEngine {
       moved: steer.x !== 0 || steer.y !== 0,
       attacked: this.slashCooldown > 0,
       dashed: this.dashTimer > 0,
+      specialReady: this.special.charge >= SPECIAL_FULL,
       bought: doorsOpen && unsold.length < pedestals.length,
     });
     if (saw) saveProgression(this.progression);
@@ -3236,6 +3342,12 @@ export class EmberCryptEngine {
     if (this.mode !== 'playing' || this.defeatActive) return;
     this.audio.unlock();
     this.dashBuffer = 0.14;
+  }
+
+  public triggerVirtualSpecial(): void {
+    if (this.mode !== 'playing' || this.defeatActive) return;
+    this.audio.unlock();
+    this.special.buffer = SPECIAL_BUFFER_SECONDS;
   }
 
   public setRunModifier(mod: RunModifierId): void {
@@ -3649,6 +3761,7 @@ export class EmberCryptEngine {
   }
 
   private beginWave(waveNum: number): void {
+    this.surprise = null;
     this.tyrantJustSlain = false;
     const plan = buildWavePlan(waveNum, this.stats.level, this.selectedModifier, this.biome);
     this.wave = plan.wave;
@@ -3972,7 +4085,7 @@ export class EmberCryptEngine {
 
       if (!inMenu) {
         const frame = this.localInput.sampleDevice(deviceId);
-        if (frame.dx || frame.dy || frame.slash || frame.dash) {
+        if (frame.dx || frame.dy || frame.slash || frame.dash || frame.special) {
           this.lastInput = 'pad';
           this.lastPad = deviceId;
         }
@@ -3981,6 +4094,7 @@ export class EmberCryptEngine {
         this.padAimLock ||= frame.aimLock;
         if (frame.slash) this.slashBuffer = 0.14;
         if (frame.dash) this.dashBuffer = 0.14;
+        if (frame.special) this.special.buffer = SPECIAL_BUFFER_SECONDS;
         continue;
       }
 
@@ -4314,13 +4428,21 @@ export class EmberCryptEngine {
       this.biome,
       this.roomShape,
       this.entrySide,
-      this.seededRng(`doors:${this.wave}:${this.inMerchantRoom ? 'shop' : 'room'}`),
+      this.seededRng(`doors:${this.wave}:${this.inMerchantRoom ? 'shop' : this.surprise ? 'surprise' : 'room'}`),
       undefined,
       allowMerchantDoor && !this.inMerchantRoom,
       this.selectedModifier,
       this.getBossProgress(),
       this.inMerchantRoom
     );
+    if (!this.inMerchantRoom && !this.surprise) {
+      this.doors = addSurpriseDoor(
+        this.doors,
+        this.wave,
+        this.selectedModifier,
+        this.seededRng(`surprise:${this.wave}`)
+      );
+    }
     this.doorsOpen = true;
     this.shiftBlocks = this.shiftBlocks.map((b) =>
       b.phase === 'solid' || b.phase === 'telegraph_rise'
@@ -4399,7 +4521,15 @@ export class EmberCryptEngine {
     this.bolts = [];
     this.invulnTimer = Math.max(this.invulnTimer, 0.9);
 
+    if (door.surprise) {
+      this.inMerchantRoom = false;
+      this.merchantBubble = null;
+      this.enterSurpriseRoom(door.surprise);
+      return;
+    }
+
     if (door.isMerchantDoor) {
+      this.surprise = null;
       this.inMerchantRoom = true;
       this.merchantRerollCount = 0;
       this.merchantBuysInVisit = 0;
@@ -4439,6 +4569,173 @@ export class EmberCryptEngine {
       );
     }
     this.beginWave(this.wave + 1);
+  }
+
+  private enterSurpriseRoom(kind: SurpriseKind): void {
+    const def = SURPRISE_DEFS[kind];
+    this.surprise = { kind, phase: 'waiting', timer: 0 };
+    this.enemies = [];
+    this.pendingSpawns = [];
+    this.pendingSpawnModifiers = [];
+    this.pillars = [];
+    this.spikes = [];
+    this.lava = [];
+    this.props = [];
+    this.isBossWave = false;
+    this.activeBossKind = undefined;
+    this.activeBossName = 'CRYPT KNIGHT';
+    this.pedestals = createSurprisePedestals(kind, this.stats.coins, 1, () => this.nextId++);
+    this.waveCheckpoint = null;
+    if (kind === 'survival') {
+      this.applyWaveLayout(this.wave % 5 === 0 ? this.wave + 1 : this.wave);
+      this.startSurpriseFight(this.surprise);
+    } else {
+      this.openSoloDoors();
+    }
+    this.waveBannerText = def.name;
+    // The story card already names the room
+    this.waveBannerTimer = this.storyText ? 0 : 2.6;
+    this.showStoryBanner('biome', 'biome', def.name, def.line, def.accent, 3.6);
+    this.saveCurrentSoloCheckpoint();
+    // Leaving in the middle of the fight brings the hero back to the start of it
+    this.waveCheckpoint = this.savedSoloRun;
+    this.emitHud();
+  }
+
+  private startSurpriseFight(room: SurpriseRoom): void {
+    const fight = planSurpriseFight(
+      room.kind,
+      this.wave,
+      this.stats.level,
+      this.selectedModifier,
+      this.biome,
+      1
+    );
+    room.phase = 'fight';
+    room.timer = room.kind === 'survival' ? SURVIVE_SECONDS : 0;
+    this.pendingSpawns = fight.spawns;
+    this.pendingSpawnModifiers = fight.modifiers;
+    this.hpScale = fight.hpScale;
+    this.speedScale = fight.speedScale * (this.activeCurses.includes('ember_tithe') ? 1.2 : 1);
+    this.spawnTimer = 0.9;
+    this.waveClearDelay = 0;
+    this.doors = [];
+    this.doorsOpen = false;
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.5);
+    this.audio.sfxAmbush();
+  }
+
+  private updateSurprise(room: SurpriseRoom, dt: number): void {
+    if (room.phase !== 'fight') return;
+    if (room.kind === 'survival') {
+      const before = Math.ceil(room.timer);
+      room.timer = Math.max(0, room.timer - dt);
+      if (room.timer <= 0) {
+        this.finishSurprise(room);
+        return;
+      }
+      if (before <= 6 && Math.ceil(room.timer) < before) this.audio.sfxCountdown();
+    }
+    if (this.pendingSpawns.length > 0) {
+      this.spawnTimer -= dt;
+      const living = this.enemies.filter((e) => e.dyingTimer <= 0).length;
+      if (this.spawnTimer <= 0 && living < getSurpriseFoeLimit(room.kind, this.wave, 1)) {
+        const mod = this.pendingSpawnModifiers.shift();
+        this.spawnEnemy(this.pendingSpawns.shift()!, undefined, undefined, undefined, mod?.isElite);
+        this.spawnTimer = getSurpriseSpawnSeconds(room.kind);
+      }
+      return;
+    }
+    if (this.enemies.length > 0) return;
+    this.waveClearDelay += dt;
+    if (this.waveClearDelay >= 0.6) this.finishSurprise(room);
+  }
+
+  private finishSurprise(room: SurpriseRoom): void {
+    const def = SURPRISE_DEFS[room.kind];
+    room.phase = 'done';
+    room.timer = 0;
+    this.pendingSpawns = [];
+    this.pendingSpawnModifiers = [];
+    // Whatever is still standing falls apart, without loot
+    for (const e of this.enemies) {
+      if (e.dyingTimer > 0) continue;
+      e.hp = 0;
+      e.dyingTimer = 0.28;
+      this.spawnBurst(e.x, e.y, 10, PALETTE_HEX.bone, 60);
+    }
+    this.projectiles = this.projectiles.filter((pr) => pr.owner !== 'enemy');
+
+    const gold = getSurpriseGold(this.wave);
+    for (let i = 0; i < 6; i++) this.spawnPickup('coin', 160, 96, Math.ceil(gold / 6));
+    const relics =
+      room.kind === 'cursed_chest'
+        ? rollRelicPedestals(
+            this.relics,
+            this.roomShape,
+            [{ x: 144, y: 78, w: 32, h: 28 }],
+            this.seededRng(`relics:surprise:${this.wave}`),
+            () => this.nextId++
+          )
+        : [];
+    this.pedestals.push(...relics);
+    if (relics.length === 0) {
+      if (this.selectedModifier !== 'no_hearts') this.spawnPickup('heart', 160, 96, 4);
+      this.spawnPowerUpPickup(rollPowerUpDrop('boss', 0) ?? 'fury', 160, 96);
+    }
+    this.openSoloDoors();
+    this.waveBannerText = def.done;
+    this.saveCurrentSoloCheckpoint();
+    this.emitHud();
+  }
+
+  /** The two ways to deal with the trapped soul. Returns false when the hero cannot pay. */
+  private chooseSoul(pk: MerchantPedestal, room: SurpriseRoom): boolean {
+    if (pk.kind === 'soul_free') {
+      if (this.stats.hp <= SOUL_BLOOD_PRICE) {
+        pk.progress = 0;
+        if (!this.pedestalDeniedCooldown.has(pk.id)) {
+          this.pedestalDeniedCooldown.set(pk.id, 0.9);
+          this.audio.sfxDenied();
+          this.spawnFloatText('TOO WEAK', pk.x, pk.y - 14, PALETTE_HEX.crimson);
+        }
+        return false;
+      }
+      this.stats.hp -= SOUL_BLOOD_PRICE;
+      this.pFlashTimer = 0.18;
+    } else {
+      this.stats.coins -= pk.cost;
+      this.stats.hp = this.stats.maxHp;
+      this.special.charge = SPECIAL_FULL;
+    }
+    room.phase = 'done';
+    this.pedestals = [];
+    this.playSoulFx(pk.kind === 'soul_free');
+    if (pk.kind === 'soul_free') this.triggerLevelUp(`soul:${this.wave}`);
+    else this.saveCurrentSoloCheckpoint();
+    this.emitHud();
+    return true;
+  }
+
+  private playSoulFx(freed: boolean): void {
+    const accent = freed ? '#8fd3e8' : PALETTE_HEX.crimson;
+    this.spawnBurst(160, 78, 30, accent, freed ? 60 : 110, 2);
+    this.burstRings.push({
+      x: 160,
+      y: 80,
+      maxRadius: 52,
+      timer: 0.5,
+      duration: 0.5,
+      outerColor: accent,
+      innerColor: PALETTE_HEX.bone,
+    });
+    this.spawnFloatText(freed ? 'FREE AT LAST' : 'DEVOURED', 160, 62, accent);
+    if (freed) {
+      this.audio.sfxSoulFreed();
+    } else {
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.6);
+      this.audio.sfxSoulTaken();
+    }
   }
 
   private updateSoloPedestals(dt: number): void {
@@ -4505,6 +4802,19 @@ export class EmberCryptEngine {
   }
 
   private completeSoloPedestalPurchase(pk: MerchantPedestal): boolean {
+    if (pk.kind === 'chest' && this.surprise) {
+      pk.purchased = true;
+      pk.progress = 0;
+      this.spawnBurst(pk.x, pk.y - 6, 26, PALETTE_HEX.gold, 80, 2);
+      this.audio.sfxChestOpen();
+      this.startSurpriseFight(this.surprise);
+      this.storyBanner = null;
+      this.waveBannerText = 'THEY ARE AWAKE';
+      this.waveBannerTimer = 1.8;
+      this.emitHud();
+      return true;
+    }
+
     if (pk.kind === 'relic' && pk.relicId) {
       const def = RELIC_DEFS[pk.relicId];
       this.relics.push(pk.relicId);
@@ -4530,6 +4840,10 @@ export class EmberCryptEngine {
         }
       }
       return false;
+    }
+
+    if ((pk.kind === 'soul_free' || pk.kind === 'soul_take') && this.surprise) {
+      return this.chooseSoul(pk, this.surprise);
     }
 
     if (pk.kind === 'reroll') {
@@ -4663,6 +4977,10 @@ export class EmberCryptEngine {
   }
 
   private updateWaveSpawns(dt: number): void {
+    if (this.surprise) {
+      this.updateSurprise(this.surprise, dt);
+      return;
+    }
     if (this.pendingSpawns.length > 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && this.enemies.length < getMaxFoesAlive(this.wave, 10)) {
@@ -4851,9 +5169,10 @@ export class EmberCryptEngine {
     }
 
     this.updateSkills(derived, dt);
+    this.updateSpecial(derived, dt);
 
     // Attack trigger
-    if (this.slashBuffer > 0 && this.slashCooldown <= 0) {
+    if (this.slashBuffer > 0 && this.slashCooldown <= 0 && !blocksAttack(this.special)) {
       this.slashBuffer = 0;
       this.slashCooldown = derived.slashCooldown;
       const { heavyMult } = getSkills(this.stats.upgrades);
@@ -4894,8 +5213,9 @@ export class EmberCryptEngine {
         }
       }
     } else if (!aimLocked) {
-      vx = input.x * derived.moveSpeed;
-      vy = input.y * derived.moveSpeed;
+      const speed = derived.moveSpeed * (isVanished(this.special) ? VANISH_SPEED : 1);
+      vx = input.x * speed;
+      vy = input.y * speed;
     }
 
     // Apply decaying knockback
@@ -4917,6 +5237,137 @@ export class EmberCryptEngine {
     );
     this.px = next.x;
     this.py = next.y;
+  }
+
+  private updateSpecial(derived: ReturnType<typeof computeDerivedCombat>, dt: number): void {
+    const striking = isVanished(this.special) && this.slashBuffer > 0;
+    stepSpecial(
+      this.special,
+      this.selectedClass,
+      { x: this.px, y: this.py, damage: derived.slashDamage, attackPressed: striking },
+      dt,
+      {
+        foes: this.enemies.filter((e) => !(e.spawnAnimTimer && e.spawnAnimTimer > 0)),
+        hit: (e, amount, kx, ky, color, crit) => this.damageEnemy(e, amount, kx, ky, color, crit, false),
+        shield: (seconds) => {
+          this.invulnTimer = Math.max(this.invulnTimer, seconds);
+        },
+        decoy: (life) => {
+          this.decoy = { x: this.px, y: this.py, life, facing: this.facing };
+        },
+        clearShots: (x, y, radius) => {
+          this.projectiles = this.projectiles.filter(
+            (pr) => pr.owner !== 'enemy' || Math.hypot(pr.x - x, pr.y - y) > radius
+          );
+        },
+        flame: (x, y, life, damage) => {
+          this.flames.push({ x, y, life, tickTimer: 0.1, damage });
+        },
+        moveHero: (x, y, angle) => {
+          const spot = resolveWorldObstacles(x, y, this.pRadius, this.getSolidObstacles());
+          this.px = spot.x;
+          this.py = spot.y;
+          this.facingAngle = angle;
+          this.facing = getFacing(angle);
+        },
+        fx: (ev) => this.playSpecialFx(ev),
+      }
+    );
+    if (striking && !isVanished(this.special)) {
+      // This press was the strike; the next attack starts fresh
+      this.slashBuffer = 0;
+      this.slashCooldown = Math.max(this.slashCooldown, 0.2);
+      this.decoy = undefined;
+    }
+  }
+
+  private gainSpecial(killed: boolean, direct: boolean): void {
+    if (chargeSpecial(this.special, { killed, direct })) {
+      this.playSpecialFx({ fx: 'ready', x: this.px, y: this.py });
+      this.emitHud();
+    }
+  }
+
+  /** Draws and sounds a special move, for the solo hero or for one of the co-op heroes. */
+  private playSpecialFx(ev: SpecialFxEvent, playerId?: string): void {
+    const visual = createSpecialVisual(ev);
+    if (visual) this.specialVisuals.push(visual);
+    const shake = (amount: number) => {
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + amount);
+    };
+    const swing = (duration: number) => {
+      if (playerId) {
+        this.coopAttackAnims.set(playerId, { timer: duration, duration });
+      } else {
+        this.attackAnimDuration = duration;
+        this.attackAnimTimer = duration;
+        this.attackAnimHand = undefined;
+      }
+    };
+    switch (ev.fx) {
+      case 'ready': {
+        const classId = playerId
+          ? this.netSnapshot?.players.find((p) => p.id === playerId)?.classId ?? 'knight'
+          : this.selectedClass;
+        this.spawnFloatText('SPECIAL READY', ev.x, ev.y - 18, SPECIAL_DEFS[classId].accent);
+        this.audio.sfxSpecialReady();
+        break;
+      }
+      case 'leap':
+        // The sword comes down as the Knight lands
+        swing(LEAP_SECONDS + 0.12);
+        this.spawnBurst(ev.x, ev.y + 4, 10, PALETTE_HEX.steel, 44);
+        this.audio.sfxDash();
+        break;
+      case 'slam':
+        this.shockwaveRing(ev.x, ev.y, ev.radius ?? 60, PALETTE_HEX.gold);
+        this.spawnBurst(ev.x, ev.y, 26, PALETTE_HEX.ember, 120, 2);
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
+        shake(0.9);
+        this.audio.sfxSpecial('knight');
+        break;
+      case 'vanish':
+        this.audio.sfxSpecial('rogue');
+        break;
+      case 'strike':
+        swing(0.24);
+        this.spawnBurst(ev.x, ev.y, 24, PALETTE_HEX.violet, 110, 2);
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.08);
+        shake(0.6);
+        this.audio.sfxShadeStrike();
+        break;
+      case 'ring':
+        swing(0.34);
+        this.spawnBurst(ev.x, ev.y, 30, PALETTE_HEX.gold, 100, 2);
+        shake(0.55);
+        this.audio.sfxSpecial('mage');
+        break;
+      case 'rain':
+        swing(0.4);
+        this.spawnBurst(ev.x, ev.y - 10, 12, PALETTE_HEX.bone, 70);
+        shake(0.25);
+        this.audio.sfxSpecial('archer');
+        break;
+      case 'arrow':
+        break;
+      case 'arrow_hit':
+        this.spawnBurst(ev.x, ev.y, 5, PALETTE_HEX.bone, 46);
+        shake(0.06);
+        this.audio.sfxHit();
+        break;
+    }
+  }
+
+  private shockwaveRing(x: number, y: number, maxRadius: number, color: string): void {
+    this.burstRings.push({
+      x,
+      y,
+      maxRadius,
+      timer: 0.34,
+      duration: 0.34,
+      outerColor: color,
+      innerColor: PALETTE_HEX.bone,
+    });
   }
 
   /** Upgrades that act on their own: Ember Ward and Falling Embers. */
@@ -5491,6 +5942,7 @@ export class EmberCryptEngine {
     } else if (e.hp <= 0) {
       this.incrementCombo(1);
     }
+    this.gainSpecial(e.hp <= 0, fromPlayerDirect);
 
     this.spawnFloatText(
       isCrit ? `${amount}!` : `${amount}`,
@@ -7195,10 +7647,10 @@ export class EmberCryptEngine {
     }
   }
 
-  private triggerLevelUp(): void {
+  private triggerLevelUp(seedKey = `levelup:${this.stats.level}`): void {
     this.upgradeChoices = rollUpgradeChoices(
       this.stats.upgrades,
-      this.seededRng(`levelup:${this.stats.level}`),
+      this.seededRng(seedKey),
       3,
       this.selectedClass,
       this.stats.maxHp,
@@ -7228,6 +7680,7 @@ export class EmberCryptEngine {
       this.slashes[i].timer -= dt;
       if (this.slashes[i].timer <= 0) this.slashes.splice(i, 1);
     }
+    this.specialVisuals = stepSpecialVisuals(this.specialVisuals, dt);
     for (const s of this.wonStones) s.timer -= dt;
     this.wonStones = this.wonStones.filter((s) => s.timer > 0);
     for (const b of this.wispBeams) b.timer -= dt;
@@ -7363,6 +7816,8 @@ export class EmberCryptEngine {
       ctx.restore();
       drawMerchantKeeperImpl(ctx, MERCHANT_NPC_X, MERCHANT_NPC_Y, this.elapsedTime);
     }
+    if (this.surprise) drawSurpriseRoom(ctx, this.surprise, this.elapsedTime);
+    drawSpecialGround(ctx, this.specialVisuals);
     this.drawPedestals(ctx, this.pedestals, this.stats.coins, [{ x: this.px, y: this.py }]);
 
     // 3. Flame trail patches
@@ -7457,6 +7912,14 @@ export class EmberCryptEngine {
         this.elapsedTime,
         getSkills(this.stats.upgrades).heavyMult > 1 && this.restTimer >= HEAVY_REST_SECONDS
       );
+      if (this.special.charge >= SPECIAL_FULL) {
+        drawSpecialReady(
+          ctx,
+          { x: this.px, y: this.py },
+          SPECIAL_DEFS[this.selectedClass].accent,
+          this.elapsedTime
+        );
+      }
     }
     for (const ai of this.afterimages) {
       const alpha = (ai.life / ai.maxLife) * 0.45;
@@ -7673,6 +8136,7 @@ export class EmberCryptEngine {
       );
     }
     this.drawBurstRings(ctx);
+    drawSpecialAir(ctx, this.specialVisuals);
 
     // 13. Particles
     for (const p of this.particles) {
@@ -7729,6 +8193,8 @@ export class EmberCryptEngine {
       );
       ctx.globalAlpha = 1;
     }
+
+    if (this.surprise) drawSurviveTimer(ctx, this.surprise, this.elapsedTime);
 
     // 17. Low-HP subtle peripheral vignette
     if (this.mode === 'playing' && this.stats.hp <= 2) {
@@ -8267,6 +8733,8 @@ export class EmberCryptEngine {
           ? PALETTE_HEX.crimson
           : d.isMerchantDoor
             ? PALETTE_HEX.gold
+            : d.surprise
+              ? PALETTE_HEX.violet
             : PALETTE_HEX.bone;
         drawChevron(d.triggerX, d.triggerY, col, 28);
       }
@@ -8331,7 +8799,8 @@ export class EmberCryptEngine {
       ctx.setLineDash([]);
     }
     if (decoy) {
-      const sprite = this.getHeroDashSprite(decoy.facing);
+      const { classId, slot } = decoy.hero ?? { classId: this.selectedClass, slot: 0 };
+      const sprite = this.getHeroDashSprite(decoy.facing, classId, slot, Boolean(decoy.hero));
       const pad = sprite.height > 16 ? (sprite.height - 16) / 2 : 0;
       const x = Math.round(decoy.x);
       const y = Math.round(decoy.y);
@@ -8353,10 +8822,12 @@ export class EmberCryptEngine {
       this.heroDeathTimer <= 0 &&
       this.invulnTimer > 0 &&
       this.dashTimer <= 0 &&
+      !this.special.cast &&
       Math.floor(this.elapsedTime * 22) % 2 === 0
     ) {
       ctx.globalAlpha = 0.45;
     }
+    if (isVanished(this.special)) ctx.globalAlpha = VANISHED_ALPHA;
 
     // Active power-up rune aura beneath hero feet
     if (this.activePowerUp && this.heroDeathTimer <= 0) {
@@ -8425,7 +8896,7 @@ export class EmberCryptEngine {
     ctx.drawImage(
       img,
       Math.round(this.px - dw / 2),
-      Math.round(this.py + 5 - dh + dPad + deathDrop),
+      Math.round(this.py + 5 - dh + dPad + deathDrop - getLeapHeight(this.special)),
       dw,
       dh
     );
@@ -8924,7 +9395,7 @@ export class EmberCryptEngine {
 
     for (const [pid, dev] of this.localPlayerDevices.entries()) {
       const frame = this.localInput.sampleDevice(dev);
-      room.setPlayerInput(pid, frame.dx, frame.dy, frame.slash, frame.dash, frame.aimLock);
+      room.setPlayerInput(pid, frame.dx, frame.dy, frame.slash, frame.dash, frame.aimLock, frame.special);
     }
     this.localInput.endFrame();
 
@@ -9157,6 +9628,8 @@ export class EmberCryptEngine {
       ctx.restore();
       drawMerchantKeeperImpl(ctx, MERCHANT_NPC_X, MERCHANT_NPC_Y, this.elapsedTime);
     }
+    if (snap.surprise) drawSurpriseRoom(ctx, snap.surprise, this.elapsedTime);
+    drawSpecialGround(ctx, this.specialVisuals);
     this.drawPedestals(
       ctx,
       snap.pedestals ?? [],
@@ -9245,6 +9718,9 @@ export class EmberCryptEngine {
         snap.elapsedTime,
         Boolean(p.heavyReady)
       );
+      if (p.specialRatio >= 1) {
+        drawSpecialReady(ctx, p, SPECIAL_DEFS[p.classId].accent, this.elapsedTime);
+      }
     }
     for (const ai of this.afterimages) {
       ctx.save();
@@ -9410,7 +9886,14 @@ export class EmberCryptEngine {
 
           if (p.downed) {
             ctx.globalAlpha = Math.floor(this.elapsedTime * 5) % 2 === 0 ? 0.55 : 0.85;
-          } else if (p.invuln && !p.dashing && Math.floor(this.elapsedTime * 22) % 2 === 0) {
+          } else if (p.vanished) {
+            ctx.globalAlpha = VANISHED_ALPHA;
+          } else if (
+            p.invuln &&
+            !p.dashing &&
+            p.leap === undefined &&
+            Math.floor(this.elapsedTime * 22) % 2 === 0
+          ) {
             ctx.globalAlpha = 0.45;
           }
 
@@ -9419,7 +9902,7 @@ export class EmberCryptEngine {
           ctx.drawImage(
             this.hitFlashes && p.flash && !p.downed ? variant.flash : variant.canvas,
             Math.round(interp.x - variant.width / 2),
-            Math.round(interp.y + 5 - variant.height + pad + downedBob)
+            Math.round(interp.y + 5 - variant.height + pad + downedBob - (p.leap ?? 0))
           );
           ctx.globalAlpha = 1;
           if (!p.downed && p.attackStep === 2) {
@@ -9475,6 +9958,7 @@ export class EmberCryptEngine {
       );
     }
     this.drawBurstRings(ctx);
+    drawSpecialAir(ctx, this.specialVisuals);
 
     // Particles & embers & floating numbers
     for (const p of this.particles) {
@@ -9513,7 +9997,9 @@ export class EmberCryptEngine {
     }
     ctx.globalAlpha = 1;
 
-    if (snap.waveBannerTimer > 0) {
+    // The story card already names a surprise room
+    const namedByStory = snap.surprise && this.storyBanner?.speaker === snap.waveBannerText;
+    if (snap.waveBannerTimer > 0 && !namedByStory) {
       ctx.globalAlpha = Math.min(1, snap.waveBannerTimer * 2);
       ctx.fillStyle = 'rgba(13, 8, 20, 0.72)';
       ctx.fillRect(96, 36, 128, 16);
@@ -9523,6 +10009,8 @@ export class EmberCryptEngine {
       this.drawMiniText(ctx, snap.waveBannerText, 160, 41, snap.isBossWave ? PALETTE_HEX.gold : PALETTE_HEX.bone, true);
       ctx.globalAlpha = 1;
     }
+
+    if (snap.surprise) drawSurviveTimer(ctx, snap.surprise, this.elapsedTime);
 
     if (this.wipeActive) {
       this.drawChamberWipe(ctx);
@@ -9604,7 +10092,7 @@ export class EmberCryptEngine {
         nearbyPedestal?.canAfford ? 1 : 0,
         self?.comboGuardCharges ?? 0,
         snap.modifier ?? this.selectedModifier,
-        snap.players.map((p) => `${p.id}:${p.hp}/${p.maxHp}:${p.downed ? 1 : 0}:${p.activePowerUp?.id ?? ''}`).join(','),
+        snap.players.map((p) => `${p.id}:${p.hp}/${p.maxHp}:${p.downed ? 1 : 0}:${p.activePowerUp?.id ?? ''}:${Math.round(p.specialRatio * 20)}`).join(','),
         localUpgradeStates
           ? localUpgradeStates.map((u) => `${u.playerId}:${u.cursorIndex}:${u.lockedIndex ?? -1}`).join(',')
           : '',
@@ -9675,6 +10163,7 @@ export class EmberCryptEngine {
         bossHp: boss ? boss.hp : 0,
         bossMaxHp: boss ? boss.maxHp : 0,
         dashReadyRatio: dashReady,
+        specialRatio: self?.specialRatio ?? 0,
         selectedClass: this.selectedClass,
         upgradeChoices: this.upgradeChoices,
         selectedUpgradeIndex: this.selectedUpgradeIndex,
@@ -9715,6 +10204,7 @@ export class EmberCryptEngine {
           maxHp: p.maxHp,
           downed: p.downed,
           color: PLAYER_SLOT_COLORS[p.slot % PLAYER_SLOT_COLORS.length],
+          specialRatio: p.specialRatio,
           activePowerUp: p.activePowerUp ?? null,
           activeUpgrades: p.activeUpgrades,
         })),
@@ -9726,7 +10216,9 @@ export class EmberCryptEngine {
     const boss = this.enemies.find((e) => e.kind === 'boss' && e.dyingTimer <= 0);
     const bossDef = getBossDef(boss?.bossKind ?? this.activeBossKind);
     const livingEnemies =
-      this.enemies.filter((e) => e.dyingTimer <= 0).length + this.pendingSpawns.length;
+      this.enemies.filter((e) => e.dyingTimer <= 0).length +
+      // A survival room is about the clock, not about how many are still to come
+      (this.surprise?.kind === 'survival' ? 0 : this.pendingSpawns.length);
     const derived = computeDerivedCombat(
       this.stats.upgrades,
       this.selectedClass,
@@ -9801,6 +10293,7 @@ export class EmberCryptEngine {
       bossHp: boss ? boss.hp : 0,
       bossMaxHp: boss ? boss.maxHp : 0,
       dashReadyRatio,
+      specialRatio: this.special.charge / SPECIAL_FULL,
       selectedClass: this.selectedClass,
       upgradeChoices: this.upgradeChoices,
       selectedUpgradeIndex: this.selectedUpgradeIndex,
