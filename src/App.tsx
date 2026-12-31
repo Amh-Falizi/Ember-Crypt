@@ -95,6 +95,7 @@ const INITIAL_HUD: HudSnapshot = {
   screenShake: INITIAL_RECORDS.screenShake ?? DEFAULT_USER_SETTINGS.screenShake,
   hitFlashes: INITIAL_RECORDS.hitFlashes ?? DEFAULT_USER_SETTINGS.hitFlashes,
   damageNumbers: INITIAL_RECORDS.damageNumbers ?? DEFAULT_USER_SETTINGS.damageNumbers,
+  vibration: INITIAL_RECORDS.vibration ?? DEFAULT_USER_SETTINGS.vibration,
   directionalPointers:
     INITIAL_RECORDS.directionalPointers ?? DEFAULT_USER_SETTINGS.directionalPointers,
   storyText: INITIAL_RECORDS.storyText ?? DEFAULT_USER_SETTINGS.storyText,
@@ -111,6 +112,7 @@ const INITIAL_HUD: HudSnapshot = {
   activePowerUp: null,
   selectedClass: INITIAL_RECORDS.selectedClass,
   upgradeChoices: [],
+  upgradeGift: null,
   selectedUpgradeIndex: 0,
   activeUpgrades: {},
   endReason: null,
@@ -805,6 +807,10 @@ export default function App() {
                   ? 'STAND TO TAKE · YOU CAN ONLY TAKE ONE'
                   : hud.nearbyPedestal.kind === 'chest'
                     ? 'STAND TO OPEN · OR LEAVE THROUGH A DOOR'
+                  : hud.nearbyPedestal.kind === 'mirror'
+                    ? 'STAND TO LOOK · OR LEAVE THROUGH A DOOR'
+                  : hud.nearbyPedestal.canAfford && hud.nearbyPedestal.kind.startsWith('stake_')
+                    ? 'STAND TO THROW THE DICE'
                   : hud.nearbyPedestal.canAfford
                     ? 'STAND TO CLAIM'
                     : 'NEED MORE GOLD'}
@@ -1140,6 +1146,7 @@ export default function App() {
           onChangeScreenShake={(mode) => engineRef.current?.setScreenShakeMode(mode)}
           onToggleHitFlashes={() => engineRef.current?.setHitFlashes(!hud.hitFlashes)}
           onToggleDamageNumbers={() => engineRef.current?.setDamageNumbers(!hud.damageNumbers)}
+          onToggleVibration={() => engineRef.current?.setVibration(!hud.vibration)}
           onToggleDirectionalPointers={() =>
             engineRef.current?.setDirectionalPointers(!hud.directionalPointers)
           }

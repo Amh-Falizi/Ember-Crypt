@@ -8,7 +8,7 @@ import {
   SpecialFx,
   SpecialFxEvent,
 } from './specials';
-import { SURPRISE_DEFS, SurpriseRoom, SURVIVE_SECONDS } from './surpriseRooms';
+import { DICE_TUMBLE_SECONDS, isDiceWin, SURPRISE_DEFS, SurpriseRoom, SURVIVE_SECONDS } from './surpriseRooms';
 import { drawMiniText } from './worldEffectsRenderer';
 
 /** Drawings for the special moves and the surprise rooms, shared by solo and co-op. */
@@ -22,6 +22,7 @@ export interface SpecialVisual extends SpecialFxEvent {
 const DURATIONS: Partial<Record<SpecialFx, number>> = {
   leap: 0.3,
   slam: 1.1,
+  aftershock: 1.3,
   vanish: 0.7,
   strike: 0.34,
   ring: RING_SECONDS + 0.12,
@@ -53,7 +54,7 @@ export function drawSpecialGround(ctx: CanvasRenderingContext2D, visuals: readon
   for (const v of visuals) {
     const p = v.age / v.duration;
     ctx.save();
-    if (v.fx === 'slam') drawCracks(ctx, v, p);
+    if (v.fx === 'slam' || v.fx === 'aftershock') drawCracks(ctx, v, p);
     else if (v.fx === 'arrow') {
       ctx.globalAlpha = 0.25 + p * 0.4;
       ctx.fillStyle = PALETTE_HEX.ink;
@@ -78,12 +79,13 @@ export function drawSpecialGround(ctx: CanvasRenderingContext2D, visuals: readon
 
 function drawCracks(ctx: CanvasRenderingContext2D, v: SpecialVisual, p: number): void {
   const grow = Math.min(1, v.age / 0.12);
+  const wider = (v.radius ?? SLAM_RADIUS) / SLAM_RADIUS;
   ctx.globalAlpha = Math.min(1, (1 - p) * 1.8);
   for (let i = 0; i < 9; i++) {
     let a = (i / 9) * Math.PI * 2 + noise(v.seed, i) * 0.5;
     let x = v.x;
     let y = v.y + 4;
-    const steps = Math.round((7 + noise(v.seed, i + 20) * 4) * grow);
+    const steps = Math.round((7 + noise(v.seed, i + 20) * 4) * grow * wider);
     for (let s = 0; s < steps; s++) {
       a += (noise(v.seed, i * 13 + s) - 0.5) * 0.9;
       const nx = x + Math.cos(a) * 6;
@@ -112,7 +114,7 @@ export function drawSpecialAir(ctx: CanvasRenderingContext2D, visuals: readonly 
   for (const v of visuals) {
     const p = v.age / v.duration;
     ctx.save();
-    if (v.fx === 'slam') drawDust(ctx, v);
+    if (v.fx === 'slam' || v.fx === 'aftershock') drawDust(ctx, v);
     else if (v.fx === 'ring') drawFireRing(ctx, v, p);
     else if (v.fx === 'arrow') drawFallingArrow(ctx, v, p);
     else if (v.fx === 'vanish') drawSmoke(ctx, v, p);
@@ -127,9 +129,10 @@ function drawDust(ctx: CanvasRenderingContext2D, v: SpecialVisual): void {
   if (p >= 1) return;
   const out = 1 - (1 - p) * (1 - p);
   ctx.globalAlpha = (1 - p) * 0.9;
+  const reach = v.radius ?? SLAM_RADIUS;
   for (let i = 0; i < 30; i++) {
     const a = (i / 30) * Math.PI * 2 + noise(v.seed, i) * 0.2;
-    const r = 8 + SLAM_RADIUS * out * (0.82 + noise(v.seed, i + 40) * 0.25);
+    const r = 8 + reach * out * (0.82 + noise(v.seed, i + 40) * 0.25);
     const size = Math.max(1, Math.round((3 + noise(v.seed, i + 80) * 4) * (1 - p * 0.6)));
     ctx.fillStyle = i % 3 === 0 ? PALETTE_HEX.bone : i % 3 === 1 ? PALETTE_HEX.steel : '#6b5d7a';
     dot(ctx, v.x + Math.cos(a) * r - size / 2, v.y + 4 + Math.sin(a) * r * 0.8 - size / 2, size);
@@ -146,7 +149,7 @@ function drawDust(ctx: CanvasRenderingContext2D, v: SpecialVisual): void {
 }
 
 function drawFireRing(ctx: CanvasRenderingContext2D, v: SpecialVisual, p: number): void {
-  const r = getRingRadius(v.age);
+  const r = getRingRadius(v.age, v.radius);
   const tongues = Math.max(12, Math.round(r * 0.7));
   const flicker = Math.floor(v.age * 30);
   ctx.globalAlpha = p > 0.75 ? (1 - p) * 4 : 1;
@@ -250,14 +253,231 @@ export function drawSpecialReady(ctx: CanvasRenderingContext2D, hero: Vec2, acce
 // ------------------------------------------------------------
 
 /** The light of the room and what stands in the middle, on the floor. */
-export function drawSurpriseRoom(ctx: CanvasRenderingContext2D, room: SurpriseRoom, elapsed: number): void {
+const ROOM_LIGHT: Partial<Record<SurpriseRoom['kind'], string>> = {
+  trapped_soul: '#2f6f9c',
+  mirror: '#6a35a8',
+  gambler: '#7a4a1c',
+  blackout: '#101830',
+};
+
+export function drawSurpriseRoom(
+  ctx: CanvasRenderingContext2D,
+  room: SurpriseRoom,
+  elapsed: number,
+  /** The hero as the dark mirror shows them. */
+  reflection?: HTMLCanvasElement
+): void {
   const awake = room.phase === 'fight';
   ctx.save();
   ctx.globalAlpha = awake ? 0.14 + Math.sin(elapsed * 5) * 0.05 : 0.1;
-  ctx.fillStyle = room.kind === 'trapped_soul' ? '#2f6f9c' : PALETTE_HEX.crimson;
+  ctx.fillStyle = ROOM_LIGHT[room.kind] ?? PALETTE_HEX.crimson;
   ctx.fillRect(16, 32, 288, 128);
   ctx.restore();
   if (room.kind === 'trapped_soul') drawSoul(ctx, room, elapsed);
+  if (room.kind === 'mirror') drawMirror(ctx, room, elapsed, reflection);
+  if (room.kind === 'gambler') drawGambler(ctx, room, elapsed);
+}
+
+/** A tall mirror on clawed feet. Once the shadow is out, the frame stands empty over its glass. */
+function drawMirror(
+  ctx: CanvasRenderingContext2D,
+  room: SurpriseRoom,
+  elapsed: number,
+  reflection?: HTMLCanvasElement
+): void {
+  const x = 160;
+  const top = 40;
+  const whole = room.phase === 'waiting';
+  ctx.save();
+  ctx.fillStyle = 'rgba(13, 8, 20, 0.55)';
+  dot(ctx, x - 20, top + 47, 40, 5);
+  if (whole) {
+    ctx.globalAlpha = 0.14 + Math.sin(elapsed * 2.2) * 0.05;
+    ctx.fillStyle = PALETTE_HEX.violet;
+    ctx.beginPath();
+    ctx.ellipse(x, top + 24, 32, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // Frame: an arch in three shades, with a jewel at the top and claws below
+  ctx.fillStyle = PALETTE_HEX.ink;
+  dot(ctx, x - 17, top + 5, 34, 44);
+  dot(ctx, x - 13, top + 1, 26, 6);
+  dot(ctx, x - 7, top - 3, 14, 6);
+  ctx.fillStyle = '#4b3a63';
+  dot(ctx, x - 16, top + 6, 32, 42);
+  dot(ctx, x - 12, top + 2, 24, 5);
+  ctx.fillStyle = '#7d6a9c';
+  dot(ctx, x - 16, top + 6, 2, 42);
+  dot(ctx, x - 12, top + 2, 24, 1);
+  dot(ctx, x - 6, top - 2, 12, 4);
+  ctx.fillStyle = '#c92a3e';
+  dot(ctx, x - 2, top - 1, 4, 3);
+  ctx.fillStyle = '#ff8a94';
+  dot(ctx, x - 2, top - 1, 1, 1);
+  for (const side of [-1, 1]) {
+    for (const row of [14, 26, 38]) {
+      ctx.fillStyle = '#b9a4d8';
+      dot(ctx, x + side * 14 - 1, top + row, 2, 2);
+    }
+    ctx.fillStyle = PALETTE_HEX.ink;
+    dot(ctx, x + side * 15 - 4, top + 46, 8, 5);
+    ctx.fillStyle = '#7d6a9c';
+    dot(ctx, x + side * 15 - 3, top + 47, 6, 2);
+  }
+  // Glass
+  ctx.fillStyle = PALETTE_HEX.ink;
+  dot(ctx, x - 12, top + 7, 24, 39);
+  if (whole) {
+    ctx.fillStyle = '#1b1236';
+    dot(ctx, x - 11, top + 8, 22, 37);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x - 11, top + 8, 22, 37);
+    ctx.clip();
+    if (reflection) {
+      // It breathes a little slower than the hero does
+      const late = Math.round(Math.sin(elapsed * 1.3) * 0.8);
+      ctx.drawImage(reflection, Math.round(x - reflection.width / 2), Math.round(top + 45 - reflection.height * 0.86 + late));
+    }
+    ctx.fillStyle = 'rgba(201, 184, 255, 0.16)';
+    const slide = ((elapsed * 9) % 60) - 12;
+    for (let row = 0; row < 37; row++) dot(ctx, x - 11 + slide - row * 0.5, top + 8 + row, 5, 1);
+    ctx.restore();
+  } else {
+    // Splinters left in the frame, and the rest on the floor
+    ctx.fillStyle = '#5d4a86';
+    for (const [sx, sy, w, h] of [[-11, 8, 5, 3], [-11, 11, 2, 6], [6, 8, 5, 2], [9, 10, 2, 8], [-11, 41, 7, 4], [5, 42, 6, 3]]) {
+      dot(ctx, x + sx, top + sy, w, h);
+    }
+    for (let i = 0; i < 16; i++) {
+      ctx.fillStyle = i % 3 === 0 ? '#c9b8ff' : '#5d4a86';
+      const size = 1 + Math.floor(noise(7, i + 50) * 3);
+      dot(ctx, x + (noise(7, i) - 0.5) * 66, top + 50 + noise(7, i + 20) * 18, size, Math.max(1, size - 1));
+    }
+  }
+  ctx.restore();
+}
+
+/** Which squares of a die's 3 by 3 face carry a pip. */
+const PIPS: Record<number, readonly (readonly [number, number])[]> = {
+  1: [[1, 1]],
+  2: [[0, 0], [2, 2]],
+  3: [[0, 0], [1, 1], [2, 2]],
+  4: [[0, 0], [2, 0], [0, 2], [2, 2]],
+  5: [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]],
+  6: [[0, 0], [2, 0], [0, 1], [2, 1], [0, 2], [2, 2]],
+};
+
+function drawDie(ctx: CanvasRenderingContext2D, x: number, y: number, face: number, his: boolean): void {
+  ctx.fillStyle = PALETTE_HEX.ink;
+  dot(ctx, x - 7, y - 7, 14, 15);
+  ctx.fillStyle = his ? '#7c1f30' : '#b9b09a';
+  dot(ctx, x - 6, y - 6, 12, 13);
+  ctx.fillStyle = his ? '#c92a3e' : PALETTE_HEX.bone;
+  dot(ctx, x - 6, y - 6, 12, 11);
+  ctx.fillStyle = his ? '#ffe3c2' : PALETTE_HEX.ink;
+  for (const [px, py] of PIPS[face]) dot(ctx, x - 5 + px * 4, y - 5 + py * 3.5, 2, 2);
+}
+
+/** A dead man in a wide hat behind a small table. He leaves when the dice are his again. */
+function drawGambler(ctx: CanvasRenderingContext2D, room: SurpriseRoom, elapsed: number): void {
+  const x = 160;
+  const y = 84;
+  const roll = room.roll;
+  const here = room.phase === 'waiting' || Boolean(roll);
+  const tumbling = Boolean(roll && roll.time < DICE_TUMBLE_SECONDS);
+  ctx.save();
+  if (here) {
+    const bob = Math.round(Math.sin(elapsed * 1.8));
+    const top = y - 38 + bob;
+    // Coat
+    ctx.fillStyle = PALETTE_HEX.ink;
+    dot(ctx, x - 14, top + 18, 28, 26);
+    dot(ctx, x - 11, top + 15, 22, 5);
+    ctx.fillStyle = '#3a2233';
+    dot(ctx, x - 13, top + 19, 26, 24);
+    ctx.fillStyle = '#58304a';
+    dot(ctx, x - 10, top + 16, 20, 4);
+    dot(ctx, x - 13, top + 19, 4, 20);
+    ctx.fillStyle = '#1c1020';
+    dot(ctx, x - 3, top + 18, 6, 24);
+    ctx.fillStyle = PALETTE_HEX.gold;
+    for (const row of [22, 27, 32]) dot(ctx, x - 5, top + row, 1, 2);
+    // Skull
+    ctx.fillStyle = PALETTE_HEX.ink;
+    dot(ctx, x - 7, top + 5, 14, 12);
+    ctx.fillStyle = PALETTE_HEX.bone;
+    dot(ctx, x - 6, top + 5, 12, 8);
+    dot(ctx, x - 4, top + 13, 8, 3);
+    ctx.fillStyle = '#b9b09a';
+    dot(ctx, x + 4, top + 6, 2, 7);
+    ctx.fillStyle = PALETTE_HEX.ink;
+    dot(ctx, x - 5, top + 8, 4, 4);
+    dot(ctx, x + 1, top + 8, 4, 4);
+    dot(ctx, x - 1, top + 12, 2, 1);
+    for (const tooth of [-3, -1, 1, 3]) dot(ctx, x + tooth, top + 14, 1, 2);
+    ctx.fillStyle = tumbling || elapsed % 3.7 > 0.12 ? PALETTE_HEX.gold : PALETTE_HEX.ink;
+    dot(ctx, x - 4 + (tumbling ? 1 : 0), top + 9, 2, 2);
+    dot(ctx, x + 2 + (tumbling ? 1 : 0), top + 9, 2, 2);
+    // Hat, low over the eyes
+    ctx.fillStyle = PALETTE_HEX.ink;
+    dot(ctx, x - 15, top + 2, 30, 5);
+    dot(ctx, x - 8, top - 7, 16, 10);
+    ctx.fillStyle = '#2b1b2e';
+    dot(ctx, x - 14, top + 3, 28, 3);
+    dot(ctx, x - 7, top - 6, 14, 9);
+    ctx.fillStyle = '#58304a';
+    dot(ctx, x - 7, top - 6, 14, 1);
+    dot(ctx, x - 14, top + 3, 28, 1);
+    ctx.fillStyle = PALETTE_HEX.crimson;
+    dot(ctx, x - 7, top, 14, 2);
+  }
+  // Table with a worn cloth
+  ctx.fillStyle = 'rgba(13, 8, 20, 0.55)';
+  dot(ctx, x - 25, y + 22, 50, 4);
+  ctx.fillStyle = PALETTE_HEX.ink;
+  dot(ctx, x - 26, y - 1, 52, 18);
+  dot(ctx, x - 23, y + 16, 6, 9);
+  dot(ctx, x + 17, y + 16, 6, 9);
+  ctx.fillStyle = '#6b2435';
+  dot(ctx, x - 25, y, 50, 12);
+  ctx.fillStyle = '#8a3145';
+  dot(ctx, x - 25, y, 50, 1);
+  ctx.fillStyle = '#4a1826';
+  dot(ctx, x - 25, y + 12, 50, 4);
+  ctx.fillStyle = '#b98a2e';
+  for (let i = 0; i < 13; i++) dot(ctx, x - 24 + i * 4, y + 14, 2, 2);
+  ctx.fillStyle = '#7a4d2b';
+  dot(ctx, x - 22, y + 17, 4, 7);
+  dot(ctx, x + 18, y + 17, 4, 7);
+  if (here) {
+    ctx.fillStyle = PALETTE_HEX.ink;
+    dot(ctx, x - 25, y - 3, 9, 6);
+    dot(ctx, x + 16, y - 3, 9, 6);
+    ctx.fillStyle = PALETTE_HEX.bone;
+    for (const side of [-24, 17]) for (let i = 0; i < 3; i++) dot(ctx, x + side + i * 3 - (side < 0 ? 0 : 1), y - 2, 2, 4);
+    // Gold already on the table
+    ctx.fillStyle = PALETTE_HEX.gold;
+    for (const [cx, cy] of [[-21, 7], [-18, 7], [-20, 4], [18, 7]]) dot(ctx, x + cx, y + cy, 3, 2);
+    const flicker = Math.floor(elapsed * 14);
+    [roll?.his ?? 6, roll?.yours ?? 1].forEach((face, i) => {
+      const side = i === 0 ? -1 : 1;
+      const t = roll ? Math.min(1, roll.time / DICE_TUMBLE_SECONDS) : 1;
+      const hop = Math.abs(Math.sin(t * Math.PI * 3)) * 18 * (1 - t);
+      const shown = tumbling ? 1 + Math.floor(noise(flicker, i) * 6) : face;
+      drawDie(ctx, x + side * (9 + (1 - t) * 4), y + 4 - hop, shown, i === 0);
+    });
+  }
+  if (roll && !tumbling) {
+    const won = isDiceWin(roll);
+    drawMiniText(ctx, `HIM ${roll.his}`, x - 41, y + 2, won ? '#9ea2b8' : PALETTE_HEX.crimson, true);
+    drawMiniText(ctx, `YOU ${roll.yours}`, x + 41, y + 2, won ? PALETTE_HEX.gold : '#9ea2b8', true);
+  } else if (here && !roll) {
+    const left = room.throwsLeft ?? 0;
+    drawMiniText(ctx, `${left} ${left === 1 ? 'THROW' : 'THROWS'} LEFT`, x, y + 34, '#d6cfe3', true);
+  }
+  ctx.restore();
 }
 
 /** Half the width of each row of the soul, from the hood down to the tail. */

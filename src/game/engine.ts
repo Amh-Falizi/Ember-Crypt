@@ -301,31 +301,46 @@ import {
   stepSpecialVisuals,
 } from './specialFxRenderer';
 import {
+  addCharge,
+  BELL_CHARGE,
   blocksAttack,
   chargeSpecial,
   createSpecialState,
   getLeapHeight,
+  getSpecialPower,
   isVanished,
   LEAP_SECONDS,
   SPECIAL_BUFFER_SECONDS,
   SPECIAL_DEFS,
   SPECIAL_FULL,
+  SpecialFx,
   SpecialFxEvent,
+  SpecialPower,
   stepSpecial,
   VANISH_SPEED,
 } from './specials';
 import {
   addSurpriseDoor,
+  clearDiceTable,
   createSurprisePedestals,
+  createSurpriseRoom,
+  DICE_BLOOD_PRICE,
+  DiceRoll,
+  getMirrorSpot,
+  getUpgradeGift,
   getSurpriseFoeLimit,
   getSurpriseGold,
   getSurpriseSpawnSeconds,
+  isDiceWin,
   planSurpriseFight,
   SOUL_BLOOD_PRICE,
+  startsAtOnce,
+  stepDice,
   SURPRISE_DEFS,
   SurpriseKind,
   SurpriseRoom,
   SURVIVE_SECONDS,
+  throwDice,
 } from './surpriseRooms';
 import { getTyrantPhase, stepEmberTyrant } from './tyrant';
 import {
@@ -368,6 +383,15 @@ import {
   SpriteBank,
   SpriteVariant,
 } from './sprites';
+import { Rumble, RumbleKind } from './rumble';
+import { getShadowCanvas } from './mirrorSprite';
+import {
+  isInMirrorCut,
+  MIRROR_CUT_RADIUS,
+  MIRROR_QUAKE_RADIUS,
+  MIRROR_STRIKE_SECONDS,
+  stepMirror,
+} from './mirrorFoe';
 import { BOSS_FRAME, FOE_FRAME, getFoeHeight, getFoeSprite, type FoeFrame, type FoePose } from './foeSprites';
 
 const DEFEAT_DURATION_SECONDS = 2.6;
@@ -379,7 +403,7 @@ const GAMEOVER_REVEAL_SECONDS = 0.55;
 /** What the renderer needs to know about an enemy, from the solo world or a co-op snapshot. */
 type FoeDrawData = Pick<
   EnemyEntity,
-  'id' | 'kind' | 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX' | 'shieldAngle' | 'swingTimer' | 'fuseTimer'
+  'id' | 'kind' | 'state' | 'stateTimer' | 'hopPhase' | 'facingLeft' | 'aimX' | 'aimY' | 'heroClass' | 'heroSlot' | 'shieldAngle' | 'swingTimer' | 'fuseTimer'
 > & { lunging: boolean };
 
 /** How long the shieldbearer's cut mark shows, from the moment he hits. */
@@ -392,6 +416,18 @@ const FOE_FOLLOW_SECONDS = 0.28;
 
 /** A vanished Rogue stays faintly visible, so the player does not lose track. */
 const VANISHED_ALPHA = 0.28;
+const BLACKOUT_LIGHT_RADIUS = 58;
+const SPECIAL_RUMBLES: Partial<Record<SpecialFx, RumbleKind>> = {
+  ready: 'hit',
+  slam: 'heavy',
+  aftershock: 'heavy',
+  vanish: 'hit',
+  strike: 'heavy',
+  ring: 'heavy',
+  rain: 'hurt',
+};
+
+const getHeadHeight = (kind: Exclude<EnemyKind, 'boss'>) => (kind === 'mirrorShade' ? 26 : getFoeHeight(kind));
 
 function getFacing(angle: number): 'down' | 'up' | 'left' | 'right' {
   const x = Math.cos(angle);
@@ -475,6 +511,9 @@ interface EnemyEntity {
   detonated?: boolean;
   chain?: number;
   chargeFrom?: { x: number; y: number; dt: number };
+  heroClass?: ClassId;
+  heroSlot?: number;
+  quaking?: boolean;
 }
 
 interface PropEntity {
@@ -658,6 +697,7 @@ export class EmberCryptEngine {
   private tyrantDark = 0;
   private inMerchantRoom = false;
   private surprise: SurpriseRoom | null = null;
+  private roomDark = 0;
   private special = createSpecialState();
   private specialVisuals: SpecialVisual[] = [];
   private activeCurses: CurseId[] = [];
@@ -713,6 +753,7 @@ export class EmberCryptEngine {
   private screenShake: ScreenShakeMode = DEFAULT_USER_SETTINGS.screenShake;
   private hitFlashes = DEFAULT_USER_SETTINGS.hitFlashes;
   private damageNumbers = DEFAULT_USER_SETTINGS.damageNumbers;
+  private rumble = new Rumble();
   private directionalPointers = DEFAULT_USER_SETTINGS.directionalPointers;
   private storyText = DEFAULT_USER_SETTINGS.storyText;
   private touchControlsMode: TouchControlsMode = DEFAULT_USER_SETTINGS.touchControlsMode;
@@ -946,6 +987,7 @@ export class EmberCryptEngine {
     this.screenShake = sanitizeScreenShakeMode(records.screenShake);
     this.hitFlashes = records.hitFlashes ?? DEFAULT_USER_SETTINGS.hitFlashes;
     this.damageNumbers = records.damageNumbers ?? DEFAULT_USER_SETTINGS.damageNumbers;
+    this.rumble.enabled = records.vibration ?? DEFAULT_USER_SETTINGS.vibration;
     this.directionalPointers =
       records.directionalPointers ?? DEFAULT_USER_SETTINGS.directionalPointers;
     this.storyText = records.storyText ?? DEFAULT_USER_SETTINGS.storyText;
@@ -1345,6 +1387,7 @@ export class EmberCryptEngine {
           );
           this.spawnBurst(ev.x, ev.y, ev.crit ? 12 : ev.heavy ? 8 : 5, ev.crit ? PALETTE_HEX.gold : ev.color, ev.crit ? 68 : 52);
           if (ev.crit) {
+            if (ev.playerId) this.buzz('tap', ev.playerId);
             this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.28);
             this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
             this.audio.sfxCrit();
@@ -1365,6 +1408,7 @@ export class EmberCryptEngine {
           this.spawnBurst(ev.x, ev.y, ev.kind === 'boss' ? 28 : 14, c, 70);
           this.audio.sfxEnemyPop();
           if (ev.kind === 'boss') {
+            this.buzz('heavy');
             const bKind = ev.bossKind ?? this.activeBossKind ?? 'crypt_knight';
             // Wardens beaten together also count towards the Tyrant's door
             if (this.isLocalCoop) this.recordBossDefeat(bKind, ev.x, ev.y);
@@ -1410,6 +1454,7 @@ export class EmberCryptEngine {
         case 'hurt':
           this.spawnBurst(ev.x, ev.y, 10, PALETTE_HEX.crimson, 62);
           this.spawnFloatText(`-${ev.amount}`, ev.x, ev.y - 10, PALETTE_HEX.crimson);
+          this.buzz('hurt', ev.playerId);
           if (ev.playerId === this.coopPlayerId) {
             this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.5);
             this.audio.sfxHurt();
@@ -1608,6 +1653,7 @@ export class EmberCryptEngine {
             );
           } else if (ev.surprise) {
             const def = SURPRISE_DEFS[ev.surprise];
+            this.discoverRoom(ev.surprise);
             this.merchantBubble = null;
             this.whisperedShrineIds.clear();
             this.showStoryBanner('biome', 'biome', def.name, def.line, def.accent, 3.6);
@@ -1746,13 +1792,24 @@ export class EmberCryptEngine {
             this.spawnBurst(ev.chest.x, ev.chest.y - 6, 26, PALETTE_HEX.gold, 80, 2);
             this.audio.sfxChestOpen();
           }
+          if (ev.mirror) {
+            this.storyBanner = null;
+            this.playMirrorBreak();
+          }
           this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.5);
           this.audio.sfxAmbush();
+          break;
+        case 'dice':
+          this.playDiceFx(ev, ev.won);
+          break;
+        case 'grand_finish':
+          if (this.isLocalCoop) this.announceFeat('grand_finish');
           break;
         case 'countdown':
           this.audio.sfxCountdown();
           break;
         case 'surprise_done':
+          if (this.isLocalCoop) this.celebrateRoom(ev.kind);
           for (const at of ev.fallen) this.spawnBurst(at.x, at.y, 10, PALETTE_HEX.bone, 60);
           break;
         case 'soul':
@@ -2683,7 +2740,7 @@ export class EmberCryptEngine {
     this.activePowerUp = null;
     this.inMerchantRoom = false;
     this.surprise = saved.surprise
-      ? { kind: saved.surprise.kind, phase: saved.surprise.done ? 'done' : 'waiting', timer: 0 }
+      ? createSurpriseRoom(saved.surprise.kind, saved.surprise)
       : null;
     this.special = createSpecialState(saved.specialCharge);
     this.specialVisuals = [];
@@ -2933,7 +2990,13 @@ export class EmberCryptEngine {
       endlessActive: this.endlessActive,
       inMerchantRoom: this.inMerchantRoom,
       ...(this.surprise
-        ? { surprise: { kind: this.surprise.kind, done: this.surprise.phase === 'done' } }
+        ? {
+            surprise: {
+              kind: this.surprise.kind,
+              done: this.surprise.phase === 'done',
+              throwsLeft: this.surprise.throwsLeft,
+            },
+          }
         : {}),
       specialCharge: this.special.charge,
       ...(this.mode === 'upgrade' && this.upgradeChoices.length > 0
@@ -3142,6 +3205,28 @@ export class EmberCryptEngine {
     this.emitHud();
   }
 
+  public setVibration(enabled: boolean): void {
+    this.rumble.enabled = Boolean(enabled);
+    this.persistRecords();
+    this.audio.unlock();
+    this.audio.sfxMenuClick();
+    this.buzz('hurt');
+    this.emitHud();
+  }
+
+  /** Shakes what the solo player, or one co-op hero, is holding. */
+  private buzz(kind: RumbleKind, playerId?: string): void {
+    if (this.isCoop && this.isLocalCoop) {
+      for (const [id, device] of this.localPlayerDevices) {
+        if (!playerId || id === playerId) this.rumble.play(device, kind);
+      }
+    } else if (this.isCoop && playerId && playerId !== this.coopPlayerId) {
+      return;
+    } else if (this.lastInput !== 'keys') {
+      this.rumble.play(this.lastInput === 'pad' ? this.lastPad : 'touch', kind);
+    }
+  }
+
   public setDirectionalPointers(enabled: boolean): void {
     this.directionalPointers = Boolean(enabled);
     this.persistRecords();
@@ -3186,7 +3271,9 @@ export class EmberCryptEngine {
     const pedestals = (this.isCoop ? this.netSnapshot?.pedestals : this.pedestals) ?? [];
     // The chest and the soul explain themselves
     const unsold = pedestals.filter(
-      (pk) => !pk.purchased && pk.kind !== 'chest' && pk.kind !== 'soul_free' && pk.kind !== 'soul_take'
+      (pk) =>
+        !pk.purchased &&
+        !['chest', 'soul_free', 'soul_take', 'mirror', 'stake_gold', 'stake_blood'].includes(pk.kind)
     );
     const step = this.guide.step;
     // Not the hero's position: a hit or a new room moves that too
@@ -3237,6 +3324,7 @@ export class EmberCryptEngine {
     this.screenShake = DEFAULT_USER_SETTINGS.screenShake;
     this.hitFlashes = DEFAULT_USER_SETTINGS.hitFlashes;
     this.damageNumbers = DEFAULT_USER_SETTINGS.damageNumbers;
+    this.rumble.enabled = DEFAULT_USER_SETTINGS.vibration;
     this.directionalPointers = DEFAULT_USER_SETTINGS.directionalPointers;
     this.storyText = DEFAULT_USER_SETTINGS.storyText;
     this.touchControlsMode = DEFAULT_USER_SETTINGS.touchControlsMode;
@@ -3461,6 +3549,7 @@ export class EmberCryptEngine {
           screenShake: this.screenShake,
           hitFlashes: this.hitFlashes,
           damageNumbers: this.damageNumbers,
+          vibration: this.rumble.enabled,
           directionalPointers: this.directionalPointers,
           touchControlsMode: this.touchControlsMode,
           textSize: this.textSize,
@@ -3518,6 +3607,7 @@ export class EmberCryptEngine {
       screenShake: this.screenShake,
       hitFlashes: this.hitFlashes,
       damageNumbers: this.damageNumbers,
+      vibration: this.rumble.enabled,
       directionalPointers: this.directionalPointers,
       storyText: this.storyText,
       touchControlsMode: this.touchControlsMode,
@@ -4573,7 +4663,8 @@ export class EmberCryptEngine {
 
   private enterSurpriseRoom(kind: SurpriseKind): void {
     const def = SURPRISE_DEFS[kind];
-    this.surprise = { kind, phase: 'waiting', timer: 0 };
+    this.surprise = createSurpriseRoom(kind);
+    this.discoverRoom(kind);
     this.enemies = [];
     this.pendingSpawns = [];
     this.pendingSpawnModifiers = [];
@@ -4586,7 +4677,7 @@ export class EmberCryptEngine {
     this.activeBossName = 'CRYPT KNIGHT';
     this.pedestals = createSurprisePedestals(kind, this.stats.coins, 1, () => this.nextId++);
     this.waveCheckpoint = null;
-    if (kind === 'survival') {
+    if (startsAtOnce(kind)) {
       this.applyWaveLayout(this.wave % 5 === 0 ? this.wave + 1 : this.wave);
       this.startSurpriseFight(this.surprise);
     } else {
@@ -4625,7 +4716,15 @@ export class EmberCryptEngine {
     this.audio.sfxAmbush();
   }
 
+  private discoverRoom(kind: SurpriseKind): void {
+    if (this.progression.discoveredRooms.includes(kind)) return;
+    this.progression.discoveredRooms.push(kind);
+    saveProgression(this.progression);
+  }
+
   private updateSurprise(room: SurpriseRoom, dt: number): void {
+    const landed = stepDice(room, dt);
+    if (landed) this.settleDice(room, landed);
     if (room.phase !== 'fight') return;
     if (room.kind === 'survival') {
       const before = Math.ceil(room.timer);
@@ -4641,7 +4740,13 @@ export class EmberCryptEngine {
       const living = this.enemies.filter((e) => e.dyingTimer <= 0).length;
       if (this.spawnTimer <= 0 && living < getSurpriseFoeLimit(room.kind, this.wave, 1)) {
         const mod = this.pendingSpawnModifiers.shift();
-        this.spawnEnemy(this.pendingSpawns.shift()!, undefined, undefined, undefined, mod?.isElite);
+        const kind = this.pendingSpawns.shift()!;
+        const at = kind === 'mirrorShade' ? getMirrorSpot(0, 1) : undefined;
+        this.spawnEnemy(kind, at?.x, at?.y, undefined, mod?.isElite);
+        if (at) {
+          Object.assign(this.enemies[this.enemies.length - 1], { heroClass: this.selectedClass, heroSlot: 0, cooldown: 1.2 });
+          this.spawnBurst(at.x, at.y, 26, PALETTE_HEX.violet, 90, 2);
+        }
         this.spawnTimer = getSurpriseSpawnSeconds(room.kind);
       }
       return;
@@ -4666,7 +4771,7 @@ export class EmberCryptEngine {
     }
     this.projectiles = this.projectiles.filter((pr) => pr.owner !== 'enemy');
 
-    const gold = getSurpriseGold(this.wave);
+    const gold = getSurpriseGold(this.wave, room.kind);
     for (let i = 0; i < 6; i++) this.spawnPickup('coin', 160, 96, Math.ceil(gold / 6));
     const relics =
       room.kind === 'cursed_chest'
@@ -4685,22 +4790,64 @@ export class EmberCryptEngine {
     }
     this.openSoloDoors();
     this.waveBannerText = def.done;
+    this.celebrateRoom(room.kind);
+    if (room.kind === 'mirror') this.triggerLevelUp(`mirror:${this.wave}`);
+    else this.saveCurrentSoloCheckpoint();
+    this.emitHud();
+  }
+
+  private celebrateRoom(kind: SurpriseKind): void {
+    if (kind === 'survival') this.announceFeat('last_standing');
+    if (kind === 'mirror') this.announceFeat('mirror_breaker');
+  }
+
+  private settleDice(room: SurpriseRoom, roll: DiceRoll): void {
+    const won = isDiceWin(roll);
+    if (roll.stake === 'gold') {
+      this.stats.coins = Math.max(0, this.stats.coins + (won ? roll.cost : -roll.cost));
+    } else if (won) {
+      this.special.charge = SPECIAL_FULL;
+      this.spawnPowerUpPickup(rollPowerUpDrop('boss', 0) ?? 'fury', 160, 128);
+    } else {
+      this.stats.hp = Math.max(1, this.stats.hp - DICE_BLOOD_PRICE);
+      this.pFlashTimer = 0.18;
+    }
+    this.pedestals = clearDiceTable(room, this.pedestals, this.stats.coins, () => this.nextId++);
+    this.playDiceFx(roll, won);
     this.saveCurrentSoloCheckpoint();
     this.emitHud();
+  }
+
+  /** The dice leave the hand, or, once `won` is known, come to rest. */
+  private playDiceFx({ stake, cost }: Pick<DiceRoll, 'stake' | 'cost'>, won?: boolean): void {
+    if (won === undefined) {
+      this.audio.sfxDice();
+      return;
+    }
+    const prize = stake === 'gold' ? `${cost} GOLD` : won ? 'POWER' : '1 HEART';
+    const color = won ? PALETTE_HEX.gold : PALETTE_HEX.crimson;
+    this.spawnFloatText(`${won ? '+' : '-'} ${prize}`, 160, 66, color);
+    this.spawnBurst(160, 92, won ? 26 : 14, color, won ? 90 : 50, 2);
+    if (won) this.audio.sfxDiceWon();
+    else this.audio.sfxDiceLost();
+  }
+
+  /** A hero without the health to pay is turned away. */
+  private denyWeak(pk: MerchantPedestal, price: number): boolean {
+    if (this.stats.hp > price) return false;
+    pk.progress = 0;
+    if (!this.pedestalDeniedCooldown.has(pk.id)) {
+      this.pedestalDeniedCooldown.set(pk.id, 0.9);
+      this.audio.sfxDenied();
+      this.spawnFloatText('TOO WEAK', pk.x, pk.y - 14, PALETTE_HEX.crimson);
+    }
+    return true;
   }
 
   /** The two ways to deal with the trapped soul. Returns false when the hero cannot pay. */
   private chooseSoul(pk: MerchantPedestal, room: SurpriseRoom): boolean {
     if (pk.kind === 'soul_free') {
-      if (this.stats.hp <= SOUL_BLOOD_PRICE) {
-        pk.progress = 0;
-        if (!this.pedestalDeniedCooldown.has(pk.id)) {
-          this.pedestalDeniedCooldown.set(pk.id, 0.9);
-          this.audio.sfxDenied();
-          this.spawnFloatText('TOO WEAK', pk.x, pk.y - 14, PALETTE_HEX.crimson);
-        }
-        return false;
-      }
+      if (this.denyWeak(pk, SOUL_BLOOD_PRICE)) return false;
       this.stats.hp -= SOUL_BLOOD_PRICE;
       this.pFlashTimer = 0.18;
     } else {
@@ -4731,6 +4878,7 @@ export class EmberCryptEngine {
     });
     this.spawnFloatText(freed ? 'FREE AT LAST' : 'DEVOURED', 160, 62, accent);
     if (freed) {
+      this.announceFeat('soul_mercy');
       this.audio.sfxSoulFreed();
     } else {
       this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.6);
@@ -4739,7 +4887,7 @@ export class EmberCryptEngine {
   }
 
   private updateSoloPedestals(dt: number): void {
-    if (this.pedestals.length === 0) return;
+    if (this.pedestals.length === 0 || this.surprise?.roll) return;
     for (const [id, cd] of this.pedestalDeniedCooldown.entries()) {
       const nextCd = cd - dt;
       if (nextCd <= 0) this.pedestalDeniedCooldown.delete(id);
@@ -4801,6 +4949,12 @@ export class EmberCryptEngine {
     }
   }
 
+  private playMirrorBreak(): void {
+    this.spawnBurst(160, 66, 34, '#c9b8ff', 120, 2);
+    this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.4);
+    this.audio.sfxMirrorBreak();
+  }
+
   private completeSoloPedestalPurchase(pk: MerchantPedestal): boolean {
     if (pk.kind === 'chest' && this.surprise) {
       pk.purchased = true;
@@ -4810,6 +4964,17 @@ export class EmberCryptEngine {
       this.startSurpriseFight(this.surprise);
       this.storyBanner = null;
       this.waveBannerText = 'THEY ARE AWAKE';
+      this.waveBannerTimer = 1.8;
+      this.emitHud();
+      return true;
+    }
+
+    if (pk.kind === 'mirror' && this.surprise) {
+      this.pedestals = [];
+      this.playMirrorBreak();
+      this.startSurpriseFight(this.surprise);
+      this.storyBanner = null;
+      this.waveBannerText = 'IT STEPS OUT';
       this.waveBannerTimer = 1.8;
       this.emitHud();
       return true;
@@ -4844,6 +5009,16 @@ export class EmberCryptEngine {
 
     if ((pk.kind === 'soul_free' || pk.kind === 'soul_take') && this.surprise) {
       return this.chooseSoul(pk, this.surprise);
+    }
+
+    if ((pk.kind === 'stake_gold' || pk.kind === 'stake_blood') && this.surprise) {
+      const stake = pk.kind === 'stake_gold' ? 'gold' : 'blood';
+      if (stake === 'blood' && this.denyWeak(pk, DICE_BLOOD_PRICE)) return false;
+      pk.progress = 0;
+      throwDice(this.surprise, stake, pk.cost, this.seededRng(`dice:${this.wave}:${this.surprise.throwsLeft}`));
+      this.playDiceFx({ stake, cost: pk.cost });
+      this.emitHud();
+      return true;
     }
 
     if (pk.kind === 'reroll') {
@@ -5244,11 +5419,15 @@ export class EmberCryptEngine {
     stepSpecial(
       this.special,
       this.selectedClass,
-      { x: this.px, y: this.py, damage: derived.slashDamage, attackPressed: striking },
+      { x: this.px, y: this.py, damage: derived.slashDamage, attackPressed: striking, power: this.getSpecialPower() },
       dt,
       {
         foes: this.enemies.filter((e) => !(e.spawnAnimTimer && e.spawnAnimTimer > 0)),
-        hit: (e, amount, kx, ky, color, crit) => this.damageEnemy(e, amount, kx, ky, color, crit, false),
+        hit: (e, amount, kx, ky, color, crit) => {
+          if (this.damageEnemy(e, amount, kx, ky, color, crit, false) && e.kind === 'boss') {
+            this.announceFeat('grand_finish');
+          }
+        },
         shield: (seconds) => {
           this.invulnTimer = Math.max(this.invulnTimer, seconds);
         },
@@ -5282,10 +5461,16 @@ export class EmberCryptEngine {
   }
 
   private gainSpecial(killed: boolean, direct: boolean): void {
-    if (chargeSpecial(this.special, { killed, direct })) {
-      this.playSpecialFx({ fx: 'ready', x: this.px, y: this.py });
-      this.emitHud();
-    }
+    if (chargeSpecial(this.special, { killed, direct }, this.getSpecialPower())) this.onSpecialReady();
+  }
+
+  private getSpecialPower(): SpecialPower {
+    return getSpecialPower(this.stats.upgrades, this.relics);
+  }
+
+  private onSpecialReady(): void {
+    this.playSpecialFx({ fx: 'ready', x: this.px, y: this.py });
+    this.emitHud();
   }
 
   /** Draws and sounds a special move, for the solo hero or for one of the co-op heroes. */
@@ -5304,6 +5489,8 @@ export class EmberCryptEngine {
         this.attackAnimHand = undefined;
       }
     };
+    const rumble = SPECIAL_RUMBLES[ev.fx];
+    if (rumble) this.buzz(rumble, playerId);
     switch (ev.fx) {
       case 'ready': {
         const classId = playerId
@@ -5325,6 +5512,12 @@ export class EmberCryptEngine {
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.07);
         shake(0.9);
         this.audio.sfxSpecial('knight');
+        break;
+      case 'aftershock':
+        this.shockwaveRing(ev.x, ev.y, ev.radius ?? 70, PALETTE_HEX.ember);
+        this.spawnBurst(ev.x, ev.y, 18, PALETTE_HEX.gold, 130, 2);
+        shake(0.6);
+        this.audio.sfxLavaErupt();
         break;
       case 'vanish':
         this.audio.sfxSpecial('rogue');
@@ -6004,12 +6197,14 @@ export class EmberCryptEngine {
       this.audio.sfxEnemyPop();
       this.onEnemyKilled(e);
       if (e.kind === 'boss') {
+        this.buzz('heavy');
         this.syncMusicState();
       }
       return true;
     }
 
     if (isCrit) {
+      if (fromPlayerDirect) this.buzz('tap');
       this.audio.sfxCrit();
     } else {
       this.audio.sfxHit();
@@ -6259,12 +6454,18 @@ export class EmberCryptEngine {
       this.resetCombo();
     }
     this.audio.sfxHurt();
+    this.buzz('hurt');
     this.triggerThorns();
+    if (this.relics.includes('martyrs_bell') && this.stats.hp > 0) {
+      this.playRelicFx({ relicId: 'martyrs_bell', x: this.px, y: this.py });
+      if (addCharge(this.special, BELL_CHARGE)) this.onSpecialReady();
+    }
     this.spawnBurst(this.px, this.py, 12, PALETTE_HEX.crimson, 65);
     this.spawnFloatText(`-${amount}`, this.px, this.py - 10, PALETTE_HEX.crimson);
 
     if (this.stats.hp <= 0) {
       this.hitstopTimer = 0.14;
+      this.buzz('heavy');
       this.beginDefeatSequence(true);
       return;
     }
@@ -6307,7 +6508,8 @@ export class EmberCryptEngine {
 
   private updateLava(dt: number): void {
     // Periodic mid-wave eruptions that crack open with a clear telegraph before turning molten
-    this.lavaEruptTimer -= dt;
+    // Surprise rooms stay calm until their fight starts
+    if (!this.surprise || this.surprise.phase === 'fight') this.lavaEruptTimer -= dt;
     if (this.lavaEruptTimer <= 0) {
       this.lavaEruptTimer = 6.0 + Math.random() * 2.0;
       const spot = findRandomLavaEruptionSpot(
@@ -6701,6 +6903,38 @@ export class EmberCryptEngine {
         } else if (act?.type === 'beam') {
           if (isOnBeam(hero, e, act.to, WISP_BEAM_HALF_WIDTH + this.pRadius)) this.damagePlayer(e.damage, e.x, e.y);
           this.playFoeFx({ fx: 'beam', x: e.x, y: e.y, to: act.to });
+        }
+      } else if (e.kind === 'mirrorShade') {
+        const step = stepMirror(e, aimAt, dt, this.attackTokenCount < 3);
+        moveX = step.moveX;
+        moveY = step.moveY;
+        if (step.startedAttack) this.attackTokenCount += 1;
+        const act = step.action;
+        if (act?.type === 'cut') {
+          if (isInMirrorCut(e, act, { x: this.px, y: this.py })) this.damagePlayer(e.damage, e.x, e.y);
+          this.playFoeFx({ fx: 'mirror_cut', x: e.x, y: e.y, radius: act.radius, to: act.to });
+        } else if (act?.type === 'quake') {
+          if (Math.hypot(this.px - e.x, this.py - e.y) < act.radius) this.damagePlayer(e.damage + 1, e.x, e.y);
+          this.playFoeFx({ fx: 'mirror_quake', x: e.x, y: e.y, radius: act.radius });
+        } else if (act?.type === 'shots') {
+          for (const angle of act.angles) {
+            this.projectiles.push({
+              x: e.x + Math.cos(angle) * 10,
+              y: e.y + Math.sin(angle) * 10,
+              vx: Math.cos(angle) * act.speed,
+              vy: Math.sin(angle) * act.speed,
+              life: 2.6,
+              damage: 1,
+              angle,
+              owner: 'enemy',
+              style: act.style,
+              pierce: 0,
+              knockSpeed: 0,
+              hitEnemyIds: new Set(),
+            });
+          }
+          if (act.style === 'arrow') this.audio.sfxArrow();
+          else this.audio.sfxCastBolt();
         }
       } else if (e.kind === 'tombShade' || e.kind === 'sporecap' || e.kind === 'rimeRam') {
         const target = aimAt;
@@ -7816,7 +8050,9 @@ export class EmberCryptEngine {
       ctx.restore();
       drawMerchantKeeperImpl(ctx, MERCHANT_NPC_X, MERCHANT_NPC_Y, this.elapsedTime);
     }
-    if (this.surprise) drawSurpriseRoom(ctx, this.surprise, this.elapsedTime);
+    if (this.surprise) {
+      drawSurpriseRoom(ctx, this.surprise, this.elapsedTime, getShadowCanvas(this.getHeroIdleSprite('down')));
+    }
     drawSpecialGround(ctx, this.specialVisuals);
     this.drawPedestals(ctx, this.pedestals, this.stats.coins, [{ x: this.px, y: this.py }]);
 
@@ -8150,6 +8386,14 @@ export class EmberCryptEngine {
     // 14. Ambient biome-themed drifting particles (dust, embers, spores, snow)
     this.drawAmbientBiomeParticles(ctx, this.biome);
     this.drawTyrantDarkness(ctx, this.enemies, [{ x: this.px, y: this.py }], this.projectiles, this.lava);
+    this.drawBlackout(
+      ctx,
+      this.surprise,
+      this.enemies.filter((e) => e.dyingTimer <= 0),
+      [{ x: this.px, y: this.py }],
+      this.projectiles,
+      this.lava
+    );
 
     // 14b. Subtle directional chevrons for last 1-2 surviving enemies and open exit doors
     if (this.mode === 'playing' && this.directionalPointers) {
@@ -8344,6 +8588,44 @@ export class EmberCryptEngine {
     ]);
     // Warnings stay readable in the dark
     if (tyrant) drawFoeWarnings(ctx, [tyrant], this.elapsedTime);
+  }
+
+  /** The Lights Out room: only the heroes carry light, and the foes are pairs of eyes. */
+  private drawBlackout(
+    ctx: CanvasRenderingContext2D,
+    room: SurpriseRoom | null | undefined,
+    foes: readonly (Pick<
+      EnemyEntity,
+      'id' | 'kind' | 'state' | 'stateTimer' | 'x' | 'y' | 'aimX' | 'aimY' | 'isElite'
+    >)[],
+    heroes: readonly Vec2[],
+    shots: readonly Vec2[],
+    lava: readonly LavaPoolDef[]
+  ): void {
+    const dark = room?.kind === 'blackout' && room.phase === 'fight';
+    this.roomDark = room?.kind === 'blackout' ? Math.max(0, Math.min(1, this.roomDark + (dark ? 0.025 : -0.03))) : 0;
+    if (this.roomDark <= 0) return;
+    const light = BLACKOUT_LIGHT_RADIUS + Math.sin(this.elapsedTime * 9) * 1.5;
+    drawEmberDarkness(ctx, this.roomDark * 0.96, [
+      ...heroes.map((h) => ({ x: h.x, y: h.y, radius: light })),
+      ...shots.map((s) => ({ x: s.x, y: s.y, radius: 13 })),
+      ...lava.map((lv) => ({ x: lv.x + 8, y: lv.y + 8, radius: 20 })),
+    ]);
+    ctx.globalAlpha = this.roomDark;
+    for (const e of foes) {
+      if (heroes.some((h) => Math.hypot(h.x - e.x, h.y - e.y) < light - 12)) continue;
+      // Everything in here blinks, but never at the same time
+      if ((this.elapsedTime + e.id * 0.73) % 2.9 < 0.12) continue;
+      ctx.fillStyle = PALETTE_HEX.crimson;
+      ctx.fillRect(Math.round(e.x) - 4, Math.round(e.y) - 8, 3, 2);
+      ctx.fillRect(Math.round(e.x) + 2, Math.round(e.y) - 8, 3, 2);
+      ctx.fillStyle = PALETTE_HEX.gold;
+      ctx.fillRect(Math.round(e.x) - 3, Math.round(e.y) - 8, 1, 1);
+      ctx.fillRect(Math.round(e.x) + 3, Math.round(e.y) - 8, 1, 1);
+    }
+    ctx.globalAlpha = 1;
+    // Warnings stay readable in the dark
+    drawFoeWarnings(ctx, foes, this.elapsedTime);
   }
 
   private drawAmbientBiomeParticles(ctx: CanvasRenderingContext2D, biomeId: BiomeId): void {
@@ -9120,6 +9402,37 @@ export class EmberCryptEngine {
     });
   }
 
+  /** The hero's shadow uses the hero's own pictures, attack and all. */
+  private drawMirrorShade(
+    ctx: CanvasRenderingContext2D,
+    e: FoeDrawData,
+    x: number,
+    y: number,
+    dyingProgress: number,
+    hit: boolean
+  ): void {
+    const set = getHeroSpritesForClassAndSlot(e.heroClass ?? 'knight', e.heroSlot ?? 0, this.isCoop);
+    const facing = getFacing(Math.atan2(e.aimY - y, e.aimX - x));
+    const pick = <T,>(down: T, up: T, side: T, flip: T): T =>
+      facing === 'down' ? down : facing === 'up' ? up : facing === 'right' ? side : flip;
+    let sprite: SpriteVariant;
+    if (dyingProgress >= 0) sprite = set.downed;
+    else if (e.state === 'telegraph' || e.state === 'attack') {
+      const progress = e.state === 'telegraph' ? 0.05 : 0.2 + (1 - e.stateTimer / MIRROR_STRIKE_SECONDS) * 0.7;
+      sprite = getAttackFrame(pick(set.attackDown, set.attackUp, set.attackSide, set.attackSideFlip), progress, 0);
+    } else if (e.state === 'recover') sprite = pick(set.downIdle, set.upIdle, set.sideIdle, set.sideIdleFlip)[0];
+    else sprite = pick(set.down, set.up, set.side, set.sideFlip)[Math.floor(this.elapsedTime * 8) % 4];
+
+    const pad = sprite.height > 16 ? (sprite.height - 16) / 2 : 0;
+    const shake = e.state === 'telegraph' && dyingProgress < 0 ? Math.floor(this.elapsedTime * 24) % 2 : 0;
+    const left = Math.round(x - sprite.width / 2) + shake;
+    const top = Math.round(y + 5 - sprite.height + pad);
+    ctx.fillStyle = 'rgba(80, 30, 130, 0.5)';
+    ctx.fillRect(Math.round(x - 8), Math.round(y + 3), 16, 4);
+    if (this.hitFlashes && hit) ctx.drawImage(sprite.flash, left, top);
+    else ctx.drawImage(getShadowCanvas(sprite), left - 1, top - 1);
+  }
+
   /** Draws any enemy except a boss, for solo and co-op alike. `hit` is the white blink when hurt. */
   private drawFoe(
     ctx: CanvasRenderingContext2D,
@@ -9130,6 +9443,10 @@ export class EmberCryptEngine {
     dyingProgress: number,
     hit: boolean
   ): void {
+    if (look === 'mirrorShade') {
+      this.drawMirrorShade(ctx, e, x, y, dyingProgress, hit);
+      return;
+    }
     const alive = dyingProgress < 0;
     const v = getFoeSprite(look, this.getFoeFrame(e, dyingProgress));
     const areaFoe = isBiomeFoe(look) || isDeepFoe(look);
@@ -9207,6 +9524,8 @@ export class EmberCryptEngine {
       this.audio.sfxShatter();
     } else if (ev.relicId === 'shade_cloak') {
       this.audio.sfxSwing();
+    } else if (ev.relicId === 'martyrs_bell') {
+      this.audio.sfxBell();
     }
   }
 
@@ -9231,6 +9550,25 @@ export class EmberCryptEngine {
       this.wispBeams.push({ x: ev.x, y: ev.y, to: ev.to, timer: 0.22 });
       this.spawnBurst(ev.to.x, ev.to.y, 8, PALETTE_HEX.gold, 48);
       this.audio.sfxCastBolt();
+    } else if (ev.fx === 'mirror_cut' && ev.to) {
+      this.slashes.push({
+        id: this.nextId++,
+        x: ev.x,
+        y: ev.y - 4,
+        angle: Math.atan2(ev.to.y - ev.y, ev.to.x - ev.x),
+        radius: ev.radius ?? MIRROR_CUT_RADIUS,
+        timer: MIRROR_STRIKE_SECONDS,
+        duration: MIRROR_STRIKE_SECONDS,
+        color: '#a86be0',
+        sweep: Math.PI * 0.8,
+      });
+      this.audio.sfxSwing();
+    } else if (ev.fx === 'mirror_quake') {
+      const cracks = createSpecialVisual({ fx: 'slam', x: ev.x, y: ev.y, radius: ev.radius });
+      if (cracks) this.specialVisuals.push(cracks);
+      this.shockwaveRing(ev.x, ev.y, ev.radius ?? MIRROR_QUAKE_RADIUS, '#a86be0');
+      this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.6);
+      this.audio.sfxBossSlam();
     } else if (ev.fx === 'phase') {
       this.spawnBurst(ev.x, ev.y, 34, PALETTE_HEX.ember, 120, 2);
       this.spawnBurst(ev.x, ev.y, 20, PALETTE_HEX.gold, 90, 2);
@@ -9292,7 +9630,7 @@ export class EmberCryptEngine {
     }
 
     // Crown and health bar sit above the head
-    const headLift = e.kind === 'boss' ? 0 : getFoeHeight(e.kind) - 15;
+    const headLift = e.kind === 'boss' ? 0 : getHeadHeight(e.kind) - 15;
     if ((e.isElite || e.isChampion) && e.kind !== 'boss' && e.dyingTimer <= 0) {
       this.drawEliteCrown(ctx, e.x, e.y - headLift, Boolean(e.isChampion));
     }
@@ -9628,7 +9966,11 @@ export class EmberCryptEngine {
       ctx.restore();
       drawMerchantKeeperImpl(ctx, MERCHANT_NPC_X, MERCHANT_NPC_Y, this.elapsedTime);
     }
-    if (snap.surprise) drawSurpriseRoom(ctx, snap.surprise, this.elapsedTime);
+    if (snap.surprise) {
+      const first = snap.players[0];
+      const reflected = this.getHeroIdleSprite('down', first?.classId ?? 'knight', first?.slot ?? 0, true);
+      drawSurpriseRoom(ctx, snap.surprise, this.elapsedTime, getShadowCanvas(reflected));
+    }
     drawSpecialGround(ctx, this.specialVisuals);
     this.drawPedestals(
       ctx,
@@ -9821,7 +10163,7 @@ export class EmberCryptEngine {
             this.drawFoe(ctx, e.kind, { ...e, lunging }, interp.x, interp.y, dyingProgress, e.flash);
           }
           if ((e.isElite || e.isChampion) && e.kind !== 'boss' && !e.dying) {
-            this.drawEliteCrown(ctx, interp.x, interp.y - (getFoeHeight(e.kind) - 15), Boolean(e.isChampion));
+            this.drawEliteCrown(ctx, interp.x, interp.y - (getHeadHeight(e.kind) - 15), Boolean(e.isChampion));
           }
           if (!e.dying && (e.burning || e.chilled)) {
             this.drawEnemyStatusTint(ctx, interp.x, interp.y, Boolean(e.burning), Boolean(e.chilled));
@@ -9989,6 +10331,14 @@ export class EmberCryptEngine {
       snap.projectiles,
       snap.lava
     );
+    this.drawBlackout(
+      ctx,
+      snap.surprise,
+      snap.enemies.filter((e) => !e.dying).map((e) => ({ ...e, ...this.interpEnemies.get(e.id) })),
+      snap.players.filter((p) => !p.downed).map((p) => this.interpPlayers.get(p.id) ?? p),
+      snap.projectiles,
+      snap.lava
+    );
     drawCinderGlobs(ctx, snap.lava);
     for (const f of this.floatTexts) {
       if (!f.active) continue;
@@ -10068,6 +10418,7 @@ export class EmberCryptEngine {
         this.screenShake,
         this.hitFlashes ? 1 : 0,
         this.damageNumbers ? 1 : 0,
+        this.rumble.enabled ? 1 : 0,
         this.directionalPointers ? 1 : 0,
         this.storyText ? 1 : 0,
         this.storyBanner?.id ?? 0,
@@ -10148,6 +10499,7 @@ export class EmberCryptEngine {
         screenShake: this.screenShake,
         hitFlashes: this.hitFlashes,
         damageNumbers: this.damageNumbers,
+        vibration: this.rumble.enabled,
         directionalPointers: this.directionalPointers,
         storyText: this.storyText,
         touchControlsMode: this.touchControlsMode,
@@ -10167,6 +10519,7 @@ export class EmberCryptEngine {
         selectedClass: this.selectedClass,
         upgradeChoices: this.upgradeChoices,
         selectedUpgradeIndex: this.selectedUpgradeIndex,
+        upgradeGift: getUpgradeGift(snap.surprise),
         activeUpgrades: snap.activeUpgrades,
         activePowerUp: self?.activePowerUp ?? null,
         inMerchantRoom: Boolean(snap.inMerchantRoom),
@@ -10278,6 +10631,7 @@ export class EmberCryptEngine {
       screenShake: this.screenShake,
       hitFlashes: this.hitFlashes,
       damageNumbers: this.damageNumbers,
+      vibration: this.rumble.enabled,
       directionalPointers: this.directionalPointers,
       storyText: this.storyText,
       touchControlsMode: this.touchControlsMode,
@@ -10297,6 +10651,7 @@ export class EmberCryptEngine {
       selectedClass: this.selectedClass,
       upgradeChoices: this.upgradeChoices,
       selectedUpgradeIndex: this.selectedUpgradeIndex,
+      upgradeGift: getUpgradeGift(this.surprise),
       activeUpgrades: this.stats.upgrades,
       activePowerUp: this.activePowerUp ? { ...this.activePowerUp } : null,
       inMerchantRoom: this.inMerchantRoom,

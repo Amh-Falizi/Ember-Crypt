@@ -945,6 +945,59 @@ test('solo: every hero can use the special move once it is charged', () => {
   }
 });
 
+test('solo: the mirror, the gambler and the dark room play through and survive a resume', () => {
+  const run = (kind: string) => {
+    const e = newRun();
+    e.wave = 4;
+    e.stats.coins = 90;
+    e.pendingDoorTransition = door({ surprise: kind });
+    e.completeSoloDoorTransition(e.pendingDoorTransition);
+    return e;
+  };
+  const step = (e: any, seconds: number, kill = false) => {
+    for (let i = 0; i < seconds * 60 && e.mode === 'playing'; i++) {
+      e.invulnTimer = 9;
+      if (kill) for (const foe of [...e.enemies]) e.damageEnemy(foe, 99999, 0, 0, '#fff');
+      e.update(1 / 60);
+      e.render(e.canvas.getContext('2d'));
+    }
+  };
+  const find = (e: any, kind: string) => e.pedestals.find((p: any) => p.kind === kind);
+
+  let e = run('mirror');
+  e.completeSoloPedestalPurchase(find(e, 'mirror'));
+  assert.equal(e.doorsOpen, false);
+  step(e, 2);
+  assert.deepEqual(e.enemies.map((x: any) => x.kind), ['mirrorShade']);
+  // Quitting in the middle of the fight puts the shadow back in the mirror
+  e = quitAndResume(e);
+  assert.equal(e.surprise.phase, 'waiting');
+  e.completeSoloPedestalPurchase(find(e, 'mirror'));
+  step(e, 6, true);
+  assert.equal(e.surprise.phase, 'done');
+  assert.equal(e.mode, 'upgrade');
+  assert.ok(e.progression.discoveredRooms.includes('mirror'));
+
+  e = run('gambler');
+  Object.assign(e, { px: 160, py: 142 });
+  step(e, 20);
+  assert.equal(e.lava.length, 0, 'no eruptions at the table');
+  assert.equal(e.completeSoloPedestalPurchase(find(e, 'stake_gold')), true);
+  Object.assign(e.surprise.roll, { his: 1, yours: 5 });
+  step(e, 3);
+  assert.equal(e.stats.coins, 120);
+  assert.equal(e.surprise.throwsLeft, 2);
+  e.saveCurrentSoloCheckpoint();
+  e = quitAndResume(e);
+  assert.equal(e.surprise.throwsLeft, 2, 'leaving does not buy more throws');
+
+  e = run('blackout');
+  assert.equal(e.doorsOpen, false);
+  step(e, 40, true);
+  assert.equal(e.surprise.phase, 'done');
+  assert.equal(e.doorsOpen, true);
+});
+
 test('solo: surprise rooms keep the wave, pay out, and survive a resume', () => {
   const run = (kind: string) => {
     const e = newRun();

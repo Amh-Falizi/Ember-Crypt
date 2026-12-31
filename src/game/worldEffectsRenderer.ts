@@ -11,6 +11,7 @@ import {
   BossKind,
   EnemyKind,
   isFreePedestal,
+  PedestalKind,
   LAVA_TELEGRAPH_SECONDS,
   RAM_LOCK_SECONDS,
   SHADE_LOCK_SECONDS,
@@ -34,6 +35,7 @@ import {
   WISP_BEAM_HALF_WIDTH,
   WISP_LOCK_SECONDS,
 } from './deepFoes';
+import { MIRROR_QUAKE_RADIUS, MIRROR_QUAKE_WINDUP_SECONDS } from './mirrorFoe';
 import { TYRANT_BLINK_RADIUS, TYRANT_RING_SHOTS, TYRANT_SPORE_RADIUS, TYRANT_WINDUP } from './tyrant';
 
 export interface SlashArcDrawData {
@@ -432,6 +434,23 @@ export function drawPedestals(
       ctx.fillRect(cx + 1, iy - 2, 2, 1);
       ctx.fillRect(cx + 2, iy - 1, 1, 3);
       ctx.fillRect(cx, iy + 2, 3, 1);
+    } else if (pk.kind === 'mirror') {
+      // An eye
+      ctx.fillRect(cx - 2, iy - 2, 4, 1);
+      ctx.fillRect(cx - 3, iy - 1, 6, 2);
+      ctx.fillRect(cx - 2, iy + 1, 4, 1);
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(cx - 1, iy - 1, 2, 2);
+    } else if (pk.kind === 'stake_gold') {
+      ctx.fillRect(cx - 2, iy - 3, 4, 6);
+      ctx.fillRect(cx - 3, iy - 2, 6, 4);
+      ctx.fillStyle = PALETTE_HEX.ink;
+      ctx.fillRect(cx, iy - 1, 1, 2);
+    } else if (pk.kind === 'stake_blood') {
+      ctx.fillRect(cx - 1, iy - 3, 2, 2);
+      ctx.fillRect(cx - 2, iy - 1, 4, 1);
+      ctx.fillRect(cx - 3, iy, 6, 2);
+      ctx.fillRect(cx - 2, iy + 2, 4, 1);
     } else if (pk.kind === 'soul_take') {
       // Open jaws
       ctx.fillRect(cx - 3, iy - 3, 6, 1);
@@ -462,8 +481,15 @@ export function drawPedestals(
       );
     }
 
-    const priceText = isShrine ? 'CURSE' : isRelic ? 'RELIC' : pk.kind === 'soul_free' ? 'BLOOD' : `${pk.cost}G`;
-    const priceColor = isShrine || isRelic || pk.kind === 'soul_free'
+    const paidIn: Partial<Record<PedestalKind, string>> = {
+      shrine: 'CURSE',
+      relic: 'RELIC',
+      soul_free: 'BLOOD',
+      stake_blood: 'BLOOD',
+      mirror: 'LOOK',
+    };
+    const priceText = paidIn[pk.kind] ?? `${pk.cost}G`;
+    const priceColor = paidIn[pk.kind]
       ? pk.accent
       : canAfford
         ? PALETTE_HEX.gold
@@ -774,6 +800,7 @@ export function drawFoeWarnings(
     isElite?: boolean;
     bossKind?: BossKind;
     bossAction?: string;
+    quaking?: boolean;
   }[],
   elapsedTime: number
 ): void {
@@ -820,6 +847,17 @@ export function drawFoeWarnings(
       // Closes in on the centre as the strike gets nearer
       ctx.beginPath();
       ctx.arc(x, y, reach * Math.max(0, Math.min(1, e.stateTimer / SHADE_WINDUP_SECONDS)), 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (e.kind === 'mirrorShade' && e.quaking) {
+      const windup = 1 - Math.max(0, Math.min(1, e.stateTimer / MIRROR_QUAKE_WINDUP_SECONDS));
+      ctx.fillStyle = `rgba(141, 72, 196, ${(0.12 + windup * 0.22).toFixed(2)})`;
+      ctx.strokeStyle = blink ? '#f4eedc' : '#a86be0';
+      ctx.beginPath();
+      ctx.arc(Math.round(e.x), Math.round(e.y), MIRROR_QUAKE_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(Math.round(e.x), Math.round(e.y), MIRROR_QUAKE_RADIUS * windup, 0, Math.PI * 2);
       ctx.stroke();
     } else if (e.kind === 'gravebinder') {
       const left = Math.max(0, Math.min(1, e.stateTimer / BINDER_WINDUP_SECONDS));

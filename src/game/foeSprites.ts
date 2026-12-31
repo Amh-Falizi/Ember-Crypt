@@ -22,7 +22,8 @@ export type FoePose =
   | 'attack'
   | 'attack1'
   | 'recover';
-export type FoeLook = Exclude<EnemyKind, 'boss'> | BossKind;
+/** The mirror shade is not here: it is drawn from the hero it copies. */
+export type FoeLook = Exclude<EnemyKind, 'boss' | 'mirrorShade'> | BossKind;
 
 type Point = readonly [number, number];
 /** Five shades of one colour, dark to bright. */

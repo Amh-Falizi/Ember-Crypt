@@ -10,11 +10,13 @@ import {
   createEmptyProgression,
 } from '../game/progression';
 import { RELIC_DEFS, RELIC_POOL } from '../game/relics';
-import { UPGRADE_POOL } from '../game/rules';
+import { CLASS_DEFS, CLASS_ORDER, UPGRADE_POOL } from '../game/rules';
+import { SPECIAL_DEFS } from '../game/specials';
+import { SURPRISE_DEFS, SURPRISE_KINDS } from '../game/surpriseRooms';
 import { BOSS_STORY, EMBER_STONES, ENEMY_LORE, SHRINE_STORY } from '../game/story';
 import { PixelSkull, PixelStone, PixelUpgradeIcon } from './PixelIcons';
 
-type CodexTab = 'feats' | 'bestiary' | 'upgrades' | 'relics' | 'curses';
+type CodexTab = 'feats' | 'bestiary' | 'upgrades' | 'relics' | 'curses' | 'secrets';
 
 interface CodexModalProps {
   progression?: ProgressionData;
@@ -33,6 +35,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
   const seenUpgradeSet = new Set(data.discoveredUpgrades);
   const seenRelicSet = new Set(data.discoveredRelics);
   const seenCurseSet = new Set(data.discoveredCurses);
+  const seenRoomSet = new Set(data.discoveredRooms);
 
   const tabs: Array<{ id: CodexTab; label: string; count: string }> = [
     { id: 'feats', label: 'FEATS', count: `${data.unlockedFeats.length}/${FEAT_DEFS.length}` },
@@ -44,6 +47,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
     { id: 'upgrades', label: 'UPGRADES', count: `${data.discoveredUpgrades.length}/${UPGRADE_POOL.length}` },
     { id: 'relics', label: 'RELICS', count: `${data.discoveredRelics.length}/${RELIC_POOL.length}` },
     { id: 'curses', label: 'CURSES', count: `${data.discoveredCurses.length}/${CURSE_ORDER.length}` },
+    { id: 'secrets', label: 'SECRETS', count: `${data.discoveredRooms.length}/${SURPRISE_KINDS.length}` },
   ];
 
   return (
@@ -83,7 +87,7 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
           </div>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1" role="tablist" aria-label="Codex sections">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1" role="tablist" aria-label="Codex sections">
           {tabs.map((t) => {
             const active = tab === t.id;
             return (
@@ -331,6 +335,75 @@ export const CodexModal: React.FC<CodexModalProps> = ({ progression, onReplayInt
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {tab === 'secrets' && (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-ui-7 text-[#9ea2b8] tracking-wide px-0.5">SPECIAL MOVES</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {CLASS_ORDER.map((id) => {
+                    const move = SPECIAL_DEFS[id];
+                    return (
+                      <div
+                        key={id}
+                        data-codex-move={id}
+                        className="p-2 flex flex-col gap-1 bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-ui-7 sm:text-ui-8 pixel-text-shadow" style={{ color: move.accent }}>
+                            {move.name}
+                          </span>
+                          <span className="text-ui-6 text-[#9ea2b8]">{CLASS_DEFS[id].name}</span>
+                        </div>
+                        <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3]/85 leading-relaxed">{move.desc}</p>
+                        <p className="text-ui-6 text-[#b8adc9]/85 leading-relaxed border-t border-[#2e223d]/70 pt-1">
+                          UNLEASHED · {move.grows}.
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-ui-7 text-[#9ea2b8] tracking-wide px-0.5">
+                  SURPRISE ROOMS ({data.discoveredRooms.length}/{SURPRISE_KINDS.length})
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {SURPRISE_KINDS.map((kind) => {
+                    const room = SURPRISE_DEFS[kind];
+                    const seen = seenRoomSet.has(kind);
+                    return (
+                      <div
+                        key={kind}
+                        data-codex-room={seen ? kind : 'unknown'}
+                        className={`p-2 flex flex-col gap-1 ${
+                          seen
+                            ? 'bg-[#1c1428] shadow-[inset_0_0_0_1px_#463959]'
+                            : 'bg-[#120c1c]/80 shadow-[inset_0_0_0_1px_#2e223d] opacity-65'
+                        }`}
+                      >
+                        <span
+                          className="text-ui-7 sm:text-ui-8 pixel-text-shadow"
+                          style={{ color: seen ? room.accent : '#6b5d7a' }}
+                        >
+                          {seen ? room.name : '???'}
+                        </span>
+                        <p className="text-ui-6 sm:text-ui-7 text-[#d6cfe3]/85 leading-relaxed">
+                          {seen ? room.codex : 'Walk through a door marked ??? to find it.'}
+                        </p>
+                        {seen && (
+                          <p className="text-ui-6 text-[#b8adc9]/85 italic leading-relaxed border-t border-[#2e223d]/70 pt-1">
+                            {room.line}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 

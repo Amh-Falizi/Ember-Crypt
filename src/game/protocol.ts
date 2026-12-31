@@ -109,6 +109,10 @@ export interface NetEnemyState {
   fuseTimer?: number;
   /** Which attack the Ember Tyrant is winding up, for its ground marks. */
   bossAction?: string;
+  /** The hero a mirror shade copies. */
+  heroClass?: ClassId;
+  heroSlot?: number;
+  quaking?: boolean;
 }
 
 export interface NetPropState {
@@ -225,6 +229,8 @@ export type NetEvent =
       color: string;
       heavy: boolean;
       crit?: boolean;
+      /** Who landed it. */
+      playerId?: string;
     }
   | { type: 'kill'; x: number; y: number; kind: EnemyKind; bossKind?: BossKind }
   | { type: 'crate'; x: number; y: number; kind: 'crate' | 'pot' }
@@ -290,9 +296,11 @@ export type NetEvent =
   | { type: 'skill_fx'; fx: SkillFx; x: number; y: number; radius?: number }
   | { type: 'special'; playerId: string; fx: SpecialFx; x: number; y: number; radius?: number; from?: Vec2 }
   /** The chest is open and the room wakes, or a survival room begins. */
-  | { type: 'ambush'; chest?: Vec2 }
+  | { type: 'ambush'; chest?: Vec2; mirror?: Vec2 }
   | { type: 'countdown' }
-  | { type: 'surprise_done'; fallen: Vec2[] }
+  | { type: 'grand_finish' }
+  | { type: 'surprise_done'; kind: SurpriseKind; fallen: Vec2[] }
+  | { type: 'dice'; stake: 'gold' | 'blood'; cost: number; won?: boolean }
   | { type: 'soul'; freed: boolean }
   | { type: 'gameover' }
   /** The run is won. Local co-op waits for continueAfterVictory. */

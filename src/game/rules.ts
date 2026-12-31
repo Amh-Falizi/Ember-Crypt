@@ -32,6 +32,7 @@ export type EnemyKind =
   | 'tombShade'
   | 'sporecap'
   | 'rimeRam'
+  | 'mirrorShade'
   | 'gravebinder'
   | 'cryptColossus'
   | 'lanternWisp'
@@ -446,7 +447,9 @@ export type UpgradeId =
   | 'patient_blade'
   | 'executioner'
   | 'battle_mend'
-  | 'falling_embers';
+  | 'falling_embers'
+  | 'rising_fury'
+  | 'unleashed';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -609,6 +612,20 @@ export const UPGRADE_POOL: readonly UpgradeDef[] = [
     name: 'FALLING EMBERS',
     desc: 'Embers fall on a random foe in fights',
     accent: '#e86a24',
+    maxLevel: 3,
+  },
+  {
+    id: 'rising_fury',
+    name: 'RISING FURY',
+    desc: 'Special move fills 30% faster',
+    accent: '#ff7a2e',
+    maxLevel: 3,
+  },
+  {
+    id: 'unleashed',
+    name: 'UNLEASHED',
+    desc: 'Your special move grows bigger & stronger',
+    accent: '#a86be0',
     maxLevel: 3,
   },
 ];
@@ -1534,6 +1551,17 @@ export function getEnemyBaseStats(kind: EnemyKind, hpScale = 1, speedScale = 1) 
         score: 115,
         damage: 1,
       };
+    case 'mirrorShade':
+      return {
+        hp: Math.round(235 * hpScale),
+        speed: 46 * Math.min(1.25, speedScale),
+        radius: 6,
+        // Its reward is the upgrade at the end of the room
+        xp: 0,
+        coins: 0,
+        score: 260,
+        damage: 1,
+      };
     case 'gravebinder':
       return {
         hp: Math.round(46 * hpScale),
@@ -2180,6 +2208,8 @@ export type FoeFx =
   | 'crash'
   | 'phase'
   | 'raise'
+  | 'mirror_cut'
+  | 'mirror_quake'
   | 'stomp'
   | 'beam';
 
@@ -3530,6 +3560,7 @@ export interface UserSettings {
   screenShake: ScreenShakeMode;
   hitFlashes: boolean;
   damageNumbers: boolean;
+  vibration: boolean;
   directionalPointers: boolean;
   storyText: boolean;
   touchControlsMode: TouchControlsMode;
@@ -3545,6 +3576,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   screenShake: 'full',
   hitFlashes: true,
   damageNumbers: true,
+  vibration: true,
   directionalPointers: true,
   storyText: true,
   touchControlsMode: 'auto',
@@ -3583,6 +3615,7 @@ export interface PersistedRecords {
   screenShake?: ScreenShakeMode;
   hitFlashes?: boolean;
   damageNumbers?: boolean;
+  vibration?: boolean;
   directionalPointers?: boolean;
   storyText?: boolean;
   touchControlsMode?: TouchControlsMode;
@@ -3752,6 +3785,7 @@ export function loadRecords(): PersistedRecords {
       screenShake: sanitizeScreenShakeMode(parsed.screenShake),
       hitFlashes: parsed.hitFlashes === undefined ? true : Boolean(parsed.hitFlashes),
       damageNumbers: parsed.damageNumbers === undefined ? true : Boolean(parsed.damageNumbers),
+      vibration: parsed.vibration === undefined ? true : Boolean(parsed.vibration),
       directionalPointers:
         parsed.directionalPointers === undefined ? true : Boolean(parsed.directionalPointers),
       storyText: parsed.storyText === undefined ? true : Boolean(parsed.storyText),
@@ -3971,7 +4005,7 @@ export const CURSE_DEFS: Record<CurseId, CurseDef> = {
 
 /** Boss rewards that cost nothing: a curse's price is the curse, a relic is a gift. */
 export function isFreePedestal(kind: PedestalKind): boolean {
-  return kind === 'shrine' || kind === 'relic' || kind === 'chest' || kind === 'soul_free';
+  return kind === 'shrine' || kind === 'relic' || kind === 'chest' || kind === 'soul_free' || kind === 'mirror' || kind === 'stake_blood';
 }
 
 export type PedestalKind =
@@ -3984,7 +4018,10 @@ export type PedestalKind =
   | 'relic'
   | 'chest'
   | 'soul_free'
-  | 'soul_take';
+  | 'soul_take'
+  | 'mirror'
+  | 'stake_gold'
+  | 'stake_blood';
 
 export interface MerchantPedestal {
   id: number;

@@ -30,6 +30,7 @@ interface OptionsModalProps {
   onChangeScreenShake: (mode: ScreenShakeMode) => void;
   onToggleHitFlashes: () => void;
   onToggleDamageNumbers: () => void;
+  onToggleVibration: () => void;
   onToggleDirectionalPointers: () => void;
   onToggleStoryText: () => void;
   onChangeTextSize: (size: TextSize) => void;
@@ -309,6 +310,7 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
   onChangeScreenShake,
   onToggleHitFlashes,
   onToggleDamageNumbers,
+  onToggleVibration,
   onToggleDirectionalPointers,
   onToggleStoryText,
   onChangeTextSize,
@@ -546,6 +548,13 @@ export const OptionsModal: React.FC<OptionsModalProps> = ({
                 checked={hud.damageNumbers}
                 onToggle={onToggleDamageNumbers}
                 dataAttr="damageNumbers"
+              />
+              <ToggleButton
+                label="VIBRATION"
+                desc="Controllers & Android phones"
+                checked={hud.vibration}
+                onToggle={onToggleVibration}
+                dataAttr="vibration"
               />
               <ToggleButton
                 label="POINTER ARROWS"

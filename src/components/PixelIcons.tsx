@@ -319,6 +319,24 @@ export const PixelUpgradeIcon: React.FC<{ id: UpgradeId; className?: string }> =
           <path d="M1 11h10v1H1v-1z" fill="#463959" />
         </svg>
       );
+    case 'rising_fury':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M1 10h10v1H1v-1zM1 8h10v1H1V8z" fill="#463959" />
+          <path d="M2 8h6v1H2V8zM2 10h8v1H2v-1z" fill="#ff7a2e" />
+          <path d="M6 0h1v1h1v1h1v1h1v2H8v2H5V5H3V3h1V2h1V1h1V0z" fill="#e86a24" />
+          <path d="M6 2h1v1h1v1H7v2H6V4H5V3h1V2z" fill="#f7cf4f" />
+        </svg>
+      );
+    case 'unleashed':
+      return (
+        <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
+          <path d="M5 0h2v2H5V0zM5 10h2v2H5v-2zM0 5h2v2H0V5zM10 5h2v2h-2V5z" fill="#a86be0" />
+          <path d="M1 1h2v1h1v1H3v1H2V3H1V1zM9 1h2v2h-1v1H9V3H8V2h1V1zM1 9h1V8h1v1h1v1H3v1H1V9zM8 9h1V8h1v1h1v2H9v-1H8V9z" fill="#8d48c4" />
+          <path d="M5 3h2v1h1v1h1v2H8v1H7v1H5V8H4V7H3V5h1V4h1V3z" fill="#f4eedc" />
+          <path d="M5 5h2v2H5V5z" fill="#c92a3e" />
+        </svg>
+      );
     case 'gilded_greed':
       return (
         <svg viewBox="0 0 12 12" className={className} shapeRendering="crispEdges" aria-hidden="true">
